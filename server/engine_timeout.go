@@ -191,6 +191,12 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 
 // settleTask runs the ordered settle sequence once (§4 steps ①–⑥).
 func (e *Engine) settleTask(ctx context.Context, t *Task) {
+	if t == nil || e.m == nil {
+		return
+	}
+	if isTerminalStatus(e.m.TaskStatus(t.ID)) || e.isCampaignStopping(t.ID) {
+		return
+	}
 	if !e.markSettling(t.ID) {
 		return
 	}
@@ -244,7 +250,7 @@ func (e *Engine) settleTask(ctx context.Context, t *Task) {
 const timeoutFinalRoundSummaryFmt = "작업 시간 초과 마무리·최종 판정(%d차)"
 
 func (e *Engine) runFinalPlannerRound(ctx context.Context, t *Task) (met bool) {
-	if e.IsDeleting(t.ID) {
+	if e.IsDeleting(t.ID) || isTerminalStatus(e.m.TaskStatus(t.ID)) || e.isCampaignStopping(t.ID) {
 		return false
 	}
 	planner, _ := e.snapshotFor(t)

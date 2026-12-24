@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -1397,7 +1398,8 @@ func (m *Manager) TaskStatus(id string) string {
 }
 
 // StampTaskFirstRun stamps first_run_at + deadline_at on the first real run (idempotent
-// in DB) and mirrors deadline_at on the live handle. Returns the deadline unix (0 = 不限).
+// in DB) and mirrors both on the live handle. For bounty tasks it also atomically
+// initializes campaign_budget_state.clock_started_at. Returns the deadline unix (0 = 不限).
 func (m *Manager) StampTaskFirstRun(id string) (int64, error) {
 	m.taskStateMu.Lock()
 	defer m.taskStateMu.Unlock()
@@ -1411,7 +1413,7 @@ func (m *Manager) StampTaskFirstRun(id string) (int64, error) {
 		timeout = t.TimeoutSeconds
 	}
 	m.mu.RUnlock()
-	dl, err := m.pg.StampFirstRun(n, timeout)
+	firstRunAt, dl, err := m.pg.StampFirstRunWithTimes(n, timeout)
 	if err != nil {
 		return 0, err
 	}
@@ -1419,17 +1421,53 @@ func (m *Manager) StampTaskFirstRun(id string) (int64, error) {
 	if dl != nil {
 		dlUnix = dl.Unix()
 	}
+	firstUnix := firstRunAt.Unix()
+	if firstUnix <= 0 {
+		firstUnix = time.Now().Unix()
+	}
 	m.mu.Lock()
 	if t := m.tasks[id]; t != nil {
 		t.updateLifecycle(func(state *taskLifecycleState) {
 			if state.FirstRunAt == 0 {
-				state.FirstRunAt = time.Now().Unix()
+				state.FirstRunAt = firstUnix
 			}
 			state.DeadlineAt = dlUnix
 		})
 	}
 	m.mu.Unlock()
 	return dlUnix, nil
+}
+
+// StopTaskCampaign commits the first-winner CAS campaign stop in PostgreSQL
+// (task_campaign_state + task_campaign_stops + tasks.status='done') and mirrors
+// the committed terminal state onto the in-memory task handle under taskStateMu.
+func (m *Manager) StopTaskCampaign(ctx context.Context, id, reason string, detail map[string]any) (won bool, campaignID int64, err error) {
+	m.taskStateMu.Lock()
+	defer m.taskStateMu.Unlock()
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil {
+		return false, 0, err
+	}
+	var stoppedAt time.Time
+	won, campaignID, stoppedAt, err = m.pg.StopTaskCampaign(ctx, n, reason, detail)
+	if err != nil || !won {
+		return won, campaignID, err
+	}
+	m.mu.Lock()
+	if t := m.tasks[id]; t != nil {
+		t.updateLifecycle(func(state *taskLifecycleState) {
+			state.Status = "done"
+			if state.CompletedAt == 0 {
+				if !stoppedAt.IsZero() {
+					state.CompletedAt = stoppedAt.Unix()
+				} else {
+					state.CompletedAt = time.Now().Unix()
+				}
+			}
+		})
+	}
+	m.mu.Unlock()
+	return true, campaignID, nil
 }
 
 // SetTaskStatusGuarded sets a TERMINAL status only if the task isn't already terminal

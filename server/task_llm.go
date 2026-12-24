@@ -82,7 +82,10 @@ func isTaskLLMChainExhausted(err error) bool {
 // network failure, or 5xx does not rotate providers; the response must explicitly
 // identify quota, credits, billing balance, or payment exhaustion.
 func isQuotaExhaustedError(err error) bool {
-	return err != nil && agent.IsQuotaExhaustedMessage(err.Error())
+	if err == nil || db.IsBudgetExceeded(err) {
+		return false
+	}
+	return agent.IsQuotaExhaustedMessage(err.Error())
 }
 
 type taskLLMSelection struct {
@@ -123,7 +126,7 @@ func (r *taskLLMRuntime) current() (taskLLMSelection, error) {
 	t, _ := r.s.m.Task(r.taskID)
 	sel := taskLLMSelection{task: t, revision: pt.LLMChainRevision}
 	if prov, cfg, ok := r.s.agentBindingProvider(r.agentKey); ok {
-		sel.provider, sel.retry = prov, cfg.Retry
+		sel.provider, sel.retry = r.wrapProviderForTask(pt, prov, cfg), cfg.Retry
 		return sel, nil
 	}
 	if len(pt.LLMProfileIDs) > 0 {
@@ -135,15 +138,39 @@ func (r *taskLLMRuntime) current() (taskLLMSelection, error) {
 		if !ok {
 			return sel, fmt.Errorf("LLM profile #%d is missing or invalid", sel.profileID)
 		}
-		sel.provider, sel.retry = prov, cfg.Retry
+		sel.provider, sel.retry = r.wrapProviderForTask(pt, prov, cfg), cfg.Retry
 		return sel, nil
 	}
 	prov, cfg, ok := r.s.globalProvider()
 	if !ok {
 		return sel, fmt.Errorf("task %s has no available fallback LLM provider", r.taskID)
 	}
-	sel.provider, sel.retry = prov, cfg.Retry
+	sel.provider, sel.retry = r.wrapProviderForTask(pt, prov, cfg), cfg.Retry
 	return sel, nil
+}
+
+// wrapProviderForTask wraps prov with an atomic BudgetGuardProvider ONLY for
+// bounty tasks. Pentest and redteam tasks receive the original provider with
+// zero overhead.
+func (r *taskLLMRuntime) wrapProviderForTask(pt *db.Task, prov llm.Provider, cfg agent.Config) llm.Provider {
+	if prov == nil || pt == nil || pt.EngagementMode != db.EngagementModeBounty {
+		return prov
+	}
+	if r.s == nil || r.s.m == nil || r.s.m.pg == nil {
+		return prov
+	}
+	maxTok := cfg.MaxTokens
+	return agent.WithBudgetGuard(prov, agent.BudgetGuardConfig{
+		TaskID:           pt.ID,
+		AgentName:        r.agentKey,
+		Store:            r.s.m.pg,
+		DefaultMaxTokens: func() int { return maxTok },
+		OnBudgetExhausted: func(_ context.Context, be *db.ErrBudgetExceeded) {
+			if r.s.campaignEval != nil {
+				r.s.campaignEval.HandleBudgetExceeded(be)
+			}
+		},
+	})
 }
 
 // activeCfg resolves the task's currently-active LLM config, mirroring current()'s
@@ -430,6 +457,9 @@ func sameProviderRetryPolicy(r agent.RetryConfig) (retries int, backoff func(int
 //   - 4xx 确定性拒绝(400/401/403/404/422):到哪个 provider 都一样会失败
 func isRetryableStreamError(err error) bool {
 	if err == nil {
+		return false
+	}
+	if db.IsBudgetExceeded(err) {
 		return false
 	}
 	if isQuotaExhaustedError(err) {

@@ -319,6 +319,21 @@ WHERE exploration_id=$1 AND kind='intent' AND state='running'`, s.expID)
 	return n, nil
 }
 
+// StopRunningIntents transitions any intent left in 'running' to 'stopped'
+// (with completed_at stamped). Used when a task is stopped by campaign budget
+// or during boot recovery for terminal/stopped tasks so no phantom running
+// intent ever remains.
+func (s *ExplorationStore) StopRunningIntents() (int64, error) {
+	res, err := s.db.Exec(`UPDATE exploration_nodes
+SET state='stopped', completed_at=now(), blocked_reason=NULL, content_version=content_version+1
+WHERE exploration_id=$1 AND kind='intent' AND state='running'`, s.expID)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
 // ReopenIntent flips ONE not-successfully-finished intent (blocked/exhausted/stopped)
 // back to 'open' so a worker re-claims it (graph writes it already produced stay).
 // The worker resumes from its prior LLM transcript instead of restarting from scratch.

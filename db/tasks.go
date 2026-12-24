@@ -617,10 +617,52 @@ UPDATE tasks
 // StampFirstRun records a task's first-real-run moment and computes its absolute
 // deadline (= now + timeoutSeconds). Idempotent: only stamps when first_run_at is
 // still NULL, so restarts / re-entries keep the original clock. timeoutSeconds<=0
-// leaves deadline_at NULL (不限时). Returns the resulting deadline (nil = 不限/未变).
+// leaves deadline_at NULL (不限时). For bounty tasks linked to a campaign, also
+// atomically stamps campaign_budget_state.clock_started_at (when NULL) and
+// task_campaign_state.last_progress_at (when NULL). Returns the resulting
+// deadline (nil = 不限/未变).
 func (d *DB) StampFirstRun(id int64, timeoutSeconds int) (*time.Time, error) {
-	var deadline *time.Time
-	err := d.QueryRow(`
+	_, dl, err := d.StampFirstRunWithTimes(id, timeoutSeconds)
+	return dl, err
+}
+
+// StampFirstRunWithTimes is StampFirstRun returning both the committed
+// first_run_at and optional legacy deadline_at.
+func (d *DB) StampFirstRunWithTimes(id int64, timeoutSeconds int) (firstRunAt time.Time, deadline *time.Time, err error) {
+	tx, err := d.Begin()
+	if err != nil {
+		return time.Time{}, nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	// Peek engagement_mode and campaign_id first so bounty tasks acquire locks
+	// in strict global order: campaigns -> campaign_budget_state ->
+	// task_campaign_state -> tasks.
+	var (
+		mode       string
+		campaignID sql.NullInt64
+	)
+	if err := tx.QueryRow(`SELECT COALESCE(NULLIF(engagement_mode,''),'pentest'), campaign_id FROM tasks WHERE id = $1`, id).Scan(&mode, &campaignID); err != nil {
+		return time.Time{}, nil, err
+	}
+	if mode == EngagementModeBounty && campaignID.Valid {
+		var dummy int
+		if err := tx.QueryRow(`SELECT 1 FROM campaigns WHERE id = $1 FOR SHARE`, campaignID.Int64).Scan(&dummy); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return time.Time{}, nil, err
+		}
+		if _, err := tx.Exec(`INSERT INTO campaign_budget_state(campaign_id) VALUES ($1) ON CONFLICT (campaign_id) DO NOTHING`, campaignID.Int64); err != nil {
+			return time.Time{}, nil, err
+		}
+		if err := tx.QueryRow(`SELECT 1 FROM campaign_budget_state WHERE campaign_id = $1 FOR UPDATE`, campaignID.Int64).Scan(&dummy); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return time.Time{}, nil, err
+		}
+		if err := tx.QueryRow(`SELECT 1 FROM task_campaign_state WHERE task_id = $1 FOR UPDATE`, id).Scan(&dummy); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return time.Time{}, nil, err
+		}
+	}
+
+	var dl sql.NullTime
+	if err := tx.QueryRow(`
 UPDATE tasks
    SET first_run_at = COALESCE(first_run_at, now()),
        deadline_at  = CASE
@@ -628,8 +670,35 @@ UPDATE tasks
            WHEN $2 > 0 THEN now() + make_interval(secs => $2)
            ELSE NULL END
  WHERE id = $1
- RETURNING deadline_at`, id, timeoutSeconds).Scan(&deadline)
-	return deadline, err
+ RETURNING first_run_at, deadline_at`, id, timeoutSeconds).Scan(&firstRunAt, &dl); err != nil {
+		return time.Time{}, nil, err
+	}
+	if dl.Valid {
+		t := dl.Time.UTC()
+		deadline = &t
+	}
+	firstRunAt = firstRunAt.UTC()
+
+	if mode == EngagementModeBounty && campaignID.Valid {
+		if _, err := tx.Exec(`
+UPDATE campaign_budget_state
+   SET clock_started_at = COALESCE(clock_started_at, $2),
+       updated_at       = CASE WHEN clock_started_at IS NULL THEN now() ELSE updated_at END
+ WHERE campaign_id = $1 AND clock_started_at IS NULL`, campaignID.Int64, firstRunAt); err != nil {
+			return time.Time{}, nil, err
+		}
+		if _, err := tx.Exec(`
+UPDATE task_campaign_state
+   SET last_progress_at = COALESCE(last_progress_at, $2)
+ WHERE task_id = $1 AND last_progress_at IS NULL`, id, firstRunAt); err != nil {
+			return time.Time{}, nil, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return time.Time{}, nil, err
+	}
+	return firstRunAt, deadline, nil
 }
 
 // DeleteTask preserves the historical behavior: remove the task and its

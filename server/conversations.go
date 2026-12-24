@@ -527,8 +527,12 @@ func (s *Server) runConversation(c *db.Conversation, msg, busyKey string, userMe
 // fire-and-forget chat path; the P3 trigger queue calls it directly so it can wait
 // for completion before starting the next queued fire for the same agent.
 func (s *Server) runConversationSync(c *db.Conversation, msg, busyKey string) {
+	s.runConversationSyncForTask(c, msg, busyKey, 0)
+}
+
+func (s *Server) runConversationSyncForTask(c *db.Conversation, msg, busyKey string, sourceTaskID int64) {
 	ctx, cancel := s.conversationRunContext(c.ID, busyKey)
-	s.runConversationTurn(ctx, cancel, c, msg, busyKey)
+	s.runConversationTurnForTask(ctx, cancel, c, msg, busyKey, sourceTaskID)
 }
 
 // Register cancellation before returning 202, so an immediate stop/delete cannot
@@ -555,6 +559,10 @@ func transcriptErrorSummary(label, errMsg string) string {
 }
 
 func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelCauseFunc, c *db.Conversation, msg, busyKey string) {
+	s.runConversationTurnForTask(ctx, cancel, c, msg, busyKey, 0)
+}
+
+func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.CancelCauseFunc, c *db.Conversation, msg, busyKey string, sourceTaskID int64) {
 	defer func() {
 		cancel(agent.AbortChatTurnFinished)
 		s.chatMu.Lock()
@@ -605,6 +613,37 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 	if ca == nil {
 		finishReason = s.chatUnavailableReason()
 		return
+	}
+	// When a triggered agent (such as reporter) runs for a single bounty task,
+	// enforce the task/campaign hard LLM budget guard on its provider. Pentest,
+	// redteam, and standalone chat sessions keep the original provider untouched.
+	if sourceTaskID > 0 && s.m != nil && s.m.pg != nil {
+		if pt, ptErr := s.m.pg.GetTask(sourceTaskID); ptErr == nil && pt != nil && pt.EngagementMode == db.EngagementModeBounty {
+			if baseProv := ca.Provider(); baseProv != nil {
+				defaultMax := 0
+				if eff := s.effectiveProfileForAgent(c.AgentKey, c.LLMProfileID); eff != nil {
+					if cfg, ok := s.loadProfileConfig(*eff); ok {
+						defaultMax = cfg.MaxTokens
+					}
+				} else {
+					s.cfgMu.Lock()
+					defaultMax = s.llmCfg.MaxTokens
+					s.cfgMu.Unlock()
+				}
+				guarded := agent.WithBudgetGuard(baseProv, agent.BudgetGuardConfig{
+					TaskID:           pt.ID,
+					AgentName:        c.AgentKey,
+					Store:            s.m.pg,
+					DefaultMaxTokens: func() int { return defaultMax },
+					OnBudgetExhausted: func(_ context.Context, be *db.ErrBudgetExceeded) {
+						if s.campaignEval != nil {
+							s.campaignEval.HandleBudgetExceeded(be)
+						}
+					},
+				})
+				ca = ca.WithProvider(guarded)
+			}
+		}
 	}
 	pg := s.m.pg
 	maxTurns := s.agentMaxTurns(c.AgentKey)
@@ -862,6 +901,7 @@ func mergeAllRuns(items []triggeredRun) triggeredRun {
 		title:     fmt.Sprintf("合并触发 · 全部 · %d 条", len(items)),
 		message:   b.String(),
 		taskID:    first.taskID,
+		multiTask: len(order) > 1,
 		mergeable: true,
 		// taskDesc/taskGoal left empty: per-task headers already embedded above.
 	}
@@ -890,7 +930,11 @@ func (s *Server) runTriggeredRun(item triggeredRun) {
 	s.chatMu.Lock()
 	s.chatBusy[busyKey] = true
 	s.chatMu.Unlock()
-	s.runConversationSync(c, msg, busyKey)
+	sourceTaskID := int64(0)
+	if item.taskID > 0 && !item.multiTask {
+		sourceTaskID = item.taskID
+	}
+	s.runConversationSyncForTask(c, msg, busyKey, sourceTaskID)
 }
 
 // firstLine returns a single-line, length-capped preview (shared with summaries).

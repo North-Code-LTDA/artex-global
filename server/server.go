@@ -207,6 +207,8 @@ type Server struct {
 	// campaignEnabledFlag caches the fail-closed campaign_enabled feature flag
 	// loaded at boot and updated atomically via PUT /api/settings.
 	campaignEnabledFlag atomic.Bool
+	// campaignEval evaluates shared campaign and per-task hard budgets for bounty tasks.
+	campaignEval *CampaignEvaluator
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -223,6 +225,7 @@ type triggeredRun struct {
 	title     string
 	message   string // 事件正文(触发语 + 工具/入参/返回等);不含任务描述/目标头
 	taskID    int64  // source task for finding/goal triggers; 0 for interval/none
+	multiTask bool   // true when merge_mode='all' merged events from >1 distinct task
 	taskDesc  string // 任务描述(任务级,同任务相同);合并时只渲染一次
 	taskGoal  string // 任务目标(任务级,同任务相同);合并时只渲染一次
 	mergeable bool   // true for finding/goal event triggers (merge by taskID)
@@ -239,6 +242,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
+	s.campaignEval = s.engine.CampaignEvaluator()
+	s.campaignEval.SetOnTaskStopped(func() { go s.reconcileConcurrency() })
 	// First-run protection: cache the password hash and, while none is set, issue
 	// the console setup token (or apply ARTEX_ADMIN_PASSWORD) before any request.
 	s.bootstrapAuth()
@@ -378,10 +383,24 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		log.Printf("[engine] no LLM provider configured - engine idle until set via /api/llm or env")
 	}
 	s.restoreTaskRuntimes()
+	if s.campaignEval != nil {
+		go s.campaignEval.Run(s.ctx)
+	}
 	go s.reconcileConcurrency()
 	s.startTaskArchiveWorker()
 	s.wireInterceptReviewer() // LLM 兜底审批:未命中拦截规则的命令交给模型判定
 	return s
+}
+
+// CampaignEvaluator exposes the server's shared campaign budget evaluator.
+func (s *Server) CampaignEvaluator() *CampaignEvaluator { return s.campaignEval }
+
+// SetCampaignEvalInterval configures the campaign evaluator's periodic check
+// interval (defaults to 5s; injectable in tests).
+func (s *Server) SetCampaignEvalInterval(d time.Duration) {
+	if s != nil && s.campaignEval != nil {
+		s.campaignEval.SetInterval(d)
+	}
 }
 
 // Restored deadline and worker loops must inherit the same context as new tasks,
@@ -392,6 +411,14 @@ func (s *Server) restoreTaskRuntimes() {
 	// restore persisted paused state (so a task paused before restart stays paused).
 	for _, t := range m.LoadExisting() {
 		lifecycle := t.lifecycleSnapshot()
+		if isTerminalStatus(lifecycle.Status) {
+			// Terminal/stopped tasks must never reset leftover 'running' intents
+			// back to 'open'; normalize them to 'stopped'.
+			if n, _ := t.Store.StopRunningIntents(); n > 0 {
+				log.Printf("[engine] task %s normalized %d leftover running intents to stopped", t.ID, n)
+			}
+			continue
+		}
 		// clear stale 'running' intents from a prior crash/restart (no live worker
 		// owns them) so they re-claim instead of spinning forever in the UI.
 		if n, _ := t.Store.ResetRunningIntents(); n > 0 {
@@ -400,19 +427,24 @@ func (s *Server) restoreTaskRuntimes() {
 		if lifecycle.Paused {
 			s.engine.Pause(t.ID, agent.AbortPausedOnReload)
 		}
-		// 任务级超时:为每个未终态、带 timeout 的任务起 deadline 协调器,独立于 planner/worker
-		// loop——非活跃任务重启后也能在到点后被收尾(deadline 已过则立即走收尾时序)。
-		if !isTerminalStatus(lifecycle.Status) {
-			s.engine.startDeadlineCoordinator(s.ctx, t)
-		}
 	}
-	// Restore every task that had already been admitted before shutdown. Starting
-	// only the active UI task left other non-queued tasks counted as concurrency
-	// occupants without live loops, which could permanently block the persistent
-	// FIFO. Paused loops remain idle; queued tasks are admitted below as slots allow.
+	// Boot recovery for campaigns/budgets runs BEFORE live loops start:
+	// expires stale LLM reservations, backfills missing campaign clocks,
+	// normalizes any terminal/stopped running intents, and stops already-expired
+	// active bounty tasks so they never start extra rounds after restart.
+	if s.campaignEval != nil {
+		s.campaignEval.RecoverOnBoot(s.ctx)
+	}
+	// Start deadline coordinators and restore admitted non-terminal tasks.
 	for _, t := range m.List() {
 		lifecycle := t.lifecycleSnapshot()
-		if !lifecycle.Queued && !isTerminalStatus(lifecycle.Status) {
+		if isTerminalStatus(lifecycle.Status) {
+			continue
+		}
+		// 任务级超时:为每个未终态、带 timeout 的任务起 deadline 协调器,独立于 planner/worker
+		// loop——非活跃任务重启后也能在到点后被收尾(deadline 已过则立即走收尾时序)。
+		s.engine.startDeadlineCoordinator(s.ctx, t)
+		if !lifecycle.Queued {
 			s.engine.Run(s.ctx, t)
 		}
 	}

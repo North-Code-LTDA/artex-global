@@ -307,6 +307,17 @@ UPDATE task_campaign_state
 	s.cfgMu.Unlock()
 	s.invalidateTaskAgents()
 
+	// T8's hard-budget guard now reserves against the real task/campaign limits.
+	// The context assertions above intentionally used small illustrative caps; raise
+	// both budgets to unlimited before exercising real planner/worker LLM calls so
+	// this test remains focused on context wiring, not budget exhaustion.
+	if _, err := m.pg.Exec(`UPDATE campaigns SET budget = jsonb_set(jsonb_set(budget, '{max_tokens}', '0'), '{max_cost_usd}', '0') WHERE id=$1`, camp.ID); err != nil {
+		t.Fatalf("raise campaign budget for planner call: %v", err)
+	}
+	if _, err := m.pg.Exec(`UPDATE task_campaign_state SET effective_budget = jsonb_set(jsonb_set(effective_budget, '{max_tokens}', '0'), '{max_cost_usd}', '0') WHERE task_id=$1`, bountyTask.ID); err != nil {
+		t.Fatalf("raise task budget for planner call: %v", err)
+	}
+
 	bountyBundle := s.agentsForTask(bountyTask)
 	if _, _, err := bountyBundle.pl.Plan(context.Background(), bountyID, m.assets, bountyTask.Store, bountyTask.Goal, nil, nil); err != nil {
 		t.Fatalf("bountyBundle.pl.Plan: %v", err)

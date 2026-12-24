@@ -96,7 +96,7 @@ const (
 // In particular, a quota error after partial streaming advances the task cursor
 // for the next LLM call but must not replay this whole intent on the backup.
 func retryableWorkerModelError(reason harness.TerminalReason, err error) bool {
-	return reason == harness.ReasonModelError && !isTaskLLMRuntimeError(err)
+	return reason == harness.ReasonModelError && !isTaskLLMRuntimeError(err) && !db.IsBudgetExceeded(err)
 }
 
 // Engine drives the event-driven exploration loop with real LLM agents
@@ -168,6 +168,9 @@ type Engine struct {
 	// readiness reports whether a global LLM provider is configured — the signal behind
 	// Ready()/the llm_configured indicator. Wired once at startup; nil → not ready.
 	readiness func() bool
+
+	// campaignEval evaluates shared campaign and per-task hard budgets for bounty tasks.
+	campaignEval *CampaignEvaluator
 }
 
 type taskRuntime struct {
@@ -348,6 +351,12 @@ func (e *Engine) execContextFor(parent context.Context, taskID string) context.C
 		cancel(agent.AbortPausedRaceGuard)
 		return c
 	}
+	if e.isCampaignStopping(taskID) {
+		// never hand out a live context once a campaign stop barrier is installed
+		c, cancel := context.WithCancelCause(parent)
+		cancel(agent.AbortCampaignStopped)
+		return c
+	}
 	if c := e.execCtx[taskID]; c != nil && c.Err() == nil {
 		return c
 	}
@@ -382,6 +391,50 @@ func (e *Engine) markCampaignStopping(taskID string) bool {
 // campaign resume in T9).
 func (e *Engine) clearCampaignStopping(taskID string) {
 	e.campaignStopping.Delete(taskID)
+}
+
+// CampaignEvaluator returns the engine's CampaignEvaluator (created in NewEngine).
+func (e *Engine) CampaignEvaluator() *CampaignEvaluator { return e.campaignEval }
+
+// SetCampaignEvalInterval configures the campaign evaluator tick interval (tests).
+func (e *Engine) SetCampaignEvalInterval(d time.Duration) {
+	if e != nil && e.campaignEval != nil {
+		e.campaignEval.SetInterval(d)
+	}
+}
+
+// checkCampaignBeforeRun performs a synchronous point budget check for bounty
+// tasks right before starting a planner round or claiming a worker intent.
+// Returns true when the task is stopped/blocked and must not run.
+func (e *Engine) checkCampaignBeforeRun(ctx context.Context, t *Task) bool {
+	if !isBountyTask(t) {
+		return false
+	}
+	if e.isCampaignStopping(t.ID) {
+		return true
+	}
+	if e.campaignEval != nil {
+		stopped, _ := e.campaignEval.EvaluateTaskNow(ctx, t)
+		return stopped
+	}
+	return false
+}
+
+// handleBudgetExceeded notifies the campaign evaluator when an LLM call
+// returns a typed ErrBudgetExceeded so task/campaign stop triggers immediately.
+func (e *Engine) handleBudgetExceeded(t *Task, err error) {
+	var be *db.ErrBudgetExceeded
+	if !errors.As(err, &be) || be == nil {
+		return
+	}
+	if be.TaskID <= 0 && t != nil {
+		if id, parseErr := parseTaskID(t.ID); parseErr == nil {
+			be.TaskID = id
+		}
+	}
+	if e.campaignEval != nil {
+		e.campaignEval.HandleBudgetExceeded(be)
+	}
 }
 
 // IsPaused reports whether a task is user-paused.
@@ -432,10 +485,12 @@ func (e *Engine) ActiveLLMCalls(taskID string) int64 {
 func (e *Engine) touch(taskID string) { e.lastAct.Store(taskID, time.Now().Unix()) }
 
 func NewEngine(m *Manager) *Engine {
-	return &Engine{m: m, debounce: 800 * time.Millisecond, bc: NewBroadcaster(),
+	e := &Engine{m: m, debounce: 800 * time.Millisecond, bc: NewBroadcaster(),
 		execCancel: map[string]context.CancelCauseFunc{}, execCtx: map[string]context.Context{},
 		work: map[int64]*workExecution{}, steerBox: map[int64][]string{},
 		runtimes: map[string]*taskRuntime{}}
+	e.campaignEval = NewCampaignEvaluator(m, e)
+	return e
 }
 
 // registerWork records the cancel for the work currently running intentID.
@@ -902,9 +957,12 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		if e.isSettling(t.ID) {
 			return
 		}
-		// Campaign stop barrier (hook for T8/T9 budget/stagnation stops): once
-		// stopping, discard planner wakes cleanly.
+		// Campaign stop barrier (T8/T9 budget/stagnation stops): once stopping or
+		// budget-exhausted on point check, discard planner wakes cleanly.
 		if e.isCampaignStopping(t.ID) {
+			return
+		}
+		if e.checkCampaignBeforeRun(ctx, t) {
 			return
 		}
 		bounty := isBountyTask(t)
@@ -954,6 +1012,9 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		met, reason, err := planner.Plan(ectx, taskIDInt, e.m.assets, t.Store, t.Goal, triggers, emit)
 		e.EndLLMCall(t.ID)
 		switch {
+		case db.IsBudgetExceeded(err):
+			e.handleBudgetExceeded(t, err)
+			log.Printf("[planner] task %s stopped due to campaign/task budget: %v", t.ID, err)
 		case err != nil && ectx.Err() == nil:
 			log.Printf("[planner] task %s planning error: %v", t.ID, err)
 		case met && isBountyTask(t):
@@ -1032,6 +1093,12 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 			}
 			continue // 任务已终态(done/failed/timeout):停止领取遗留意图,别在完成后空跑 frontier
 		}
+		if e.checkCampaignBeforeRun(ctx, t) {
+			if sleepCtx(ctx, 1000*time.Millisecond) {
+				return
+			}
+			continue // bounty task budget exhausted on pre-claim point check
+		}
 		if !e.beginTaskOperation(t.ID) {
 			return
 		}
@@ -1069,6 +1136,12 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	e.touch(t.ID)
 	emit := func(r db.Activity) { e.emitActivity(t, r) }
 	ectx := e.clockCtx(e.execContextFor(ctx, t.ID), t, false) // cancellable by Pause; 带任务 deadline
+	if e.isCampaignStopping(t.ID) || errors.Is(context.Cause(ectx), agent.AbortCampaignStopped) || isTerminalStatus(e.m.TaskStatus(t.ID)) {
+		if err := transitionIntentState(t.Store, intent.ID, "running", "stopped"); err != nil {
+			log.Printf("[worker %s] task %s intent #%d failed to mark stopped after claim: %v", name, t.ID, intent.ID, err)
+		}
+		return true
+	}
 	if ectx.Err() != nil || e.IsDeleting(t.ID) {
 		if err := transitionIntentState(t.Store, intent.ID, "running", "open"); err != nil {
 			log.Printf("[worker %s] task %s intent #%d failed to revert after claim: %v", name, t.ID, intent.ID, err)
@@ -1114,7 +1187,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	maxRetries, retryBackoff := e.modelErrorRetryPolicy()
 	for attempt := 1; attempt <= maxRetries &&
 		retryableWorkerModelError(reason, err) &&
-		workCtx.Err() == nil && ectx.Err() == nil && !e.IsPaused(t.ID) && !e.isSettling(t.ID); attempt++ {
+		workCtx.Err() == nil && ectx.Err() == nil && !e.IsPaused(t.ID) && !e.isSettling(t.ID) && !e.isCampaignStopping(t.ID); attempt++ {
 		log.Printf("[worker %s] task %s intent #%d ended with model_error, retrying in %v (%d/%d)",
 			name, t.ID, intent.ID, retryBackoff, attempt, maxRetries)
 		if sleepCtx(workCtx, retryBackoff) {
@@ -1191,6 +1264,19 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		e.touch(t.ID)
 		return true
 	}
+	// Campaign budget/stop condition cancelled or rejected this run: mark intent
+	// stopped (never blocked/generic failure) and never reopen the task.
+	if db.IsBudgetExceeded(err) || e.isCampaignStopping(t.ID) || errors.Is(context.Cause(ectx), agent.AbortCampaignStopped) {
+		if db.IsBudgetExceeded(err) {
+			e.handleBudgetExceeded(t, err)
+		}
+		if sErr := transitionIntentState(t.Store, intent.ID, "running", "stopped"); sErr != nil {
+			log.Printf("[worker %s] task %s intent #%d failed to persist campaign stop: %v", name, t.ID, intent.ID, sErr)
+		}
+		log.Printf("[worker %s] task %s intent #%d stopped due to campaign budget/stop condition", name, t.ID, intent.ID)
+		e.touch(t.ID)
+		return true
+	}
 	// 任务已判完成(done via 常规路径)→ 上面 cancelExec 取消了本 run。意图结果已无意义,
 	// 标 stopped(不是 blocked),别污染已完成任务的意图状态。
 	if ectx.Err() != nil && isTerminalStatus(e.m.TaskStatus(t.ID)) {
@@ -1253,6 +1339,12 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 // task pause/delete/shutdown still stops it). Returns an error if the run could not
 // be started; the intent is left untouched in that case.
 func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64, requestID, message, agentMessage string) error {
+	if e.isCampaignStopping(t.ID) || isTerminalStatus(e.m.TaskStatus(t.ID)) {
+		return fmt.Errorf("task is already stopped")
+	}
+	if e.checkCampaignBeforeRun(ctx, t) {
+		return fmt.Errorf("task campaign budget exhausted")
+	}
 	if !e.beginTaskOperation(t.ID) {
 		return fmt.Errorf("task is being deleted")
 	}

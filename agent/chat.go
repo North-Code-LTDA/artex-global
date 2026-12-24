@@ -41,6 +41,26 @@ func NewChatAgent(prov llm.Provider, model, workDir string, tx *transcript.Store
 	return &ChatAgent{prov: prov, model: model, workDir: workDir, tx: tx, window: window}
 }
 
+// Provider returns the ChatAgent's configured llm.Provider.
+func (c *ChatAgent) Provider() llm.Provider {
+	if c == nil {
+		return nil
+	}
+	return c.prov
+}
+
+// WithProvider returns a shallow clone of ChatAgent using prov in place of its
+// original provider (used to attach per-task budget guards for triggered bounty
+// runs such as reporter without mutating shared cached ChatAgents).
+func (c *ChatAgent) WithProvider(prov llm.Provider) *ChatAgent {
+	if c == nil || prov == nil {
+		return c
+	}
+	cp := *c
+	cp.prov = prov
+	return &cp
+}
+
 // SetNonStreaming wires a resolver deciding whether chat runs use the
 // non-streaming model path (true = non-streaming). nil/unset = streaming.
 func (c *ChatAgent) SetNonStreaming(fn func() bool) { c.nonStreamingFn = fn }

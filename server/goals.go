@@ -69,7 +69,7 @@ func (s *Server) startTaskEngine(t *Task) {
 	goals := s.createGoals(ctx, t, func(r db.Activity) {
 		s.engine.emitActivity(t, r)
 	})
-	if ctx.Err() != nil || s.engine.IsDeleting(t.ID) {
+	if ctx.Err() != nil || s.engine.IsDeleting(t.ID) || s.engine.isCampaignStopping(t.ID) || isTerminalStatus(t.lifecycleSnapshot().Status) {
 		return
 	}
 	for _, g := range goals {
@@ -79,7 +79,7 @@ func (s *Server) startTaskEngine(t *Task) {
 		}
 		s.engine.emitActivity(t, db.Activity{Worker: "planner", Kind: "text", Summary: summary})
 	}
-	if ctx.Err() != nil || s.engine.IsDeleting(t.ID) {
+	if ctx.Err() != nil || s.engine.IsDeleting(t.ID) || s.engine.isCampaignStopping(t.ID) || isTerminalStatus(t.lifecycleSnapshot().Status) {
 		return
 	}
 	s.engine.Run(s.ctx, t)
@@ -230,6 +230,15 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 		}
 		return true, nil
 	}
+	// On resume/admission of a bounty task, evaluate shared campaign & per-task
+	// hard budgets immediately before unpausing/starting planner or workers.
+	// Clocks keep ticking while paused, so an expired task stops immediately.
+	if isBountyTask(t) && s.campaignEval != nil {
+		if stopped, _ := s.campaignEval.EvaluateTaskOnResume(s.ctx, t); stopped {
+			s.engine.paused.Delete(t.ID)
+			return false, nil
+		}
+	}
 	s.startAdmittedTask(t, mode)
 	return false, nil
 }
@@ -245,6 +254,12 @@ func (s *Server) hasReadyQueuedTask(excludeID string) bool {
 }
 
 func (s *Server) startAdmittedTask(t *Task, mode string) {
+	if isBountyTask(t) && s.campaignEval != nil {
+		if stopped, _ := s.campaignEval.EvaluateTaskOnResume(s.ctx, t); stopped {
+			s.engine.paused.Delete(t.ID)
+			return
+		}
+	}
 	if mode == "bootstrap" {
 		if !s.engine.beginTaskOperation(t.ID) {
 			return
