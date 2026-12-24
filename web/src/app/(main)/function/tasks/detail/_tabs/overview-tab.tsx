@@ -95,6 +95,9 @@ function CampaignPanel({ task }: { task: Task | null }) {
   const [addTime, setAddTime] = React.useState("");
   const [addTokens, setAddTokens] = React.useState("");
   const [addCost, setAddCost] = React.useState("");
+  const [addCampTime, setAddCampTime] = React.useState("");
+  const [addCampTokens, setAddCampTokens] = React.useState("");
+  const [addCampCost, setAddCampCost] = React.useState("");
   const [resetStag, setResetStag] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [err, setErr] = React.useState("");
@@ -128,6 +131,11 @@ function CampaignPanel({ task }: { task: Task | null }) {
       if (Number(addTokens) > 0) tb.max_tokens = Math.floor(Number(addTokens));
       if (Number(addCost) > 0) tb.max_cost_usd = Number(addCost);
       if (Object.keys(tb).length) payload.additional_task_budget = tb;
+      const cb: Record<string, number> = {};
+      if (Number(addCampTime) > 0) cb.time_seconds = Math.floor(Number(addCampTime));
+      if (Number(addCampTokens) > 0) cb.max_tokens = Math.floor(Number(addCampTokens));
+      if (Number(addCampCost) > 0) cb.max_cost_usd = Number(addCampCost);
+      if (Object.keys(cb).length) payload.additional_campaign_budget = cb;
       if (hint.trim()) payload.hint = hint.trim();
       if (resetStag) payload.reset_stagnation = true;
       await api.resumeTaskCampaign(taskId, payload);
@@ -185,6 +193,30 @@ function CampaignPanel({ task }: { task: Task | null }) {
                 placeholder="+ task cost USD"
                 value={addCost}
                 onChange={(e) => setAddCost(e.target.value)}
+              />
+            </div>
+            <div className="grid gap-2 md:grid-cols-3">
+              <Input
+                type="number"
+                min={0}
+                placeholder="+ campaign time (s)"
+                value={addCampTime}
+                onChange={(e) => setAddCampTime(e.target.value)}
+              />
+              <Input
+                type="number"
+                min={0}
+                placeholder="+ campaign tokens"
+                value={addCampTokens}
+                onChange={(e) => setAddCampTokens(e.target.value)}
+              />
+              <Input
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="+ campaign cost USD"
+                value={addCampCost}
+                onChange={(e) => setAddCampCost(e.target.value)}
               />
             </div>
             <label className="flex items-center gap-2 text-xs">

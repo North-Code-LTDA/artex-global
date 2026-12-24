@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"strings"
 	"time"
@@ -185,57 +186,43 @@ func (d *DB) ResumeTaskCampaign(ctx context.Context, taskID int64, in TaskCampai
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	// Global lock order (must match reserve/settle/stop): campaigns -> programs
+	// -> campaign_budget_state -> task_campaign_state -> tasks. Start with an
+	// unlocked identity read to discover campaign_id, then lock in that order and
+	// revalidate the task row last.
 	var (
-		expID         int64
-		mode          string
-		campaignIDPtr sql.NullInt64
-		status        string
-		firstRunAt    sql.NullTime
-		deletedAt     sql.NullTime
+		initialCampaignID sql.NullInt64
+		initialMode       string
+		initialDeletedAt  sql.NullTime
 	)
 	if err := tx.QueryRowContext(ctx, `
-SELECT exploration_id, engagement_mode, campaign_id, status, first_run_at, deleted_at
+SELECT campaign_id, engagement_mode, deleted_at
 FROM tasks
-WHERE id = $1
-FOR UPDATE`, taskID).Scan(&expID, &mode, &campaignIDPtr, &status, &firstRunAt, &deletedAt); err != nil {
+WHERE id = $1`, taskID).Scan(&initialCampaignID, &initialMode, &initialDeletedAt); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, notFoundErr("task not found")
 		}
 		return nil, err
 	}
-	if deletedAt.Valid {
+	if initialDeletedAt.Valid {
 		return nil, notFoundErr("task not found")
 	}
-	if mode != EngagementModeBounty || !campaignIDPtr.Valid {
+	if initialMode != EngagementModeBounty || !initialCampaignID.Valid {
 		return nil, validationErr("only bounty tasks linked to a campaign can be resumed via campaign resume")
 	}
-	if status != "done" {
-		return nil, conflictErr("task is not stopped (status=%s)", status)
-	}
-	campaignID := campaignIDPtr.Int64
+	campaignID := initialCampaignID.Int64
 
-	// Lock order: campaign_budget_state -> campaigns/program -> task_campaign_state.
-	// campaigns/program read is FOR SHARE after budget-state, consistent with
-	// StopCampaignActiveTasks ordering as closely as possible.
 	var (
 		campStatus    string
 		progStatus    string
 		campBudgetRaw []byte
-		clockStarted  sql.NullTime
-		campTokRes    int64
-		campTokCons   int64
-		campCostRes   float64
-		campCostCons  float64
 	)
 	if err := tx.QueryRowContext(ctx, `
-SELECT c.status, p.status, c.budget, cbs.clock_started_at,
-       COALESCE(cbs.tokens_reserved, 0), COALESCE(cbs.tokens_consumed, 0),
-       COALESCE(cbs.cost_reserved, 0)::double precision, COALESCE(cbs.cost_consumed, 0)::double precision
+SELECT c.status, p.status, c.budget
 FROM campaigns c
 JOIN programs p ON p.id = c.program_id
-LEFT JOIN campaign_budget_state cbs ON cbs.campaign_id = c.id
 WHERE c.id = $1
-FOR UPDATE OF c, p`, campaignID).Scan(&campStatus, &progStatus, &campBudgetRaw, &clockStarted, &campTokRes, &campTokCons, &campCostRes, &campCostCons); err != nil {
+FOR UPDATE OF c, p`, campaignID).Scan(&campStatus, &progStatus, &campBudgetRaw); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, notFoundErr("campaign not found")
 		}
@@ -244,9 +231,25 @@ FOR UPDATE OF c, p`, campaignID).Scan(&campStatus, &progStatus, &campBudgetRaw, 
 	if campStatus != "active" || progStatus != "active" {
 		return nil, conflictErr("campaign and program must be active to resume a bounty task")
 	}
-	var campBudget Budget
-	if err := json.Unmarshal(campBudgetRaw, &campBudget); err != nil {
-		return nil, fmt.Errorf("decode campaign budget: %w", err)
+
+	var (
+		clockStarted sql.NullTime
+		campTokRes   int64
+		campTokCons  int64
+		campCostRes  float64
+		campCostCons float64
+	)
+	if err := tx.QueryRowContext(ctx, `
+SELECT clock_started_at,
+       COALESCE(tokens_reserved, 0), COALESCE(tokens_consumed, 0),
+       COALESCE(cost_reserved, 0)::double precision, COALESCE(cost_consumed, 0)::double precision
+FROM campaign_budget_state
+WHERE campaign_id = $1
+FOR UPDATE`, campaignID).Scan(&clockStarted, &campTokRes, &campTokCons, &campCostRes, &campCostCons); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, conflictErr("campaign budget state missing")
+		}
+		return nil, err
 	}
 
 	var (
@@ -274,9 +277,43 @@ FOR UPDATE`, taskID).Scan(&stateStopReason, &stoppedAt, &effBudgetRaw, &effStagR
 		}
 		return nil, err
 	}
+
+	var (
+		expID         int64
+		mode          string
+		campaignIDPtr sql.NullInt64
+		status        string
+		firstRunAt    sql.NullTime
+		deletedAt     sql.NullTime
+	)
+	if err := tx.QueryRowContext(ctx, `
+SELECT exploration_id, engagement_mode, campaign_id, status, first_run_at, deleted_at
+FROM tasks
+WHERE id = $1
+FOR UPDATE`, taskID).Scan(&expID, &mode, &campaignIDPtr, &status, &firstRunAt, &deletedAt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, notFoundErr("task not found")
+		}
+		return nil, err
+	}
+	if deletedAt.Valid {
+		return nil, notFoundErr("task not found")
+	}
+	if mode != EngagementModeBounty || !campaignIDPtr.Valid || campaignIDPtr.Int64 != campaignID {
+		return nil, conflictErr("task campaign/mode changed concurrently; reload and retry resume")
+	}
+	if status != "done" {
+		return nil, conflictErr("task is not stopped (status=%s)", status)
+	}
 	if stateStopReason == "" || !stoppedAt.Valid {
 		return nil, conflictErr("task is not stopped by campaign/budget")
 	}
+
+	var campBudget Budget
+	if err := json.Unmarshal(campBudgetRaw, &campBudget); err != nil {
+		return nil, fmt.Errorf("decode campaign budget: %w", err)
+	}
+
 	var taskBudget TaskBudget
 	if err := json.Unmarshal(effBudgetRaw, &taskBudget); err != nil {
 		return nil, fmt.Errorf("decode effective budget: %w", err)
@@ -451,5 +488,7 @@ WHERE id = $1 AND deleted_at IS NULL`, taskID); err != nil {
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	log.Printf("[campaign-resume] task_id=%d campaign_id=%d mode=bounty stop_reason=%s task_budget_changed=%v campaign_budget_changed=%v hint=%v reset_stagnation=%v",
+		taskID, campaignID, stateStopReason, taskBudgetChanged, campBudgetChanged, hint != "", in.ResetStagnation)
 	return d.GetTask(taskID)
 }

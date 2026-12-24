@@ -85,9 +85,10 @@ func TestCampaignEvalSharedTimeStopsAllActiveTasksAndCleansIntents(t *testing.T)
 	agent.ToolAugment = nil
 
 	// Capture log output to verify structured IDs/mode/reason without policy text.
-	var logBuf bytes.Buffer
+	// Use a mutex-protected writer because other goroutines/tests may log concurrently.
+	logBuf := &lockedLogBuffer{}
 	prevLogOut := log.Writer()
-	log.SetOutput(&logBuf)
+	log.SetOutput(logBuf)
 	t.Cleanup(func() { log.SetOutput(prevLogOut) })
 
 	// Campaign shared hard time budget = 1s; tasks have no task-level time cap.
@@ -1070,4 +1071,22 @@ func (p *blockingCancelProvider) Stream(ctx context.Context, _ llm.CompletionReq
 		}
 		yield(llm.StreamEvent{}, ctx.Err())
 	}
+}
+
+// lockedLogBuffer is a race-safe log writer for tests that read captured output.
+type lockedLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

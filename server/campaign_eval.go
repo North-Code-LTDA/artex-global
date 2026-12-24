@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"strconv"
 	"sync"
@@ -423,6 +424,21 @@ func evaluateBountyHardBudget(row db.ActiveBountyEvalRow, now time.Time) evalDec
 	return evalDecision{}
 }
 
+// legacyTimeoutDue reports whether taskID's legacy timeout_seconds deadline is
+// already due for the evaluator's clock. Used to preserve timeout precedence
+// before any campaign/budget stop barrier or callback is applied.
+func (ce *CampaignEvaluator) legacyTimeoutDue(taskID int64) bool {
+	if ce == nil || ce.m == nil || ce.m.pg == nil || taskID <= 0 {
+		return false
+	}
+	var deadline sql.NullTime
+	var timeoutSec int
+	if err := ce.m.pg.QueryRow(`SELECT deadline_at, COALESCE(timeout_seconds,0) FROM tasks WHERE id=$1`, taskID).Scan(&deadline, &timeoutSec); err != nil {
+		return false
+	}
+	return timeoutSec > 0 && deadline.Valid && !ce.now().Before(deadline.Time)
+}
+
 // taskBusy reports whether a task currently has an active planner/worker LLM
 // call or an in-flight task operation. Stagnation never fires while busy.
 func (ce *CampaignEvaluator) taskBusy(taskID int64) bool {
@@ -589,6 +605,12 @@ func (ce *CampaignEvaluator) HandleBudgetExceeded(be *db.ErrBudgetExceeded) {
 	if ce == nil || be == nil || ce.m == nil || ce.m.pg == nil {
 		return
 	}
+	// Legacy timeout wins ties and earlier deadlines. Never install a campaign
+	// stop barrier or persist a budget reason when the timeout is already due.
+	if be.TaskID > 0 && ce.legacyTimeoutDue(be.TaskID) {
+		ce.deferToLegacyTimeout(ce.getBaseCtx(), be.TaskID)
+		return
+	}
 	taskIDStr := strconv.FormatInt(be.TaskID, 10)
 	if ce.engine != nil && be.TaskID > 0 && !ce.engine.isSettling(taskIDStr) {
 		ce.engine.markCampaignStopping(taskIDStr)
@@ -637,6 +659,10 @@ func (ce *CampaignEvaluator) StopTask(ctx context.Context, taskID int64, reason 
 	if ce.engine != nil && ce.engine.isSettling(taskIDStr) {
 		return false, nil
 	}
+	if ce.legacyTimeoutDue(taskID) {
+		ce.deferToLegacyTimeout(ctx, taskID)
+		return false, nil
+	}
 	// Stagnation must never stop while a planner/worker is active. The DB CAS
 	// also re-checks open/running intents in the same transaction.
 	if reason == db.StopReasonStagnated && ce.taskBusy(taskID) {
@@ -656,15 +682,16 @@ func (ce *CampaignEvaluator) StopTask(ctx context.Context, taskID int64, reason 
 
 	won, campID, err := ce.m.StopTaskCampaign(dbCtx, taskIDStr, reason, detail)
 	if err != nil {
-		if ce.engine != nil && !isTerminalStatus(ce.m.TaskStatus(taskIDStr)) {
+		if ce.engine != nil {
 			ce.engine.clearCampaignStopping(taskIDStr)
 		}
 		return false, err
 	}
 	if !won {
-		// Another stop reason or terminal status (e.g. timeout) already won, or
-		// the task is not eligible. Clear the barrier only if still non-terminal.
-		if ce.engine != nil && !isTerminalStatus(ce.m.TaskStatus(taskIDStr)) {
+		// Another stop reason or terminal status (e.g. timeout) already won.
+		// Always clear a barrier installed above so a terminal task is never
+		// left permanently blocked from a legitimate later revive/resume.
+		if ce.engine != nil {
 			ce.engine.clearCampaignStopping(taskIDStr)
 		}
 		return false, nil
@@ -717,6 +744,7 @@ func (ce *CampaignEvaluator) StopCampaign(ctx context.Context, campaignID int64,
 	now := ce.now()
 	targetIDs := make([]int64, 0, len(rows)+1)
 	seen := make(map[int64]bool, len(rows)+1)
+	deferredLegacy := make(map[int64]bool)
 
 	for _, row := range rows {
 		taskIDStr := strconv.FormatInt(row.TaskID, 10)
@@ -732,6 +760,7 @@ func (ce *CampaignEvaluator) StopCampaign(ctx context.Context, campaignID int64,
 				tieLegacy = !row.DeadlineAt.After(campDeadline)
 			}
 			if tieLegacy {
+				deferredLegacy[row.TaskID] = true
 				ce.deferToLegacyTimeout(ctx, row.TaskID)
 				continue
 			}
@@ -742,7 +771,7 @@ func (ce *CampaignEvaluator) StopCampaign(ctx context.Context, campaignID int64,
 
 	// Ensure the triggering task itself is also stopped even if it hit budget
 	// exhaustion before first_run_at was stamped (e.g. during DecomposeGoals).
-	if triggerTaskID > 0 && !seen[triggerTaskID] {
+	if triggerTaskID > 0 && !seen[triggerTaskID] && !deferredLegacy[triggerTaskID] {
 		taskIDStr := strconv.FormatInt(triggerTaskID, 10)
 		if !ce.skipInMemory(taskIDStr) {
 			targetIDs = append(targetIDs, triggerTaskID)

@@ -64,6 +64,31 @@ WHERE relation.source_task_id=$1 LIMIT 1`, taskID).Scan(&dependent)
 	if _, err := tx.Exec(`LOCK TABLE assets, exploration_anchors IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 		return err
 	}
+	// Release any outstanding reserved LLM budget rows for this (paused/archived)
+	// task so reserved counters do not stay stranded while the state is cold.
+	var releaseCampID, releaseTok int64
+	var releaseCost float64
+	if relErr := tx.QueryRow(`SELECT s.campaign_id,
+       COALESCE(SUM(r.reserved_tokens),0),
+       COALESCE(SUM(r.reserved_cost),0)::double precision
+FROM task_campaign_state s
+LEFT JOIN llm_budget_reservations r ON r.task_id=s.task_id AND r.status='reserved'
+WHERE s.task_id=$1
+GROUP BY s.campaign_id`, taskID).Scan(&releaseCampID, &releaseTok, &releaseCost); relErr == nil {
+		if _, err := tx.Exec(`UPDATE llm_budget_reservations SET status='released', settled_at=now() WHERE task_id=$1 AND status='reserved'`, taskID); err != nil {
+			return err
+		}
+		if releaseTok > 0 || releaseCost > 0 {
+			if _, err := tx.Exec(`UPDATE task_campaign_state SET tokens_reserved=GREATEST(0, tokens_reserved-$2), cost_reserved=GREATEST(0, cost_reserved-$3) WHERE task_id=$1`, taskID, releaseTok, releaseCost); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE campaign_budget_state SET tokens_reserved=GREATEST(0, tokens_reserved-$2), cost_reserved=GREATEST(0, cost_reserved-$3) WHERE campaign_id=$1`, releaseCampID, releaseTok, releaseCost); err != nil {
+				return err
+			}
+		}
+	} else if !errors.Is(relErr, sql.ErrNoRows) {
+		return relErr
+	}
 	if _, err := tx.Exec(`DELETE FROM intercept_pending WHERE COALESCE(task_id,'')=$1`, strconv.FormatInt(taskID, 10)); err != nil {
 		return err
 	}
@@ -253,13 +278,24 @@ SELECT EXISTS(
 		if !ok {
 			return nil, conflictErr("cannot restore bounty task %d: campaign %d no longer exists", taskID, campaignID)
 		}
-		var stateCount int
 		stateRaw := remappedRawTable(snapshot.Tables, "task_campaign_state")
-		if len(stateRaw) > 0 {
-			_ = tx.QueryRow(`SELECT json_array_length($1::json)`, string(stateRaw)).Scan(&stateCount)
-		}
-		if stateCount != 1 {
+		stateRows, decErr := decodeArchiveRows(stateRaw)
+		if decErr != nil || len(stateRows) != 1 {
 			return nil, conflictErr("cannot restore bounty task %d: campaign state snapshot is missing or invalid", taskID)
+		}
+		stateRow := stateRows[0]
+		stateTaskID, _ := jsonInt64(stateRow["task_id"])
+		stateCampID, _ := jsonInt64(stateRow["campaign_id"])
+		stateProgID, _ := jsonInt64(stateRow["program_id"])
+		statePolicyID, _ := jsonInt64(stateRow["policy_id"])
+		if stateTaskID != taskID || stateCampID != campaignID {
+			return nil, conflictErr("cannot restore bounty task %d: campaign state row does not match task/campaign", taskID)
+		}
+		if stateProgID <= 0 || !rowExists(tx, "programs", stateProgID) {
+			return nil, conflictErr("cannot restore bounty task %d: program %d from campaign snapshot no longer exists", taskID, stateProgID)
+		}
+		if statePolicyID <= 0 || !rowExists(tx, "policies", statePolicyID) {
+			return nil, conflictErr("cannot restore bounty task %d: policy %d from campaign snapshot no longer exists", taskID, statePolicyID)
 		}
 	} else {
 		taskRow["engagement_mode"] = mode
@@ -416,7 +452,9 @@ func decodeArchiveRows(raw json.RawMessage) ([]map[string]any, error) {
 }
 
 func rowExists(tx *sql.Tx, table string, id int64) bool {
-	if table != "task_categories" && table != "llm_profiles" && table != "companies" && table != "tasks" && table != "assets" {
+	switch table {
+	case "task_categories", "llm_profiles", "companies", "tasks", "assets", "programs", "policies", "campaigns":
+	default:
 		return false
 	}
 	var exists bool

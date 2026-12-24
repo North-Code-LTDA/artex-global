@@ -16,7 +16,7 @@ import (
 // DefaultBudgetGuardMaxOutputTokens is the conservative output-token fallback
 // used when neither CompletionRequest.MaxTokens nor the active LLM profile
 // specifies an output cap.
-const DefaultBudgetGuardMaxOutputTokens = 8192
+const DefaultBudgetGuardMaxOutputTokens = 32768
 
 const budgetCleanupTimeout = 10 * time.Second
 
@@ -57,7 +57,7 @@ type BudgetEstimate struct {
 //     is guaranteed never to underestimate input tokens.
 //   - OutputTokens: effective output cap — req.MaxTokens when >0, else
 //     defaultMaxTokens (profile/provider cap) when >0, else
-//     DefaultBudgetGuardMaxOutputTokens (8192).
+//     DefaultBudgetGuardMaxOutputTokens (32768).
 //   - TotalTokens: InputTokens + OutputTokens.
 //   - CostUSD: InputTokens × max(input, cache_read, cache_write rate) +
 //     OutputTokens × output rate (USD per 1M tokens from campaign pricing).
@@ -233,10 +233,18 @@ func (g *BudgetGuardProvider) reserve(ctx context.Context, req llm.CompletionReq
 	res, err := g.store.ReserveLLMBudget(ctx, g.taskID, g.agentName, est.TotalTokens, est.CostUSD)
 	if err != nil {
 		var be *db.ErrBudgetExceeded
-		if errors.As(err, &be) && g.onBudgetExhausted != nil {
-			g.onBudgetExhausted(ctx, be)
+		if errors.As(err, &be) {
+			log.Printf("[budget-guard] reserve-denied task_id=%d campaign_id=%d agent=%s scope=%s reason=%s",
+				be.TaskID, be.CampaignID, g.agentName, be.Scope, be.Reason)
+			if g.onBudgetExhausted != nil {
+				g.onBudgetExhausted(ctx, be)
+			}
 		}
 		return nil, err
+	}
+	if res != nil {
+		log.Printf("[budget-guard] reserve task_id=%d campaign_id=%d agent=%s reservation=%d tokens=%d cost=%.8f",
+			res.TaskID, res.CampaignID, g.agentName, res.ID, res.ReservedTokens, res.ReservedCost)
 	}
 	return res, nil
 }
@@ -255,6 +263,9 @@ func (g *BudgetGuardProvider) finalizeReservation(ctx context.Context, res *db.B
 		if relErr := g.store.ReleaseLLMBudget(cleanupCtx, res.ID); relErr != nil {
 			log.Printf("[budget-guard] task_id=%d campaign_id=%d agent=%s release reservation=%d failed: %v",
 				res.TaskID, res.CampaignID, g.agentName, res.ID, relErr)
+		} else {
+			log.Printf("[budget-guard] release task_id=%d campaign_id=%d agent=%s reservation=%d",
+				res.TaskID, res.CampaignID, g.agentName, res.ID)
 		}
 		return
 	}
@@ -272,6 +283,8 @@ func (g *BudgetGuardProvider) finalizeReservation(ctx context.Context, res *db.B
 			res.TaskID, res.CampaignID, g.agentName, res.ID, settleErr)
 		return
 	}
+	log.Printf("[budget-guard] settle task_id=%d campaign_id=%d agent=%s reservation=%d tokens=%d cost=%.8f exhausted=%v",
+		res.TaskID, res.CampaignID, g.agentName, res.ID, actualTokens, actualCost, newlyExhausted)
 	if len(newlyExhausted) > 0 && g.onBudgetExhausted != nil {
 		reason := newlyExhausted[0]
 		g.onBudgetExhausted(cleanupCtx, &db.ErrBudgetExceeded{
@@ -284,9 +297,28 @@ func (g *BudgetGuardProvider) finalizeReservation(ctx context.Context, res *db.B
 	}
 }
 
+// withOutputCap ensures every guarded provider call carries an explicit output
+// cap so the conservative reservation cannot underestimate provider default
+// output (models with profile max_tokens=0 often default above 8k).
+func (g *BudgetGuardProvider) withOutputCap(req llm.CompletionRequest) llm.CompletionRequest {
+	if req.MaxTokens > 0 {
+		return req
+	}
+	cap := 0
+	if g.defaultMaxTokens != nil {
+		cap = g.defaultMaxTokens()
+	}
+	if cap <= 0 {
+		cap = DefaultBudgetGuardMaxOutputTokens
+	}
+	req.MaxTokens = cap
+	return req
+}
+
 // Complete implements llm.Provider for non-streaming calls, reserving before
 // calling inner and settling or releasing afterwards.
 func (g *BudgetGuardProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	req = g.withOutputCap(req)
 	res, err := g.reserve(ctx, req)
 	if err != nil {
 		return llm.Message{}, "", llm.Usage{}, err
@@ -301,6 +333,7 @@ func (g *BudgetGuardProvider) Complete(ctx context.Context, req llm.CompletionRe
 // post-call settlement/release.
 func (g *BudgetGuardProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
 	return func(yield func(llm.StreamEvent, error) bool) {
+		req = g.withOutputCap(req)
 		res, err := g.reserve(ctx, req)
 		if err != nil {
 			yield(llm.StreamEvent{}, err)

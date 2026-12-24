@@ -619,6 +619,13 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 	// redteam, and standalone chat sessions keep the original provider untouched.
 	if sourceTaskID > 0 && s.m != nil && s.m.pg != nil {
 		if pt, ptErr := s.m.pg.GetTask(sourceTaskID); ptErr == nil && pt != nil && pt.EngagementMode == db.EngagementModeBounty {
+			// Mark the source task busy while a triggered conversation (e.g. reporter)
+			// is running so stagnation can never stop it mid-LLM call.
+			if s.engine != nil {
+				sid := strconv.FormatInt(sourceTaskID, 10)
+				s.engine.BeginLLMCall(sid)
+				defer s.engine.EndLLMCall(sid)
+			}
 			if baseProv := ca.Provider(); baseProv != nil {
 				defaultMax := 0
 				if eff := s.effectiveProfileForAgent(c.AgentKey, c.LLMProfileID); eff != nil {

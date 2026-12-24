@@ -161,6 +161,16 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 		}
 		mode = s.resumeAdmissionMode(t)
 	}
+	// A bounty task stopped by campaign budget/stagnation must be resumed only
+	// through the campaign resume flow (which clears/validates stop state and
+	// increments budgets atomically). Generic goal/chat revives are rejected.
+	if isBountyTask(t) {
+		if taskNum, err := parseTaskID(t.ID); err == nil {
+			if st, stErr := s.m.pg.GetTaskCampaignState(taskNum); stErr == nil && st != nil && st.StopReason != "" {
+				return false, fmt.Errorf("bounty task is stopped (%s); use campaign resume", st.StopReason)
+			}
+		}
+	}
 	wasTerminal := isTerminalStatus(lifecycle.Status)
 	wasPaused := lifecycle.Paused || s.engine.IsPaused(t.ID)
 	wasQueued := lifecycle.Queued
@@ -258,6 +268,9 @@ func (s *Server) hasReadyQueuedTask(excludeID string) bool {
 }
 
 func (s *Server) startAdmittedTask(t *Task, mode string) {
+	if isBountyTask(t) {
+		s.engine.clearCampaignStopping(t.ID)
+	}
 	if isBountyTask(t) && s.campaignEval != nil {
 		if stopped, _ := s.campaignEval.EvaluateTaskOnResume(s.ctx, t); stopped {
 			s.engine.paused.Delete(t.ID)
