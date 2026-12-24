@@ -1,0 +1,31 @@
+# Programação de lotes — execução autônoma aprovada (2026-12-24)
+
+## Lotes (≤3 épicos por lote, em ordem)
+- **Lote 1 — Núcleo Bug Bounty:** P0 → P1 → P2 (aprovado no gate, condicionado aos 9
+  ajustes já incorporados em SPEC/PLAN/deploy-pipeline v2).
+- **Lote 2 — Caça e conversão:** P3 → P4 → P5.
+- **Lote 3 — Ecossistema:** P6 → P7 (se P6 for grande, separar avaliação/métricas antes
+  de P7 e registrar o ajuste de ordem aqui).
+
+## Regras de execução
+- Sem gate entre épicos do lote; só parar em blocker técnico sem solução segura, decisão
+  de produto irreversível, risco a dados/segurança ou conflito com diretriz.
+- Um épico por vez: branch/commits por épico, testes unitários/integração, QA independente
+  + review. Não avançar com teste/QA/review vermelhos; até 3 ciclos de correção.
+- Deploy incremental direto em `/opt/artex` ao final de cada épico validado: backup
+  (`pg_dump` + `data/` + tag anterior), imagem do fork com tag imutável `sha-<12>`,
+  migrações aditivas/idempotentes, feature flags default off, restart só do necessário,
+  smoke (`/api/health`, login/UI, fluxo afetado), rollback documentado. Falha de
+  deploy/smoke → reverter e parar o lote avisando o usuário.
+- Antes do primeiro deploy do Lote 1: neutralizar selfupdate/upstream, origin de
+  `/opt/artex` e compose de produção para a imagem do fork com tag imutável.
+- Ao final de cada épico: atualizar `docs/` e resumir (mudanças, arquivos, testes/resultado,
+  tag/imagem em produção, como testar na UI, limitações/riscos). Ao final do lote: resumo
+  consolidado.
+- Preservar compatibilidade, mudanças modulares, sem segredos em arquivos versionados.
+- Não tocar Tailscale `:8443 -> 127.0.0.1:49374`; não remover `artex_pgdata`.
+
+## Estado de execução
+- [ ] P0 — Fundação de campanha (P0a backend/API/engine/prompts + P0b UI) + deploy
+- [ ] P1 — Guard determinístico de RoE/escopo/rate limit + deploy
+- [ ] P2 — Memória de Programa + fingerprint/dedup + ledger de submissões + deploy
