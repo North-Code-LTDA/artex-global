@@ -1,0 +1,91 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+	"time"
+
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/egress"
+)
+
+const (
+	settingEgressGuardEnabled = "egress_guard_enabled"
+	settingEgressKillSwitch   = "egress_kill_switch"
+)
+
+// checkEgress is the deterministic RoE/scope/rate/window/method guard wired
+// into task guards. It applies only to bounty tasks; pentest/redteam/chat pass
+// through untouched. Any lookup/parse error is fail-closed for bounty tasks.
+func (s *Server) checkEgress(ctx context.Context, tool string, input json.RawMessage) (bool, string, func()) {
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return true, "", nil
+	}
+	ri := agent.RunInfoFrom(ctx)
+	taskID := ri.TaskID
+	if taskID <= 0 {
+		return true, "", nil
+	}
+	mode := ri.EngagementMode
+	if mode == "" {
+		if pt, err := s.m.pg.GetTask(taskID); err == nil && pt != nil {
+			mode = pt.EngagementMode
+		}
+	}
+	if mode != db.EngagementModeBounty {
+		return true, "", nil
+	}
+	if s.m.pg.GetBool(settingEgressKillSwitch, false) {
+		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=kill_switch", taskID, tool)
+		return false, "egress kill switch is active: all bounty egress is blocked", nil
+	}
+	if !s.m.pg.GetBool(settingEgressGuardEnabled, true) {
+		return true, "", nil
+	}
+	targets, err := egress.ExtractTargets(tool, input)
+	if err != nil {
+		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=%s", taskID, tool, err.Error())
+		return false, err.Error(), nil
+	}
+	if len(targets) == 0 {
+		return true, "", nil
+	}
+	data, err := s.m.pg.LoadTaskEgressPolicy(taskID)
+	if err != nil {
+		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=policy_load_failed:%v", taskID, tool, err)
+		return false, "egress: failed to load campaign policy/scope", nil
+	}
+	if data == nil {
+		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=no_campaign_policy", taskID, tool)
+		return false, "egress: no campaign policy/scope available (fail-closed)", nil
+	}
+	pol := egress.BuildPolicy(data, s.egressResolver)
+	now := time.Now().UTC()
+	var releases []func()
+	releaseAll := func() {
+		for _, fn := range releases {
+			if fn != nil {
+				fn()
+			}
+		}
+	}
+	for _, tgt := range targets {
+		dec := s.egressEngine.Check(ctx, taskID, pol, tgt, tgt.Method, now)
+		if !dec.Allowed {
+			releaseAll()
+			log.Printf("[egress] BLOCK task_id=%d tool=%s method=%s host=%s reason=%s", taskID, tool, tgt.Method, tgt.Host, dec.Reason)
+			return false, dec.Reason, nil
+		}
+		if dec.Release != nil {
+			releases = append(releases, dec.Release)
+		}
+	}
+	log.Printf("[egress] ALLOW task_id=%d tool=%s targets=%d", taskID, tool, len(targets))
+	var release func()
+	if len(releases) > 0 {
+		release = releaseAll
+	}
+	return true, "", release
+}

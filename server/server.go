@@ -23,6 +23,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/llmrec"
@@ -208,7 +209,9 @@ type Server struct {
 	// loaded at boot and updated atomically via PUT /api/settings.
 	campaignEnabledFlag atomic.Bool
 	// campaignEval evaluates shared campaign and per-task hard budgets for bounty tasks.
-	campaignEval *CampaignEvaluator
+	campaignEval   *CampaignEvaluator
+	egressEngine   *egress.Engine
+	egressResolver egress.Resolver
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -242,6 +245,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
+	s.egressEngine = egress.NewEngine()
+	m.SetEgressCheck(s.checkEgress)
 	s.campaignEval = s.engine.CampaignEvaluator()
 	s.campaignEval.SetOnTaskStopped(func() { go s.reconcileConcurrency() })
 	// First-run protection: cache the password hash and, while none is set, issue
@@ -3537,6 +3542,8 @@ func (s *Server) settingsPayload() map[string]any {
 		"notify_public_base_url":     notifyPublicBaseURL(s.m.pg),
 		"notify_digest_interval_min": notifyDigestIntervalMin(s.m.pg),
 		"campaign_enabled":           s.campaignEnabled(),
+		"egress_guard_enabled":       s.m.pg.GetBool(settingEgressGuardEnabled, true),
+		"egress_kill_switch":         s.m.pg.GetBool(settingEgressKillSwitch, false),
 	}
 }
 
@@ -3613,7 +3620,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// 에이전트를 다시 생성할 필요가 없다. null=변경 안 함.
 		OutputLanguage *string `json:"output_language"`
 		// Feature flag gating campaign/program/policy endpoints and UI (default false).
-		CampaignEnabled *bool `json:"campaign_enabled"`
+		CampaignEnabled    *bool `json:"campaign_enabled"`
+		EgressGuardEnabled *bool `json:"egress_guard_enabled"`
+		EgressKillSwitch   *bool `json:"egress_kill_switch"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -3627,6 +3636,18 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.CampaignEnabled != nil {
 		if err := s.setCampaignEnabled(*req.CampaignEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.EgressGuardEnabled != nil {
+		if err := s.m.pg.SetBool(settingEgressGuardEnabled, *req.EgressGuardEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.EgressKillSwitch != nil {
+		if err := s.m.pg.SetBool(settingEgressKillSwitch, *req.EgressKillSwitch); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

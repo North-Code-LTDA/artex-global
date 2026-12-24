@@ -34,6 +34,18 @@ type Guard struct {
 	attrib      map[string]int // failure attribution counts (Observer / G5)
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
+	egressCheck EgressCheck
+}
+
+// EgressCheck is the deterministic pre-tool egress/RoE hook. allowed=false blocks
+// with reason; release (optional) frees a concurrency lease after the call.
+type EgressCheck func(ctx context.Context, tool string, input json.RawMessage) (allowed bool, reason string, release func())
+
+// SetEgressCheck installs the deterministic egress/RoE check on this Guard.
+func (g *Guard) SetEgressCheck(fn EgressCheck) {
+	g.mu.Lock()
+	g.egressCheck = fn
+	g.mu.Unlock()
 }
 
 // New creates a Guard without user-configured intercept rules (used for pentest
@@ -73,6 +85,22 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 		}
 		_ = json.Unmarshal(ev.Input, &in)
 		cmd = in.Text
+	}
+	g.mu.Lock()
+	egress := g.egressCheck
+	g.mu.Unlock()
+	if egress != nil {
+		allowed, reason, release := egress(ctx, ev.ToolName, ev.Input)
+		if !allowed {
+			if release != nil {
+				release()
+			}
+			return g.block(ev.ToolName, systemBlockMessage(reason), cmd)
+		}
+		if release != nil {
+			// Release concurrency leases even if the tool aborts before PostToolUse.
+			time.AfterFunc(2*time.Minute, release)
+		}
 	}
 	g.record(ev.ToolName, "allow", "", cmd)
 	return g.applyIntercept(ctx, ev)

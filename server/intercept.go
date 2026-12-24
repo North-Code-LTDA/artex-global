@@ -25,7 +25,9 @@ const judgeWorkerLane = "judge"
 // chatGuard returns a guard wired with the manager's interceptor, used for chat
 // conversations. Called once per applyLLM so a new LLM config always gets a fresh guard.
 func (s *Server) chatGuard() *guard.Guard {
-	return guard.NewWithInterceptor(s.m.interceptor)
+	g := guard.NewWithInterceptor(s.m.interceptor)
+	g.SetEgressCheck(s.checkEgress)
+	return g
 }
 
 // 사용자에게 노출되는 판정(judge) 모델 오류 메시지(한국어). 이 오류는
