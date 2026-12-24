@@ -33,5 +33,5 @@
 
 ## Estado de execução
 - [x] P0 — Fundação de campanha (P0a backend/API/engine/prompts + P0b UI) + deploy — concluído em 2026-12-24 (tag `sha-754124a488a4`; ver `docs/tasks/p0-fundacao-campanha/SUMMARY.md`)
-- [ ] P1 — Guard determinístico de RoE/escopo/rate limit + deploy — não iniciado: `agy-run` atingiu quota dos modelos (RESOURCE_EXHAUSTED); retomar quando disponível
-- [ ] P2 — Memória de Programa + fingerprint/dedup + ledger de submissões + deploy — não iniciado (bloqueado atrás de P1/bloqueio operacional do agy-run)
+- [x] P1 — Guard determinístico de RoE/escopo/rate limit + deploy — concluído em 2026-12-24 (tag `sha-5be30a35e852`; ver `docs/tasks/p1-guard-deterministico/SUMMARY.md`)
+- [ ] P2 — Memória de Programa + fingerprint/dedup + ledger de submissões + deploy — SPEC/PLAN criados em `docs/tasks/p2-memoria-dedup-submissoes/`; implementação não iniciada nesta sessão
