@@ -35,6 +35,7 @@ type Planner struct {
 	webSearch         WebSearchOpts                          // web_search tool backend selection (off by default)
 	workDir           string                                 // shared work dir (surfaced in prompt as artifact-output target)
 	injectConstraints func() bool                            // resolver: inject task operation constraints into system prompt? (nil = yes)
+	engagementModeFn  func() string                          // resolver: task engagement mode (pentest|bounty|redteam; nil/empty = pentest)
 	nonStreamingFn    func() bool                            // resolver: use non-streaming (Complete) path? (nil = streaming)
 	noaEnabledFn      func() bool                            // resolver: use experimental noa compaction? (nil = off)
 	maxTokensFn       func() int                             // resolver: per-reply output cap (nil/0 = send no cap)
@@ -102,6 +103,18 @@ func (p *Planner) SetConstraintInject(fn func() bool) { p.injectConstraints = fn
 
 // wantConstraints reports whether constraint injection is enabled (default yes).
 func (p *Planner) wantConstraints() bool { return p.injectConstraints == nil || p.injectConstraints() }
+
+// SetEngagementMode wires a resolver returning this task's engagement mode
+// (pentest|bounty|redteam). Read per planning round so pre-start edits apply
+// without rebuilding the agent. nil/empty resolves to pentest.
+func (p *Planner) SetEngagementMode(fn func() string) { p.engagementModeFn = fn }
+
+func (p *Planner) engagementMode() string {
+	if p.engagementModeFn == nil {
+		return db.EngagementModePentest
+	}
+	return ResolvePromptMode(p.engagementModeFn())
+}
 
 // todoFor returns the task's persistent planning todo store, creating it on first
 // use. Shared across all of this task's planner wake-ups.
@@ -340,7 +353,11 @@ const plannerDefaultTmpl = `你是一个网络安全平台授权渗透测试系�
 不重复、不硬凑；但目标未达成、又有未覆盖且更深的打法时，该派就派。简洁、聚焦、高效。`
 
 func plannerSystem(goal, dataDir, workDir string) string {
-	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
+	return plannerSystemForMode(db.EngagementModePentest, goal, dataDir, workDir)
+}
+
+func plannerSystemForMode(mode, goal, dataDir, workDir string) string {
+	body := renderSystemForMode("planner", mode, plannerDefaultTmpl, PlannerVars{Goal: goal, DataDir: dataDir, Now: nowStr()})
 	return body + artifactSpec(workDir) + langDirective(resolveOutputLang())
 }
 
@@ -390,7 +407,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// 本任务的工作目录 <workDir>/tasks/<taskID>，先建好。
 	taskDir := ensureRunDir(p.workDir, taskID, 0)
 	ctx = intercept.WithReviewContext(ctx, taskDir, intercept.ReviewBackground{})
-	sysBody := plannerSystem(goal, p.workDir, taskDir)
+	sysBody := plannerSystemForMode(p.engagementMode(), goal, p.workDir, taskDir)
 	if p.wantConstraints() {
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,框定探索边界
 	}

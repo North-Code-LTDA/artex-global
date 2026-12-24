@@ -75,7 +75,11 @@ const goalsScopeTail = `
 // is intentionally left empty: the task description rides in the user message, not
 // the {{.EngagementDescription}} var (see DecomposeGoalsWithProvider).
 func goalsSystem(dataDir string, withScope bool) string {
-	sys := renderSystem("goals", goalsDefaultTmpl, GoalsVars{DataDir: dataDir, Now: nowStr()})
+	return goalsSystemForMode(db.EngagementModePentest, dataDir, withScope)
+}
+
+func goalsSystemForMode(mode, dataDir string, withScope bool) string {
+	sys := renderSystemForMode("goals", mode, goalsDefaultTmpl, GoalsVars{DataDir: dataDir, Now: nowStr()})
 	if withScope {
 		sys += goalsScopeTail
 	}
@@ -122,8 +126,15 @@ func DecomposeGoals(ctx context.Context, prov llm.Provider, dataDir, goalText, d
 // DecomposeGoalsWithProvider is the task-runtime variant used when a task has an
 // ordered provider chain. It preserves the same tools and write behavior while
 // letting the caller own provider selection/failover. maxTokens is the profile's
-// per-reply output cap (0 = send none).
+// per-reply output cap (0 = send none). Defaults to pentest engagement mode.
 func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as *db.AssetStore, ts *db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
+	return DecomposeGoalsWithProviderForMode(ctx, prov, db.EngagementModePentest, dataDir, goalText, desc, as, ts, taskID, nonStreaming, maxTokens, emit)
+}
+
+// DecomposeGoalsWithProviderForMode runs goal decomposition using the system
+// prompt resolved for engagement mode (pentest|bounty|redteam; empty/unknown
+// defaults to pentest, redteam maps to pentest).
+func DecomposeGoalsWithProviderForMode(ctx context.Context, prov llm.Provider, mode, dataDir, goalText, desc string, as *db.AssetStore, ts *db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
 	if prov == nil {
 		return nil
 	}
@@ -141,12 +152,13 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 	// web-edited description/schema on it applies here too.
 	tsx := &ToolSet{as: as, ts: ts, taskID: taskID, worker: "goals"}
 	// Wire add_task_scope only when we have a real asset store + task to write to.
-	// goalsSystem appends the scope-extraction tail in lockstep (withScope) so the
-	// prompt never asks for a tool that isn't present, and it owns the output-language
-	// tail last so a DB-edited body can't drop it. Description rides in the user
-	// message, NOT the {{.EngagementDescription}} var, so a prompt can't inject it twice.
+	// goalsSystemForMode appends the scope-extraction tail in lockstep (withScope)
+	// so the prompt never asks for a tool that isn't present, and it owns the
+	// output-language tail last so a DB-edited body can't drop it. Description rides
+	// in the user message, NOT the {{.EngagementDescription}} var, so a prompt can't
+	// inject it twice.
 	withScope := as != nil && taskID > 0
-	sys := goalsSystem(dataDir, withScope)
+	sys := goalsSystemForMode(mode, dataDir, withScope)
 	// set_constraints 始终可用(不依赖 asset store):正文已含「先抽操作约束再拆目标」这步
 	// (可在 agent 编辑页改措辞),这里只需接上工具。
 	tools := []actool.CoreTool{tsx.setGoals(), tsx.setConstraints()}

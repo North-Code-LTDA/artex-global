@@ -545,6 +545,25 @@ func (s *Server) pgGetAgent(w http.ResponseWriter, r *http.Request) {
 	if vers == nil {
 		vers = []db.PromptVersion{}
 	}
+	bountyCur, _ := pg.CurrentPromptForMode(a.ID, db.EngagementModeBounty)
+	bountyVers, _ := pg.ListPromptVersionsForMode(a.ID, db.EngagementModeBounty)
+	if bountyVers == nil {
+		bountyVers = []db.PromptVersion{}
+	}
+	_, hasPentestDef := agent.BuiltinPromptForMode(a.Key, db.EngagementModePentest)
+	_, hasBountyDef := agent.BuiltinPromptForMode(a.Key, db.EngagementModeBounty)
+	promptModes := map[string]any{
+		db.EngagementModePentest: map[string]any{
+			"prompt":      cur,
+			"versions":    vers,
+			"has_default": hasPentestDef,
+		},
+		db.EngagementModeBounty: map[string]any{
+			"prompt":      bountyCur,
+			"versions":    bountyVers,
+			"has_default": hasBountyDef,
+		},
+	}
 	mcp, _ := pg.AgentVisible(a.ID, "mcp")
 	sk, _ := pg.AgentSkillNames(a.ID)
 	if sk == nil {
@@ -560,8 +579,10 @@ func (s *Server) pgGetAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{
 		"agent": agentDTO(a), "prompt": cur, "variables": vars, "versions": vers,
-		"visibility":   map[string]any{"mcp": mcp, "skill": sk},
-		"llm_profiles": llmProfiles, // 可绑定的 LLM 配置候选
+		"prompt_modes":            promptModes,
+		"bounty_prompt_supported": hasBountyDef,
+		"visibility":              map[string]any{"mcp": mcp, "skill": sk},
+		"llm_profiles":            llmProfiles, // 可绑定的 LLM 配置候选
 
 		"wrapup_prompt":            a.WrapupPrompt,                  // 已保存的收尾提示词(空=用内置默认)
 		"wrapup_default":           agent.WrapupDefault(a.Key),      // 内置默认(供占位/恢复默认)
@@ -577,13 +598,22 @@ func (s *Server) pgGetAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pgSavePrompt(w http.ResponseWriter, r *http.Request) {
-	pg, a, ok := s.agentByKey(w, r)
-	if !ok {
-		return
+	var body struct {
+		Template       string `json:"template"`
+		Note           string `json:"note"`
+		EngagementMode string `json:"engagement_mode"`
 	}
-	var body struct{ Template, Note string }
 	if err := decode(r, &body); err != nil {
 		writeErr(w, 400, err.Error())
+		return
+	}
+	mode, err := db.NormalizePromptMode(body.EngagementMode)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	pg, a, ok := s.agentByKey(w, r)
+	if !ok {
 		return
 	}
 	vars, _ := pg.PromptVars(a.ID)
@@ -591,32 +621,48 @@ func (s *Server) pgSavePrompt(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, bad)
 		return
 	}
-	ver, err := pg.SavePrompt(a.ID, body.Template, body.Note, "ui")
+	ver, err := pg.SavePromptForMode(a.ID, mode, body.Template, body.Note, "ui")
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"version": ver})
+	writeJSON(w, 200, map[string]any{"version": ver, "engagement_mode": mode})
 }
 
-// pgResetPrompt restores an agent's prompt body to the in-code built-in default
-// (段 [A]). Only built-in agents have a code default; custom agents have none.
+// pgResetPrompt restores an agent's prompt body for engagement_mode (default
+// pentest) to the in-code built-in default (段 [A]). Built-in agents have a
+// pentest default; goals/planner/worker also have a bounty default. Agents
+// without a built-in default for the requested mode receive 400.
 func (s *Server) pgResetPrompt(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		EngagementMode string `json:"engagement_mode"`
+	}
+	if r.Body != nil {
+		if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) {
+			writeErr(w, 400, err.Error())
+			return
+		}
+	}
+	mode, err := db.NormalizePromptMode(body.EngagementMode)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	pg, a, ok := s.agentByKey(w, r)
 	if !ok {
 		return
 	}
-	tmpl, has := agent.BuiltinPromptSeeds()[a.Key]
+	tmpl, has := agent.BuiltinPromptForMode(a.Key, mode)
 	if !has {
 		writeErr(w, 400, errMgmtNoBuiltinPrompt)
 		return
 	}
-	ver, err := pg.ResetPromptToDefault(a.ID, tmpl)
+	ver, err := pg.ResetPromptForModeToDefault(a.ID, mode, tmpl)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"version": ver})
+	writeJSON(w, 200, map[string]any{"version": ver, "engagement_mode": mode})
 }
 
 // pgSaveWrapup stores an agent's wrap-up (settlement) prompt — the text injected on
@@ -721,16 +767,21 @@ func (s *Server) pgResetTaskTimeoutWrapup(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) pgListPromptVersions(w http.ResponseWriter, r *http.Request) {
+	mode, err := db.NormalizePromptMode(r.URL.Query().Get("engagement_mode"))
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	pg, a, ok := s.agentByKey(w, r)
 	if !ok {
 		return
 	}
-	vers, err := pg.ListPromptVersions(a.ID)
+	vers, err := pg.ListPromptVersionsForMode(a.ID, mode)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"versions": vers})
+	writeJSON(w, 200, map[string]any{"engagement_mode": mode, "versions": vers})
 }
 
 func (s *Server) pgPromptVars(w http.ResponseWriter, r *http.Request) {
@@ -746,26 +797,57 @@ func (s *Server) pgPromptVars(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"variables": withGlobalVars(vars)})
 }
 
+// pgPreviewPrompt renders a prompt template with catalog example values (and
+// optional sample overrides) without saving anything to the DB.
+// When template is empty, it resolves the active prompt for engagement_mode
+// (default pentest): for bounty, if no bounty prompt is stored in DB, it falls
+// back to the built-in bounty default (when present) and otherwise falls back
+// to the pentest prompt (DB current, else built-in pentest default) — matching
+// runtime resolution.
 func (s *Server) pgPreviewPrompt(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Template       string            `json:"template"`
+		Sample         map[string]string `json:"sample"`
+		EngagementMode string            `json:"engagement_mode"`
+	}
+	if r.Body != nil {
+		if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) {
+			writeErr(w, 400, err.Error())
+			return
+		}
+	}
+	mode, err := db.NormalizePromptMode(body.EngagementMode)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	pg, a, ok := s.agentByKey(w, r)
 	if !ok {
 		return
 	}
-	var body struct {
-		Template string            `json:"template"`
-		Sample   map[string]string `json:"sample"`
-	}
-	_ = decode(r, &body)
 	vars, _ := pg.PromptVars(a.ID)
-	if body.Template == "" {
-		body.Template, _ = pg.CurrentPrompt(a.ID)
+	tmpl := body.Template
+	if tmpl == "" {
+		tmpl, _ = pg.CurrentPromptForMode(a.ID, mode)
+		if tmpl == "" && mode == db.EngagementModeBounty {
+			if def, has := agent.BuiltinPromptForMode(a.Key, db.EngagementModeBounty); has {
+				tmpl = def
+			} else {
+				tmpl, _ = pg.CurrentPromptForMode(a.ID, db.EngagementModePentest)
+				if tmpl == "" {
+					if pdef, has := agent.BuiltinPromptForMode(a.Key, db.EngagementModePentest); has {
+						tmpl = pdef
+					}
+				}
+			}
+		}
 	}
-	rendered, err := renderPrompt(body.Template, withGlobalVars(vars), body.Sample)
+	rendered, err := renderPrompt(tmpl, withGlobalVars(vars), body.Sample)
 	if err != nil {
-		writeJSON(w, 200, map[string]any{"rendered": "", "error": err.Error()})
+		writeJSON(w, 200, map[string]any{"engagement_mode": mode, "rendered": "", "error": err.Error()})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"rendered": rendered})
+	writeJSON(w, 200, map[string]any{"engagement_mode": mode, "rendered": rendered})
 }
 
 func (s *Server) pgGetAgentVisibility(w http.ResponseWriter, r *http.Request) {

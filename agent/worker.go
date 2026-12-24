@@ -74,6 +74,9 @@ type Worker struct {
 	// injected into the worker system prompt. Read per run so the settings toggle
 	// takes effect without rebuilding the agent. nil = inject (default).
 	injectConstraints func() bool
+	// engagementModeFn resolves this task's engagement mode (pentest|bounty|redteam).
+	// Read per run so pre-start edits apply without rebuilding. nil/empty = pentest.
+	engagementModeFn func() string
 	// nonStreamingFn resolves whether this run uses the non-streaming (Complete)
 	// path. Read per run so a profile/task toggle takes effect without rebuilding
 	// the agent. nil = streaming (default).
@@ -140,6 +143,18 @@ func (w *Worker) SetConstraintInject(fn func() bool) { w.injectConstraints = fn 
 
 // wantConstraints reports whether constraint injection is enabled (default yes).
 func (w *Worker) wantConstraints() bool { return w.injectConstraints == nil || w.injectConstraints() }
+
+// SetEngagementMode wires a resolver returning this task's engagement mode
+// (pentest|bounty|redteam). Read per run so pre-start edits apply without
+// rebuilding the agent. nil/empty resolves to pentest.
+func (w *Worker) SetEngagementMode(fn func() string) { w.engagementModeFn = fn }
+
+func (w *Worker) engagementMode() string {
+	if w.engagementModeFn == nil {
+		return db.EngagementModePentest
+	}
+	return ResolvePromptMode(w.engagementModeFn())
+}
 
 // SetRunTimeout configures the per-intent wall-clock budget for the main
 // exploration (0 = unlimited). When it fires, the SDK settlement phase still runs
@@ -286,7 +301,11 @@ func ensureRunDir(base string, taskID, intentID int64) string {
 func cmdOutDir(dir string) string { return filepath.Join(dir, "cmd-output") }
 
 func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
-	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
+	return workerSystemForMode(db.EngagementModePentest, proxyAddr, caCert, dataDir, runDir)
+}
+
+func workerSystemForMode(mode, proxyAddr, caCert, dataDir, runDir string) string {
+	body := renderSystemForMode("worker", mode, workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
 	// caCert is present only when the recording MITM is on, which is exactly when
 	// the traffic_* tools are registered — so it gates the traffic-tool note.
 	// Optional finding guidance is added for every role after tool resolution.
@@ -393,7 +412,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// inherit a parent run's background into the action reviewer.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
 	overview := renderWorkerGraphOverview(tsx.graphOverviewData())
-	sysBody := workerSystem(w.proxyAddr, w.proxyCACert, w.workDir, runDir)
+	sysBody := workerSystemForMode(w.engagementMode(), w.proxyAddr, w.proxyCACert, w.workDir, runDir)
 	if w.wantConstraints() {
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守
 	}

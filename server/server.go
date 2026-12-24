@@ -278,6 +278,17 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			}
 			return t, true
 		}
+		agent.PromptModeOverride = func(key, mode string) (string, bool) {
+			a, err := m.pg.GetAgentByKey(key)
+			if err != nil || a == nil {
+				return "", false
+			}
+			t, err := m.pg.CurrentPromptForMode(a.ID, agent.ResolvePromptMode(mode))
+			if err != nil || t == "" {
+				return "", false
+			}
+			return t, true
+		}
 		// Wire DB-stored wrap-up (settlement) prompts. Empty column → built-in default.
 		agent.WrapupOverride = func(key string) (string, bool) {
 			a, err := m.pg.GetAgentByKey(key)

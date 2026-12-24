@@ -3,8 +3,11 @@ package agent
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"text/template"
 	"time"
+
+	"github.com/Autumn-27/artex/db"
 )
 
 // PromptOverride, if set, returns the stored system-prompt template for an agent
@@ -12,6 +15,12 @@ import (
 // When nil or no override exists, agents use their built-in default prompt — so
 // behavior is identical until a user edits a prompt in the UI.
 var PromptOverride func(agentKey string) (string, bool)
+
+// PromptModeOverride, if set, returns the stored system-prompt template for an
+// (agentKey, engagementMode) pair and whether one exists. The server wires it to
+// db.CurrentPromptForMode. Existing PromptOverride remains honored for pentest
+// and tests so legacy behavior is unchanged.
+var PromptModeOverride func(agentKey, mode string) (string, bool)
 
 // Prompt-variable structs — fields mirror each agent's catalog (docs §5a) so a
 // user template referencing a catalog variable renders; referencing anything else
@@ -42,6 +51,10 @@ func renderSystem(agentKey, def string, vars any) string {
 		if t, ok := PromptOverride(agentKey); ok && t != "" {
 			tmpl = t
 		}
+	} else if PromptModeOverride != nil {
+		if t, ok := PromptModeOverride(agentKey, db.EngagementModePentest); ok && t != "" {
+			tmpl = t
+		}
 	}
 	if out, err := renderTmpl(tmpl, vars); err == nil {
 		return out
@@ -51,6 +64,38 @@ func renderSystem(agentKey, def string, vars any) string {
 		return out
 	}
 	return def
+}
+
+// renderSystemForMode returns the rendered system-prompt BODY (段 [A]) for
+// (agentKey, mode).
+//   - pentest, redteam, empty, or unknown mode → resolves to pentest and runs
+//     the exact existing renderSystem path (DB/PromptOverride + pentestDef).
+//   - bounty → checks PromptModeOverride(agentKey, "bounty") first; if absent,
+//     empty, or fails template execution, falls back to the code-owned bounty
+//     default via BuiltinPromptForMode; if this agent has no bounty default,
+//     falls back to the pentest prompt via renderSystem.
+//
+// Callers always append code-owned tails (langDirective, artifactSpec,
+// workerTrafficBlock, goalsScopeTail, constraintBlock, etc.) AFTER this.
+func renderSystemForMode(agentKey, mode, pentestDef string, vars any) string {
+	resolved := ResolvePromptMode(mode)
+	if resolved == db.EngagementModePentest {
+		return renderSystem(agentKey, pentestDef, vars)
+	}
+	if PromptModeOverride != nil {
+		if t, ok := PromptModeOverride(agentKey, resolved); ok && strings.TrimSpace(t) != "" {
+			if out, err := renderTmpl(t, vars); err == nil {
+				return out
+			}
+		}
+	}
+	if modeDef, ok := BuiltinPromptForMode(agentKey, resolved); ok && strings.TrimSpace(modeDef) != "" {
+		if out, err := renderTmpl(modeDef, vars); err == nil {
+			return out
+		}
+		return modeDef
+	}
+	return renderSystem(agentKey, pentestDef, vars)
 }
 
 // langDirective is the output-language tail: a code-owned segment

@@ -726,83 +726,7 @@ func (d *DB) PromptVars(agentID int64) ([]PromptVar, error) {
 	return out, rows.Err()
 }
 
-// CurrentPrompt returns the agent's active template text ("" if none set yet).
-func (d *DB) CurrentPrompt(agentID int64) (string, error) {
-	var tmpl sql.NullString
-	err := d.QueryRow(`SELECT p.template_text FROM agents a JOIN agent_prompts p ON p.id=a.current_prompt_id WHERE a.id=$1`, agentID).Scan(&tmpl)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
-	return tmpl.String, err
-}
-
-// SeedPromptIfEmpty writes the code-default template as the agent's first prompt
-// version ONLY when it has none yet (current_prompt_id IS NULL). Mirrors
-// SeedTool's first-insert-only philosophy: a user's edited prompt is never
-// clobbered on restart. Idempotent — a no-op once any version exists.
-func (d *DB) SeedPromptIfEmpty(agentID int64, tmpl string) error {
-	var cur sql.NullInt64
-	if err := d.QueryRow(`SELECT current_prompt_id FROM agents WHERE id=$1`, agentID).Scan(&cur); err != nil {
-		return err
-	}
-	if cur.Valid {
-		return nil // already seeded or user-edited → leave it
-	}
-	_, err := d.SavePrompt(agentID, tmpl, "内置默认", "system")
-	return err
-}
-
-// ResetPromptToDefault appends the code-default template as a new version and
-// points current at it — the explicit "恢复为内置默认" action.
-func (d *DB) ResetPromptToDefault(agentID int64, tmpl string) (int, error) {
-	return d.SavePrompt(agentID, tmpl, "恢复为内置默认", "system")
-}
-
-// SavePrompt appends a new version and points current_prompt_id at it.
-func (d *DB) SavePrompt(agentID int64, template, note, by string) (int, error) {
-	tx, err := d.Begin()
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	var ver int
-	if err := tx.QueryRow(`SELECT COALESCE(max(version),0)+1 FROM agent_prompts WHERE agent_id=$1`, agentID).Scan(&ver); err != nil {
-		return 0, err
-	}
-	var pid int64
-	if err := tx.QueryRow(`INSERT INTO agent_prompts(agent_id,version,template_text,note,updated_by) VALUES ($1,$2,$3,NULLIF($4,''),NULLIF($5,'')) RETURNING id`,
-		agentID, ver, template, note, by).Scan(&pid); err != nil {
-		return 0, err
-	}
-	if _, err := tx.Exec(`UPDATE agents SET current_prompt_id=$1 WHERE id=$2`, pid, agentID); err != nil {
-		return 0, err
-	}
-	return ver, tx.Commit()
-}
-
-type PromptVersion struct {
-	Version   int       `json:"version"`
-	Template  string    `json:"template_text"`
-	Note      string    `json:"note,omitempty"`
-	CreatedAt time.Time `json:"ts"`
-}
-
-func (d *DB) ListPromptVersions(agentID int64) ([]PromptVersion, error) {
-	rows, err := d.Query(`SELECT version,template_text,COALESCE(note,''),created_at FROM agent_prompts WHERE agent_id=$1 ORDER BY version DESC`, agentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []PromptVersion{}
-	for rows.Next() {
-		var v PromptVersion
-		if err := rows.Scan(&v.Version, &v.Template, &v.Note, &v.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
-}
+// Prompt storage and mode-scoped versioning live in prompts.go.
 
 // ---------- MCP servers ----------
 
@@ -815,7 +739,7 @@ type MCPServer struct {
 	Env       json.RawMessage `json:"env"`
 	URL       string          `json:"url,omitempty"`
 	Enabled   bool            `json:"enabled"`
-	Insecure  bool            `json:"insecure"` // http: skip TLS cert verification (self-signed servers, issue #108)
+	Insecure  bool            `json:"insecure"`        // http: skip TLS cert verification (self-signed servers, issue #108)
 	Tools     []string        `json:"tools,omitempty"` // cached tool names (mcp_tools_cache)
 }
 

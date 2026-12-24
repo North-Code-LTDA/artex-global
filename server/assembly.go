@@ -187,10 +187,12 @@ func idSet(ids []int64) map[int64]bool {
 	return m
 }
 
-// seedPrompts writes each built-in agent's code-default prompt body into
-// agent_prompts on startup — first-insert only (SeedPromptIfEmpty is a no-op once
-// any version exists), so the DB becomes the authoritative editable source while
-// user edits survive restarts. Runs after seedBuiltins has created the agent rows.
+// seedPrompts writes each built-in agent's code-default prompt body (pentest)
+// and any built-in mode variants (e.g. bounty for goals/planner/worker) into
+// agent_prompts on startup — first-insert only (SeedPrompt*IfEmpty is a no-op
+// once any version exists for that mode), so the DB becomes the authoritative
+// editable source while user edits survive restarts. Runs after seedBuiltins
+// has created the agent rows.
 func seedPrompts(pg *db.DB) {
 	for key, tmpl := range agent.BuiltinPromptSeeds() {
 		a, err := pg.GetAgentByKey(key)
@@ -200,6 +202,18 @@ func seedPrompts(pg *db.DB) {
 		}
 		if err := pg.SeedPromptIfEmpty(a.ID, tmpl); err != nil {
 			log.Printf("[prompts] seed %s failed: %v", key, err)
+		}
+	}
+	for key, modes := range agent.BuiltinPromptModeSeeds() {
+		a, err := pg.GetAgentByKey(key)
+		if err != nil || a == nil {
+			log.Printf("[prompts] seed mode variants for %s skipped: agent does not exist (%v)", key, err)
+			continue
+		}
+		for mode, tmpl := range modes {
+			if err := pg.SeedPromptForModeIfEmpty(a.ID, mode, tmpl); err != nil {
+				log.Printf("[prompts] seed %s (%s) failed: %v", key, mode, err)
+			}
 		}
 	}
 }
