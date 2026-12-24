@@ -198,8 +198,9 @@
 - **Lote 1 em execução (2026-12-24):** P0 concluído, testado e deployado em `/opt/artex`
   com a imagem `ghcr.io/north-code-ltda/artex-global:sha-754124a488a4` (commits
   `59efa42`..`754124a`; ver `docs/tasks/p0-fundacao-campanha/SUMMARY.md`). P1 concluído e
-  deployado (`sha-5be30a35e852`) com guard determinístico de escopo/egresso; P2 tem
-  SPEC/PLAN em `docs/tasks/p2-memoria-dedup-submissoes/` e implementação pendente.
+  deployado (`sha-5be30a35e852`) com guard determinístico de escopo/egresso; P2 implementado e
+  deployado (`sha-328f8d8eb88d`); P1.1 é o próximo item obrigatório e o guard ainda NÃO
+  é barreira dura para campanhas reais até P1.1 em produção.
   Programação/estado em `docs/tasks/LOTE_PROGRAM.md`.
   - Intake e mapa em `PROJECT_CONTEXT.md`; contexto em
     `docs/context/2026-12-24-handoff-bugbounty.md`.

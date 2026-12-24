@@ -34,4 +34,5 @@
 ## Estado de execução
 - [x] P0 — Fundação de campanha (P0a backend/API/engine/prompts + P0b UI) + deploy — concluído em 2026-12-24 (tag `sha-754124a488a4`; ver `docs/tasks/p0-fundacao-campanha/SUMMARY.md`)
 - [x] P1 — Guard determinístico de RoE/escopo/rate limit + deploy — concluído em 2026-12-24 (tag `sha-5be30a35e852`; ver `docs/tasks/p1-guard-deterministico/SUMMARY.md`)
-- [ ] P2 — Memória de Programa + fingerprint/dedup + ledger de submissões + deploy — SPEC/PLAN criados em `docs/tasks/p2-memoria-dedup-submissoes/`; implementação não iniciada nesta sessão
+- [x] P2 — Memória de Programa + fingerprint/dedup + ledger de submissões + deploy — implementado e deployado em 2026-12-24 (tag `sha-328f8d8eb88d`; ver `docs/tasks/p2-memoria-dedup-submissoes/SUMMARY.md`; QA/reviewer independentes do P2 ainda pendentes)
+- [ ] P1.1 — Fechamento do guard (IP pinado via proxy dedicado + redirects fora do escopo, flake `server -race`, toggles de egresso/kill switch na UI se simples) — PRÓXIMO OBRIGATÓRIO antes de qualquer campanha/alvo real. Enquanto não estiver em produção, o guard P1 NÃO é barreira dura para campanhas reais.
