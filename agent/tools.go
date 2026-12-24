@@ -57,6 +57,11 @@ type ToolSet struct {
 	ts              *db.ExplorationStore
 	worker          string
 	taskID          int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
+	// engagementMode controls mode-specific tool behavior (pentest|bounty|redteam;
+	// empty defaults to pentest). In bounty mode, goal_met is excluded from
+	// PlannerTools / refused if called, and prove_goal records milestones without
+	// setting GoalMet=true.
+	engagementMode string
 	// coverageDisabled mirrors tasks.coverage_enabled=false. Stored inverted so the
 	// zero value (all existing ToolSet constructions) means ENABLED — matching the
 	// DB default (true). When true: graphOverviewData drops the coverage block, the
@@ -168,6 +173,54 @@ func NewToolSet(ts *db.ExplorationStore, worker string) *ToolSet {
 // dual-write to the standalone findings table (which survives task deletion).
 func (t *ToolSet) SetTaskID(id int64) { t.taskID = id }
 
+// SetEngagementMode configures this ToolSet's task engagement mode
+// (pentest|bounty|redteam; empty defaults to pentest).
+func (t *ToolSet) SetEngagementMode(mode string) {
+	t.engagementMode = strings.TrimSpace(mode)
+}
+
+// EngagementMode returns the configured engagement mode (defaults to pentest).
+func (t *ToolSet) EngagementMode() string {
+	if t.engagementMode == "" {
+		return db.EngagementModePentest
+	}
+	return t.engagementMode
+}
+
+func (t *ToolSet) isBountyMode() bool {
+	return ResolvePromptMode(t.engagementMode) == db.EngagementModeBounty
+}
+
+// bountyDisallowedTools lists tools that must never be offered in continuous
+// bounty mode (goal_met would terminate the campaign by goal satisfaction).
+var bountyDisallowedTools = map[string]bool{"goal_met": true}
+
+// filterModeDisallowedTools removes tools forbidden for mode. Pentest, redteam,
+// empty, and unknown modes return tools unchanged.
+func filterModeDisallowedTools(mode string, tools []actool.CoreTool) []actool.CoreTool {
+	if ResolvePromptMode(mode) != db.EngagementModeBounty {
+		return tools
+	}
+	out := make([]actool.CoreTool, 0, len(tools))
+	for _, tool := range tools {
+		if bountyDisallowedTools[tool.Name()] {
+			continue
+		}
+		out = append(out, tool)
+	}
+	return out
+}
+
+// DropModeDisallowedTools removes tools disallowed for this ToolSet's active
+// engagement mode (e.g. goal_met in bounty mode). Pentest/redteam/legacy return
+// tools unchanged.
+func (t *ToolSet) DropModeDisallowedTools(tools []actool.CoreTool) []actool.CoreTool {
+	if !t.isBountyMode() {
+		return tools
+	}
+	return filterModeDisallowedTools(t.engagementMode, tools)
+}
+
 // SetCoverageEnabled records whether this task has the asset-coverage feature on
 // (default enabled). Passing false makes graphOverviewData omit the coverage block
 // and DropCoverageTools filter the two coverage-only tools out of the agent's tool
@@ -216,6 +269,8 @@ func (t *ToolSet) ListWorkerTracesTool() actool.CoreTool   { return t.listWorker
 func (t *ToolSet) SearchWorkerTracesTool() actool.CoreTool { return t.searchAllWorkerTraces() }
 func (t *ToolSet) NodeDetailTool() actool.CoreTool         { return t.nodeDetail() }
 func (t *ToolSet) AddHintTool() actool.CoreTool            { return t.addHint() }
+func (t *ToolSet) ProveGoalTool() actool.CoreTool          { return t.proveGoal() }
+func (t *ToolSet) GoalMetTool() actool.CoreTool            { return t.goalMet() }
 
 // SetEnrich wires the async enrichment engine (DNS/HTTP auto-completion).
 func (t *ToolSet) SetEnrich(e EnrichTrigger) { t.enrich = e }
@@ -1161,7 +1216,7 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			"evidence_id": idp("证明它的发现/事实节点 id"),
 			"reason":      str("为什么这个证据满足该目标"),
 		}, "goal_id", "evidence_id"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				GoalID     json.RawMessage `json:"goal_id"`
 				EvidenceID json.RawMessage `json:"evidence_id"`
@@ -1182,6 +1237,11 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
 			_ = t.ts.SetNodeState(goal, "met")
+			// Continuous bounty mode: goals are milestones only — record met in the
+			// exploration graph without marking GoalMet=true or ending the task.
+			if t.isBountyMode() || ResolvePromptMode(RunInfoFrom(ctx).EngagementMode) == db.EngagementModeBounty {
+				return actool.Text(fmt.Sprintf("goal %d marked met (bounty milestone recorded; campaign continues)", goal)), nil
+			}
 			// 每标记一个目标 met，就检查本任务是否【所有目标】都已 met；若是，自动判定
 			// 任务完成（置 GoalMet），无需再依赖模型显式调 goal_met。
 			if goals, err := t.ts.ListByKind(db.KindGoal, 1000); err == nil && len(goals) > 0 {
@@ -1205,7 +1265,10 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 func (t *ToolSet) goalMet() actool.CoreTool {
 	return writeTool("goal_met", "【立即结束整个任务】——仅当你确认任务的【全部目标都已真正达成、整体收官】时才调（注意是任务【整体】完成；仅仅达成了其中某一个目标/某一个 flag/某一个漏洞【不算】——那种情况用 prove_goal 标记该目标即可）。⚠️它不是用来“结束本轮规划”的：本轮没有新意图要派、或在等 worker 产出，都【直接结束本轮即可，不要调本工具】（0 个意图是完全正常的）。正常判定优先用 prove_goal 逐个证明目标；goal_met 只是绕过逐个证明、直接从全局收官的手段。",
 		obj(map[string]any{"reason": str("达成理由（必须是目标真正达成的证据，不能是“本轮无新方向”这类结束本轮的理由）")}, "reason"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
+			if t.isBountyMode() || ResolvePromptMode(RunInfoFrom(ctx).EngagementMode) == db.EngagementModeBounty {
+				return actool.Errorf("goal_met is not available in bounty mode: continuous campaigns never terminate on goals; use prove_goal to record milestones instead"), nil
+			}
 			var a struct{ Reason string }
 			_ = json.Unmarshal(in, &a)
 			t.GoalMet = true
@@ -2031,7 +2094,7 @@ func (t *ToolSet) listWorkerTraces() actool.CoreTool {
 
 // PlannerTools is the read + intent-generation + goal-judgement tool set.
 func (t *ToolSet) PlannerTools() []actool.CoreTool {
-	return []actool.CoreTool{
+	tools := []actool.CoreTool{
 		t.graphOverview(), t.listFindings(), t.listFacts(), t.nodeDetail(),
 		// cold-digest §6.1: restore folded cold nodes (digest body → members → detail).
 		t.expandDigest(),
@@ -2051,4 +2114,5 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// list_untested_assets：按需查本任务范围内未测资产(类型+分页)，自行决定补测。
 		t.listUntestedAssets(),
 	}
+	return t.DropModeDisallowedTools(tools)
 }

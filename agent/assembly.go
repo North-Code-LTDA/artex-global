@@ -60,6 +60,12 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 	if ToolResolve != nil {
 		out = ToolResolve(ctx, agentKey, out)
 	}
+	// Engagement-mode tool filter runs AFTER ToolResolve so DB tool bindings or
+	// domainReg injection can never re-introduce tools forbidden by the mode
+	// (e.g. goal_met in continuous bounty mode).
+	if mode := RunInfoFrom(ctx).EngagementMode; mode != "" {
+		out = filterModeDisallowedTools(mode, out)
+	}
 	out, def.FindingGuidance = findingWorkflowTools(agentKey, out)
 	// Register lowercase/snake_case aliases for the CamelCase built-ins (Bash →
 	// bash, WebFetch → web_fetch) and defer them, so a model that drifts to the

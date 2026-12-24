@@ -77,6 +77,9 @@ type Worker struct {
 	// engagementModeFn resolves this task's engagement mode (pentest|bounty|redteam).
 	// Read per run so pre-start edits apply without rebuilding. nil/empty = pentest.
 	engagementModeFn func() string
+	// campaignContextFn returns the deterministic campaign policy summary injected
+	// into the worker's system prompt before the intent block (bounty only).
+	campaignContextFn func(context.Context) string
 	// nonStreamingFn resolves whether this run uses the non-streaming (Complete)
 	// path. Read per run so a profile/task toggle takes effect without rebuilding
 	// the agent. nil = streaming (default).
@@ -148,6 +151,11 @@ func (w *Worker) wantConstraints() bool { return w.injectConstraints == nil || w
 // (pentest|bounty|redteam). Read per run so pre-start edits apply without
 // rebuilding the agent. nil/empty resolves to pentest.
 func (w *Worker) SetEngagementMode(fn func() string) { w.engagementModeFn = fn }
+
+// SetCampaignContext wires a per-run provider returning the deterministic
+// campaign policy summary injected into the worker's system prompt before the
+// intent block (bounty only). Read on every Execute() run.
+func (w *Worker) SetCampaignContext(fn func(context.Context) string) { w.campaignContextFn = fn }
 
 func (w *Worker) engagementMode() string {
 	if w.engagementModeFn == nil {
@@ -378,7 +386,9 @@ func (w *Worker) ExecuteWithMessage(ctx context.Context, name string, taskID int
 }
 
 func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, intent *db.Node, hooks harness.HookRunner, emit func(db.Activity), enr EnrichTrigger, notifyFinding func(int64, string), requestID, message string) (harness.TerminalReason, WriteCounts, error) {
+	mode := w.engagementMode()
 	tsx := NewToolSet(ts, name)
+	tsx.SetEngagementMode(mode)
 	tsx.SetFindingRecorder(w.findingRecorder)
 	tsx.SetTaskID(taskID)
 	coverageEnabled := as == nil || as.CoverageEnabled(taskID)
@@ -396,7 +406,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// worker 刻意不给 MultiEdit/Glob/Grep：文件精改用 Edit、检索走 Bash(grep/find)，
 	// 收敛工具面、减少低价值调用。其余 SDK 默认工具(Read/Write/Edit/LS/Bash/Sleep)照常。
 	base = append(base, defaultToolsExcept("MultiEdit", "Glob", "Grep")...)
-	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID})
+	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID, EngagementMode: mode})
 	tools, def, cleanup := AugmentTools(ctx, "worker", base)
 	defer cleanup()
 
@@ -412,9 +422,14 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// inherit a parent run's background into the action reviewer.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
 	overview := renderWorkerGraphOverview(tsx.graphOverviewData())
-	sysBody := workerSystemForMode(w.engagementMode(), w.proxyAddr, w.proxyCACert, w.workDir, runDir)
+	sysBody := workerSystemForMode(mode, w.proxyAddr, w.proxyCACert, w.workDir, runDir)
 	if w.wantConstraints() {
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守
+	}
+	if mode == db.EngagementModeBounty && w.campaignContextFn != nil {
+		if campBlock := strings.TrimSpace(w.campaignContextFn(ctx)); campBlock != "" {
+			sysBody += "\n\n" + campBlock
+		}
 	}
 	// 意图块 → 意图锚定资产块 → 启动指令，依次追加到 system 尾部（与 constraintBlock 同一套追加法）。
 	sysBody += renderIntentTask(intent)

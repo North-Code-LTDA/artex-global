@@ -151,6 +151,7 @@ func DecomposeGoalsWithProviderForMode(ctx context.Context, prov llm.Provider, m
 	// each goal under the task root. This is the catalog's real set_goals tool, so a
 	// web-edited description/schema on it applies here too.
 	tsx := &ToolSet{as: as, ts: ts, taskID: taskID, worker: "goals"}
+	tsx.SetEngagementMode(mode)
 	// Wire add_task_scope only when we have a real asset store + task to write to.
 	// goalsSystemForMode appends the scope-extraction tail in lockstep (withScope)
 	// so the prompt never asks for a tool that isn't present, and it owns the

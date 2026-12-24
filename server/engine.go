@@ -153,11 +153,12 @@ type Engine struct {
 	plannerRound sync.Map // taskID -> int, planner round counter (for UI round separators)
 
 	// 任务级超时(见 docs/任务级超时与收尾设计.md):
-	settling     sync.Map // taskID -> bool, 任务已进入收尾时序(停止派/领新意图)
-	deadline     sync.Map // taskID -> int64 unix, 绝对截止时刻(首次运行时盖章;0/缺省=不限)
-	stamped      sync.Map // taskID -> bool, first_run_at 是否已盖章(本进程内只盖一次)
-	inflight     sync.Map // taskID -> *int64, 在跑的 planner.Plan + worker.Execute 计数(用于 drain)
-	coordStarted sync.Map // taskID -> bool, deadline 协调器是否已启动(Run/reload 去重)
+	settling         sync.Map // taskID -> bool, 任务已进入收尾时序(停止派/领新意图)
+	campaignStopping sync.Map // taskID -> bool, campaign stop barrier (hook for T8/T9 budget/stagnation stops)
+	deadline         sync.Map // taskID -> int64 unix, 绝对截止时刻(首次运行时盖章;0/缺省=不限)
+	stamped          sync.Map // taskID -> bool, first_run_at 是否已盖章(本进程内只盖一次)
+	inflight         sync.Map // taskID -> *int64, 在跑的 planner.Plan + worker.Execute 计数(用于 drain)
+	coordStarted     sync.Map // taskID -> bool, deadline 协调器是否已启动(Run/reload 去重)
 
 	// resolve returns a task's dedicated planner/worker (wired by the server as the
 	// authoritative task-router). nil,nil means this task is deliberately unavailable
@@ -297,6 +298,7 @@ func (e *Engine) StopTask(taskID string) {
 	e.dropCnt.Delete(taskID)
 	e.plannerRound.Delete(taskID)
 	e.settling.Delete(taskID)
+	e.campaignStopping.Delete(taskID)
 	e.deadline.Delete(taskID)
 	e.stamped.Delete(taskID)
 	e.inflight.Delete(taskID)
@@ -353,6 +355,33 @@ func (e *Engine) execContextFor(parent context.Context, taskID string) context.C
 	e.execCtx[taskID] = c
 	e.execCancel[taskID] = cancel
 	return c
+}
+
+// isBountyTask reports whether t currently runs in continuous bug-bounty mode.
+// Pentest, redteam, and legacy (empty) modes return false.
+func isBountyTask(t *Task) bool {
+	return t != nil && t.lifecycleSnapshot().EngagementMode == db.EngagementModeBounty
+}
+
+// isCampaignStopping reports whether a campaign-level stop (budget/stagnation,
+// driven by T8/T9) is in progress for taskID.
+func (e *Engine) isCampaignStopping(taskID string) bool {
+	v, _ := e.campaignStopping.Load(taskID)
+	b, _ := v.(bool)
+	return b
+}
+
+// markCampaignStopping installs the campaign stop barrier for taskID. Returns
+// true only for the first caller (idempotent stop hook for T8/T9).
+func (e *Engine) markCampaignStopping(taskID string) bool {
+	_, loaded := e.campaignStopping.LoadOrStore(taskID, true)
+	return !loaded
+}
+
+// clearCampaignStopping removes the campaign stop barrier for taskID (used on
+// campaign resume in T9).
+func (e *Engine) clearCampaignStopping(taskID string) {
+	e.campaignStopping.Delete(taskID)
 }
 
 // IsPaused reports whether a task is user-paused.
@@ -873,29 +902,39 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		if e.isSettling(t.ID) {
 			return
 		}
+		// Campaign stop barrier (hook for T8/T9 budget/stagnation stops): once
+		// stopping, discard planner wakes cleanly.
+		if e.isCampaignStopping(t.ID) {
+			return
+		}
+		bounty := isBountyTask(t)
 		// goalless（人工直投）分支：任务已无 open 目标时 planner 不跑——跑了会重判
 		// met→cancelExec 杀掉用户经主 agent 直投的意图。是否结束改由 frontier 决定：
 		// 还有 open/running 意图 → 保持 running、静默等待；意图已全部跑干 → 落 done。
 		// 整段纯 Go、不触发任何 LLM 调用，也不打规划轮 marker。
-		if open, err := t.Store.HasOpenGoal(); err == nil && !open {
-			t.drainTriggers() // 丢弃累积的 done/finding 触发，避免 goalless 长会话里无界增长
-			if active, err := t.Store.HasActiveIntent(); err == nil && !active {
-				// frontier 抽干且无在跑意图 → 收尾。用 Guarded 版做 CAS，避免踩到并发的
-				// pause/delete/超时收尾的状态转换。
-				if won, err := e.m.SetTaskStatusGuarded(t.ID, "done"); err != nil {
-					log.Printf("[goalless] task %s failed to persist done state: %v", t.ID, err)
-				} else if won {
-					e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
-						Summary: goallessTaskDoneSummary})
+		// Continuous bounty tasks skip this branch: goals are milestones only and
+		// having zero open goals must NEVER auto-finish or suppress planning.
+		if !bounty {
+			if open, err := t.Store.HasOpenGoal(); err == nil && !open {
+				t.drainTriggers() // 丢弃累积的 done/finding 触发，避免 goalless 长会话里无界增长
+				if active, err := t.Store.HasActiveIntent(); err == nil && !active {
+					// frontier 抽干且无在跑意图 → 收尾。用 Guarded 版做 CAS，避免踩到并发的
+					// pause/delete/超时收尾的状态转换。
+					if won, err := e.m.SetTaskStatusGuarded(t.ID, "done"); err != nil {
+						log.Printf("[goalless] task %s failed to persist done state: %v", t.ID, err)
+					} else if won {
+						e.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
+							Summary: goallessTaskDoneSummary})
+					}
 				}
+				return // goalless 分支永不进入 planner.Plan
 			}
-			return // goalless 分支永不进入 planner.Plan
 		}
 		if !e.beginTaskOperation(t.ID) {
 			return
 		}
 		defer e.decInflight(t.ID)
-		e.stampFirstRun(t) // 首次真正规划 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
+		e.stampFirstRun(t) // 首次真正规划 → 盖 first_run_at (+ 算 deadline; bounty 无 timeout 也盖章)
 		e.touch(t.ID)
 		emit := func(r db.Activity) { e.emitActivity(t, r) }
 		ectx := e.clockCtx(e.execContextFor(ctx, t.ID), t, false) // cancellable by Pause; 带任务 deadline
@@ -917,6 +956,10 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		switch {
 		case err != nil && ectx.Err() == nil:
 			log.Printf("[planner] task %s planning error: %v", t.ID, err)
+		case met && isBountyTask(t):
+			// Continuous bounty objective: never set status="done" or cancel
+			// running workers when goals are met.
+			log.Printf("[planner] task %s (bounty) ignoring goal-met signal (continuous campaign): %s", t.ID, reason)
 		case met:
 			log.Printf("[planner] task %s goals met: %s", t.ID, reason)
 			// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
@@ -976,6 +1019,12 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 				return
 			}
 			continue // 任务超时收尾中:不再领新意图(在跑的自行收尾,协调器等其 drain)
+		}
+		if e.isCampaignStopping(t.ID) {
+			if sleepCtx(ctx, 1000*time.Millisecond) {
+				return
+			}
+			continue // campaign stop barrier (T8/T9 hook): stop claiming new intents
 		}
 		if isTerminalStatus(e.m.TaskStatus(t.ID)) {
 			if sleepCtx(ctx, 1000*time.Millisecond) {

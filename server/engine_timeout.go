@@ -91,10 +91,17 @@ func (e *Engine) resetTimeoutRevival(taskID string) {
 	e.coordStarted.Delete(taskID)
 }
 
-// stampFirstRun records first_run_at + deadline_at on the FIRST real run (LLM ready)
-// of a timeout task, once per process. No-op when the task has no timeout.
+// stampFirstRun records first_run_at (+ deadline_at when TimeoutSeconds > 0) on
+// the FIRST real run (LLM ready) of a timeout task OR any bounty task, once per
+// process. Pentest/redteam tasks without TimeoutSeconds remain a no-op.
+// T8/T9 will extend this hook to also initialize campaign_budget_state.clock_started_at
+// and task_campaign_state.last_progress_at.
 func (e *Engine) stampFirstRun(t *Task) {
-	if t.TimeoutSeconds <= 0 {
+	if t == nil || e.m == nil {
+		return
+	}
+	bounty := isBountyTask(t)
+	if t.TimeoutSeconds <= 0 && !bounty {
 		return
 	}
 	if _, loaded := e.stamped.LoadOrStore(t.ID, true); loaded {
@@ -109,6 +116,8 @@ func (e *Engine) stampFirstRun(t *Task) {
 	if dl > 0 {
 		e.deadline.Store(t.ID, dl)
 		log.Printf("[deadline] task %s first run, deadline %s", t.ID, time.Unix(dl, 0).Format("2006-01-02 15:04:05"))
+	} else if bounty {
+		log.Printf("[campaign] task %s first run stamped", t.ID)
 	}
 }
 
@@ -211,8 +220,9 @@ func (e *Engine) settleTask(ctx context.Context, t *Task) {
 
 	// ⑥ 定终态(带守卫):met → done(completed);否则 timeout。若常规路径已先落 done,
 	// 守卫(SetTaskStatusGuarded)会拒绝覆盖,保留 completed 语义。
+	// Bounty tasks never convert legacy timeout into "done" via goal satisfaction.
 	status := "timeout"
-	if met {
+	if met && !isBountyTask(t) {
 		status = "done"
 	}
 	won, err := e.m.SetTaskStatusGuarded(t.ID, status)
@@ -265,8 +275,8 @@ func (e *Engine) runFinalPlannerRound(ctx context.Context, t *Task) (met bool) {
 	e.EndLLMCall(t.ID)
 	if err != nil {
 		log.Printf("[deadline] task %s final planning error: %v", t.ID, err)
-	} else if met {
+	} else if met && !isBountyTask(t) {
 		log.Printf("[deadline] task %s final planning found goals met: %s", t.ID, reason)
 	}
-	return met
+	return met && !isBountyTask(t)
 }
