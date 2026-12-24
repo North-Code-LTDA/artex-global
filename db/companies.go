@@ -8,6 +8,8 @@ import (
 	"net"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // =====================================================================
@@ -49,7 +51,18 @@ type CompanyStore struct{ db *DB }
 var (
 	ErrCompanyNameConflict = errors.New("company name already exists")
 	ErrCompanyNotFound     = errors.New("company not found")
+	ErrCompanyHasPrograms  = &ConflictError{Message: "company cannot be deleted while programs reference it"}
 )
+
+func isProgramCompanyFKViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+		return false
+	}
+	return strings.Contains(pgErr.ConstraintName, "programs") ||
+		pgErr.TableName == "programs" ||
+		strings.Contains(pgErr.Detail, `table "programs"`)
+}
 
 const (
 	// 企业范围不限制规则条数:逐个 IP / 域名录入的范围动辄上千条,封顶只会逼用户
@@ -234,6 +247,9 @@ func (s *CompanyStore) DeleteCompanyWithAssets(id int64, deleteAssets bool) (ass
 	}
 	res, err := tx.Exec(`DELETE FROM companies WHERE id = $1`, id)
 	if err != nil {
+		if isProgramCompanyFKViolation(err) {
+			return 0, ErrCompanyHasPrograms
+		}
 		return 0, err
 	}
 	deleted, err := res.RowsAffected()

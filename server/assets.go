@@ -300,6 +300,10 @@ func (s *Server) deleteCompany(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusNotFound, "company not found")
 			return
 		}
+		if errors.Is(err, db.ErrCompanyHasPrograms) || errors.Is(err, db.ErrConflict) {
+			writeErr(w, http.StatusConflict, err.Error())
+			return
+		}
 		writeErr(w, 500, err.Error())
 		return
 	}

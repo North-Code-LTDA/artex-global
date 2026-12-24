@@ -204,6 +204,9 @@ type Server struct {
 	// writeErr, label and agent turn reads it, so it must not hit the settings
 	// table or config.json per call; putSettings refreshes it on change.
 	outputLang atomic.Value
+	// campaignEnabledFlag caches the fail-closed campaign_enabled feature flag
+	// loaded at boot and updated atomically via PUT /api/settings.
+	campaignEnabledFlag atomic.Bool
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -239,6 +242,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// First-run protection: cache the password hash and, while none is set, issue
 	// the console setup token (or apply ARTEX_ADMIN_PASSWORD) before any request.
 	s.bootstrapAuth()
+	s.initCampaignFlag()
 	s.initSideQuestions()
 	// 熔断阈值/冷却是失败路径上的热参数，启动时把全局重试策略推给 Registry 一次；
 	// 之后每次保存策略再推一次（saveLLMRetryPolicy）。
@@ -861,6 +865,24 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/companies/{id}", s.deleteCompany)
 	mux.HandleFunc("POST /api/companies/{id}/scope", s.addCompanyScope)
 	mux.HandleFunc("POST /api/companies/reattribute", s.reattribute)
+
+	// campaign system (gated by campaign_enabled feature flag)
+	mux.HandleFunc("GET /api/programs", s.listPrograms)
+	mux.HandleFunc("POST /api/programs", s.createProgram)
+	mux.HandleFunc("GET /api/programs/{id}", s.getProgram)
+	mux.HandleFunc("PATCH /api/programs/{id}", s.updateProgram)
+	mux.HandleFunc("DELETE /api/programs/{id}", s.deleteProgram)
+	mux.HandleFunc("GET /api/programs/{id}/policies", s.listProgramPolicies)
+	mux.HandleFunc("POST /api/programs/{id}/policies", s.createPolicy)
+	mux.HandleFunc("GET /api/policies/{id}", s.getPolicy)
+	mux.HandleFunc("PATCH /api/policies/{id}", s.updatePolicy)
+	mux.HandleFunc("DELETE /api/policies/{id}", s.deletePolicy)
+	mux.HandleFunc("GET /api/campaigns", s.listCampaigns)
+	mux.HandleFunc("POST /api/campaigns", s.createCampaign)
+	mux.HandleFunc("GET /api/campaigns/{id}", s.getCampaign)
+	mux.HandleFunc("PATCH /api/campaigns/{id}", s.updateCampaign)
+	mux.HandleFunc("DELETE /api/campaigns/{id}", s.deleteCampaign)
+	mux.HandleFunc("GET /api/campaigns/{id}/usage", s.getCampaignUsage)
 
 	mux.HandleFunc("GET /api/exploration/frontier", s.frontier)
 	mux.HandleFunc("GET /api/exploration/findings", s.findings)
@@ -3431,6 +3453,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"notify_enabled":             s.m.pg.GetBool(settingNotifyEnabled, true),
 		"notify_public_base_url":     notifyPublicBaseURL(s.m.pg),
 		"notify_digest_interval_min": notifyDigestIntervalMin(s.m.pg),
+		"campaign_enabled":           s.campaignEnabled(),
 	}
 }
 
@@ -3506,6 +3529,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// 사용자 대면 출력 언어(en/ko/zh/es/ja). 에이전트 훅이 매 턴 읽으므로 즉시 적용되고
 		// 에이전트를 다시 생성할 필요가 없다. null=변경 안 함.
 		OutputLanguage *string `json:"output_language"`
+		// Feature flag gating campaign/program/policy endpoints and UI (default false).
+		CampaignEnabled *bool `json:"campaign_enabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -3513,6 +3538,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.ConstraintsInjectPlanner != nil {
 		if err := s.m.pg.SetBool(settingConstraintsInjectPlanner, *req.ConstraintsInjectPlanner); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.CampaignEnabled != nil {
+		if err := s.setCampaignEnabled(*req.CampaignEnabled); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
