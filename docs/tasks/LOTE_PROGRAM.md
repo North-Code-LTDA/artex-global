@@ -19,6 +19,12 @@
   deploy/smoke → reverter e parar o lote avisando o usuário.
 - Antes do primeiro deploy do Lote 1: neutralizar selfupdate/upstream, origin de
   `/opt/artex` e compose de produção para a imagem do fork com tag imutável.
+- **Exceção registrada (2026-12-24):** o `agy-run` atingiu cota (`RESOURCE_EXHAUSTED`)
+  durante T9; o usuário autorizou fallback de implementação manual direta no workspace
+  `/srv/work/dev/artex`, mantendo SPEC/PLAN, branch, commits por tarefa, testes
+  unitários/integração, QA independente + reviewer, backup/migração/smoke/rollback no
+  deploy e registro em docs. Quando a cota voltar, reavaliar o uso do `agy-run` para os
+  épicos maiores; se a implementação direta for mais produtiva, registrar a decisão.
 - Ao final de cada épico: atualizar `docs/` e resumir (mudanças, arquivos, testes/resultado,
   tag/imagem em produção, como testar na UI, limitações/riscos). Ao final do lote: resumo
   consolidado.
