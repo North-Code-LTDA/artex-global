@@ -47,6 +47,12 @@ func TestCampaignSchemaLegacyMigrationAndIdempotency(t *testing.T) {
 
 	// 1. Roll the schema back to its pre-T1 legacy state inside this transaction.
 	rollbackLegacyDDL := `
+DROP TABLE IF EXISTS submissions;
+DROP TABLE IF EXISTS program_memory;
+ALTER TABLE findings DROP COLUMN IF EXISTS campaign_id;
+ALTER TABLE findings DROP COLUMN IF EXISTS program_id;
+ALTER TABLE findings DROP COLUMN IF EXISTS duplicate_of_id;
+ALTER TABLE findings DROP COLUMN IF EXISTS fingerprint;
 DELETE FROM agent_prompts WHERE engagement_mode <> 'pentest';
 DROP TABLE IF EXISTS task_campaign_stops;
 DROP TABLE IF EXISTS task_campaign_state;

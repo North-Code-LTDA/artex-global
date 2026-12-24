@@ -934,6 +934,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/campaigns/{id}", s.updateCampaign)
 	mux.HandleFunc("DELETE /api/campaigns/{id}", s.deleteCampaign)
 	mux.HandleFunc("GET /api/campaigns/{id}/usage", s.getCampaignUsage)
+	// P2: program memory, submissions ledger and safe export (gated by campaign_enabled)
+	mux.HandleFunc("GET /api/programs/{id}/memory", s.listProgramMemory)
+	mux.HandleFunc("POST /api/programs/{id}/memory", s.createProgramMemory)
+	mux.HandleFunc("PATCH /api/memory/{id}", s.updateProgramMemory)
+	mux.HandleFunc("DELETE /api/memory/{id}", s.deleteProgramMemory)
+	mux.HandleFunc("GET /api/findings/{id}/submissions", s.listFindingSubmissions)
+	mux.HandleFunc("POST /api/findings/{id}/submissions", s.createFindingSubmission)
+	mux.HandleFunc("PATCH /api/submissions/{id}", s.updateSubmission)
+	mux.HandleFunc("DELETE /api/submissions/{id}", s.deleteSubmission)
+	mux.HandleFunc("POST /api/findings/{id}/export", s.exportFindingBundle)
+	mux.HandleFunc("POST /api/campaigns/{id}/export", s.exportCampaignBundle)
 
 	mux.HandleFunc("GET /api/exploration/frontier", s.frontier)
 	mux.HandleFunc("GET /api/exploration/findings", s.findings)
@@ -3544,6 +3555,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"campaign_enabled":           s.campaignEnabled(),
 		"egress_guard_enabled":       s.m.pg.GetBool(settingEgressGuardEnabled, true),
 		"egress_kill_switch":         s.m.pg.GetBool(settingEgressKillSwitch, false),
+		"export_dir":                 func() string { v, _, _ := s.m.pg.GetSetting(settingExportDir); return v }(),
 	}
 }
 
@@ -3620,9 +3632,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// 에이전트를 다시 생성할 필요가 없다. null=변경 안 함.
 		OutputLanguage *string `json:"output_language"`
 		// Feature flag gating campaign/program/policy endpoints and UI (default false).
-		CampaignEnabled    *bool `json:"campaign_enabled"`
-		EgressGuardEnabled *bool `json:"egress_guard_enabled"`
-		EgressKillSwitch   *bool `json:"egress_kill_switch"`
+		CampaignEnabled    *bool   `json:"campaign_enabled"`
+		EgressGuardEnabled *bool   `json:"egress_guard_enabled"`
+		EgressKillSwitch   *bool   `json:"egress_kill_switch"`
+		ExportDir          *string `json:"export_dir"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -3648,6 +3661,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.EgressKillSwitch != nil {
 		if err := s.m.pg.SetBool(settingEgressKillSwitch, *req.EgressKillSwitch); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.ExportDir != nil {
+		if err := s.m.pg.SetSetting(settingExportDir, strings.TrimSpace(*req.ExportDir)); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

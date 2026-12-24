@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"strings"
@@ -312,7 +313,13 @@ func buildPlannerCampaignContextForTask(pg *db.DB, taskID int64) string {
 	if data == nil {
 		return ""
 	}
-	return agent.BuildPlannerCampaignContext(*data)
+	out := agent.BuildPlannerCampaignContext(*data)
+	if data.ProgramID > 0 {
+		if mem, merr := pg.ProgramMemoryDigest(context.Background(), data.ProgramID, 8); merr == nil && strings.TrimSpace(mem) != "" {
+			out += "\n\n" + mem
+		}
+	}
+	return out
 }
 
 func buildWorkerCampaignContextForTask(pg *db.DB, taskID int64) string {
@@ -324,5 +331,11 @@ func buildWorkerCampaignContextForTask(pg *db.DB, taskID int64) string {
 	if data == nil {
 		return ""
 	}
-	return agent.BuildWorkerCampaignContext(*data)
+	out := agent.BuildWorkerCampaignContext(*data)
+	if data.ProgramID > 0 {
+		if mem, merr := pg.ProgramMemoryDigest(context.Background(), data.ProgramID, 8); merr == nil && strings.TrimSpace(mem) != "" {
+			out += "\n\n" + mem
+		}
+	}
+	return out
 }

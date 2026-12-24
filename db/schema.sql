@@ -1568,3 +1568,63 @@ SELECT a.id, 'pentest', a.current_prompt_id
 FROM agents a
 WHERE a.current_prompt_id IS NOT NULL
 ON CONFLICT (agent_id, engagement_mode) DO NOTHING;
+
+-- =====================================================================
+-- O. P2 — Program memory, finding fingerprints/dedup, submissions
+-- Additive and idempotent; no destructive backfill.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS program_memory (
+    id            BIGSERIAL PRIMARY KEY,
+    program_id    BIGINT NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+    campaign_id   BIGINT REFERENCES campaigns(id) ON DELETE SET NULL,
+    task_id       BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
+    kind          TEXT NOT NULL CHECK (kind IN (
+                     'endpoint_tested','param_tested','dead_end','hypothesis',
+                     'finding','asset_tested','credential_ref','note')),
+    fingerprint   TEXT NOT NULL,
+    key           TEXT NOT NULL DEFAULT '',
+    summary       TEXT NOT NULL DEFAULT '',
+    detail        TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT '',
+    confidence    TEXT NOT NULL DEFAULT '',
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (program_id, kind, fingerprint)
+);
+CREATE INDEX IF NOT EXISTS idx_program_memory_recent ON program_memory(program_id, last_seen_at DESC, id DESC);
+DROP TRIGGER IF EXISTS trg_program_memory_upd ON program_memory;
+CREATE TRIGGER trg_program_memory_upd BEFORE UPDATE ON program_memory
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS fingerprint TEXT;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS duplicate_of_id BIGINT REFERENCES findings(id) ON DELETE SET NULL;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS program_id BIGINT REFERENCES programs(id) ON DELETE SET NULL;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS campaign_id BIGINT REFERENCES campaigns(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_findings_program_fp ON findings(program_id, fingerprint) WHERE fingerprint IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_findings_duplicate_of ON findings(duplicate_of_id) WHERE duplicate_of_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS submissions (
+    id            BIGSERIAL PRIMARY KEY,
+    finding_id    BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    program_id    BIGINT REFERENCES programs(id) ON DELETE SET NULL,
+    campaign_id   BIGINT REFERENCES campaigns(id) ON DELETE SET NULL,
+    platform      TEXT NOT NULL DEFAULT '',
+    external_id   TEXT NOT NULL DEFAULT '',
+    external_url  TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT 'draft' CHECK (status IN (
+                     'draft','ready','submitted','accepted','rejected','duplicate','paid','withdrawn')),
+    severity      TEXT NOT NULL DEFAULT '',
+    amount        NUMERIC(18,2),
+    currency      TEXT NOT NULL DEFAULT '',
+    feedback      TEXT NOT NULL DEFAULT '',
+    submitted_at  TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_submissions_finding ON submissions(finding_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_submissions_program ON submissions(program_id, id DESC);
+DROP TRIGGER IF EXISTS trg_submissions_upd ON submissions;
+CREATE TRIGGER trg_submissions_upd BEFORE UPDATE ON submissions
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();

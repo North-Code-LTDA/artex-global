@@ -219,6 +219,11 @@ VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
 		if err := TouchTaskCampaignProgressForExplorationTx(context.Background(), tx, s.expID); err != nil {
 			return 0, err
 		}
+		summary, _ := payload["summary"].(string)
+		detail, _ := payload["detail"].(string)
+		if err := RememberExplorationFactTx(context.Background(), tx, s.expID, summary, detail); err != nil {
+			return 0, err
+		}
 	}
 	return id, tx.Commit()
 }
