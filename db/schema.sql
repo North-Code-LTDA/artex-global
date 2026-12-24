@@ -1587,12 +1587,14 @@ CREATE TABLE IF NOT EXISTS program_memory (
     detail        TEXT NOT NULL DEFAULT '',
     status        TEXT NOT NULL DEFAULT '',
     confidence    TEXT NOT NULL DEFAULT '',
+    seen_count    BIGINT NOT NULL DEFAULT 1,
     first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     UNIQUE (program_id, kind, fingerprint)
 );
+ALTER TABLE program_memory ADD COLUMN IF NOT EXISTS seen_count BIGINT NOT NULL DEFAULT 1;
 CREATE INDEX IF NOT EXISTS idx_program_memory_recent ON program_memory(program_id, last_seen_at DESC, id DESC);
 DROP TRIGGER IF EXISTS trg_program_memory_upd ON program_memory;
 CREATE TRIGGER trg_program_memory_upd BEFORE UPDATE ON program_memory
@@ -1604,6 +1606,16 @@ ALTER TABLE findings ADD COLUMN IF NOT EXISTS program_id BIGINT REFERENCES progr
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS campaign_id BIGINT REFERENCES campaigns(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS idx_findings_program_fp ON findings(program_id, fingerprint) WHERE fingerprint IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_findings_duplicate_of ON findings(duplicate_of_id) WHERE duplicate_of_id IS NOT NULL;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS possible_duplicate_of_id BIGINT REFERENCES findings(id) ON DELETE SET NULL;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS fp_class TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS fp_asset TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS fp_endpoint TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS fp_param TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS fp_root_cause TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS fp_strength TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS known_issue TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_findings_possible_duplicate_of ON findings(possible_duplicate_of_id) WHERE possible_duplicate_of_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_findings_core_identity ON findings(program_id, fp_class, fp_asset, fp_endpoint, fp_param);
 
 CREATE TABLE IF NOT EXISTS submissions (
     id            BIGSERIAL PRIMARY KEY,
@@ -1625,6 +1637,7 @@ CREATE TABLE IF NOT EXISTS submissions (
 );
 CREATE INDEX IF NOT EXISTS idx_submissions_finding ON submissions(finding_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_submissions_program ON submissions(program_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status, id DESC);
 DROP TRIGGER IF EXISTS trg_submissions_upd ON submissions;
 CREATE TRIGGER trg_submissions_upd BEFORE UPDATE ON submissions
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();

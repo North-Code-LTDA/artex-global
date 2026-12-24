@@ -219,7 +219,14 @@ export function FindingsTable({
                       <span className="truncate font-medium">{f.name || f.vulnclass || t("table.unclassified")}</span>
                     )}
                     <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
-                    <Badge variant="outline">{t("table.trafficEvidence", { count: f.traffic_count ?? 0 })}</Badge>
+                    <div className="flex flex-wrap gap-1">
+                      <Badge variant="outline">{t("table.trafficEvidence", { count: f.traffic_count ?? 0 })}</Badge>
+                      {f.duplicate_of_id && <Badge variant="outline">{t("table.duplicateBadge")}</Badge>}
+                      {!f.duplicate_of_id && f.possible_duplicate_of_id && (
+                        <Badge variant="outline">{t("table.possibleDuplicateBadge")}</Badge>
+                      )}
+                      {f.known_issue && <Badge variant="outline">{t("table.knownIssueBadge")}</Badge>}
+                    </div>
                   </div>
                 </TableCell>
                 <TableCell>

@@ -1365,6 +1365,69 @@ export const api = {
     post<import("./types").Policy>(`/programs/${programId}/policies`, input),
   updatePolicy: (id: number, body: Record<string, unknown>) => patch<import("./types").Policy>(`/policies/${id}`, body),
   deletePolicy: (id: number) => del<{ ok: boolean }>(`/policies/${id}`),
+  // ---- P2: program memory, submissions ledger, safe export downloads ----
+  programMemory: (programId: number, kind?: string) => {
+    const q = kind ? `?kind=${encodeURIComponent(kind)}` : "";
+    return get<{ entries: import("./types").ProgramMemoryEntry[]; total: number }>(`/programs/${programId}/memory${q}`);
+  },
+  createProgramMemory: (programId: number, body: Record<string, unknown>) =>
+    post<import("./types").ProgramMemoryEntry>(`/programs/${programId}/memory`, body),
+  updateProgramMemory: (id: number, body: Record<string, unknown>) =>
+    patch<import("./types").ProgramMemoryEntry>(`/memory/${id}`, body),
+  deleteProgramMemory: (id: number) => del<{ ok: boolean }>(`/memory/${id}`),
+  findingSubmissions: (findingId: string | number) =>
+    get<{ submissions: import("./types").Submission[]; total: number }>(`/findings/${findingId}/submissions`).then(
+      (r) => arr(r.submissions),
+    ),
+  createSubmission: (findingId: string | number, body: Record<string, unknown>) =>
+    post<import("./types").Submission>(`/findings/${findingId}/submissions`, body),
+  updateSubmission: (id: number, body: Record<string, unknown>) =>
+    patch<import("./types").Submission>(`/submissions/${id}`, body),
+  deleteSubmission: (id: number) => del<{ ok: boolean }>(`/submissions/${id}`),
+  downloadFindingExport: async (findingId: string | number, format: "json" | "md") => {
+    const token = getToken();
+    const r = await fetch(`/api/findings/${findingId}/export/download?format=${format}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({ error: "export failed" }));
+      throw new Error(body.error ?? `export: ${r.status}`);
+    }
+    const blob = await r.blob();
+    const disp = r.headers.get("Content-Disposition") ?? "";
+    const m = disp.match(/filename="?([^";]+)"?/);
+    const filename = m?.[1] ?? `finding-${findingId}.${format}`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+  downloadCampaignExport: async (campaignId: number, format: "json" | "md" = "json") => {
+    const token = getToken();
+    const r = await fetch(`/api/campaigns/${campaignId}/export/download?format=${format}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({ error: "export failed" }));
+      throw new Error(body.error ?? `export: ${r.status}`);
+    }
+    const blob = await r.blob();
+    const disp = r.headers.get("Content-Disposition") ?? "";
+    const m = disp.match(/filename="?([^";]+)"?/);
+    const filename = m?.[1] ?? `campaign-${campaignId}.${format}`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
   campaigns: (query?: { program_id?: number; status?: string }) => {
     const q = new URLSearchParams();
     if (query?.program_id) q.set("program_id", String(query.program_id));

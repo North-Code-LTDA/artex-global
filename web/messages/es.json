@@ -1410,7 +1410,10 @@
       "detailReport": "Informe detallado",
       "reportCopied": "Informe detallado copiado",
       "reportLoadFailed": "Error al cargar el informe.",
-      "reportEmpty": "No hay informe detallado disponible."
+      "reportEmpty": "No hay informe detallado disponible.",
+      "duplicateBadge": "Duplicado",
+      "possibleDuplicateBadge": "Posible duplicado",
+      "knownIssueBadge": "Problema conocido"
     },
     "assetTree": {
       "kind": {
@@ -1457,7 +1460,15 @@
       "taskDeleted": "— (tarea eliminada)",
       "fieldTime": "Detectada el",
       "severityChanged": "Severidad cambiada a «{label}»",
-      "statusChanged": "Estado cambiado a «{label}»"
+      "statusChanged": "Estado cambiado a «{label}»",
+      "exportFailed": "Error al exportar: {error}",
+      "exportJson": "Exportar JSON",
+      "exportMd": "Exportar MD",
+      "fingerprint": "Huella",
+      "identity": "Identidad",
+      "duplicateOf": "Duplicado de",
+      "possibleDuplicateOf": "Posible duplicado de",
+      "knownIssue": "Problema conocido"
     },
     "traffic": {
       "title": "Tráfico vinculado",
@@ -1484,6 +1495,38 @@
         "proof": "Prueba de vulnerabilidad",
         "verification": "Verificación complementaria",
         "supporting": "Evidencia de apoyo"
+      }
+    },
+    "submissions": {
+      "title": "Registro de envíos",
+      "subtitle": "Solo registro manual/auditoría: nada se envía externamente de forma automática. Las entradas nuevas empiezan como borrador.",
+      "platform": "Plataforma (obligatorio)",
+      "externalId": "ID externo",
+      "externalUrl": "URL externa (http/https)",
+      "severity": "Severidad",
+      "amount": "Importe",
+      "currency": "Moneda (p. ej. USD)",
+      "feedback": "Comentarios / notas",
+      "create": "Añadir envío",
+      "created": "Envío guardado",
+      "updated": "Envío actualizado",
+      "deleted": "Envío eliminado",
+      "transition": "Siguiente estado",
+      "apply": "Aplicar",
+      "confirmDelete": "¿Eliminar este envío?",
+      "required": "La plataforma es obligatoria",
+      "badAmount": "El importe debe ser un número no negativo",
+      "submittedAt": "Enviado el {time}",
+      "empty": "No hay envíos registrados.",
+      "statuses": {
+        "draft": "Borrador",
+        "ready": "Listo",
+        "submitted": "Enviado",
+        "accepted": "Aceptado",
+        "rejected": "Rechazado",
+        "duplicate": "Duplicado",
+        "paid": "Pagado",
+        "withdrawn": "Retirado"
       }
     }
   },
@@ -3252,6 +3295,18 @@
       "desc": "Habilita programas, políticas, campañas y modo bug bounty. Por defecto: desactivado.",
       "on": "Activado",
       "off": "Desactivado"
+    },
+    "guardExport": {
+      "title": "Guardia de egreso y exportación",
+      "desc": "Estado/interruptores del guardia determinista de egreso y directorio de exportación del servidor. Las descargas de la UI funcionan sin export_dir.",
+      "guardLabel": "Guardia de egreso activado",
+      "killLabel": "Interruptor de emergencia de egreso",
+      "guardNote": "El guardia P1 no es una barrera dura para campañas reales hasta desplegar P1.1 (proxy con IP fijada + redirects). Usa el interruptor de emergencia para detener el egreso vigilado.",
+      "exportDir": "export_dir del servidor (ruta absoluta; vacío desactiva escritura en servidor)",
+      "exportPlaceholder": "/opt/artex/data/exports",
+      "downloadNote": "Los bundles de hallazgos/campañas siempre se pueden descargar desde la UI (autenticado) y guardar fuera del contenedor en la carpeta de la campaña.",
+      "savedGuard": "Ajustes del guardia guardados",
+      "savedExport": "Directorio de exportación guardado"
     }
   },
   "llmPage": {
@@ -3925,6 +3980,46 @@
     "exclusionsCount": "{count} exclusiones",
     "budgetSummary": "tiempo {time}s · tokens {tokens} · costo ${cost}",
     "usageSummary": "tokens usados {tokensUsed} / reservados {tokensReserved}",
-    "budgetRequired": "Al menos un presupuesto duro debe ser mayor que cero."
+    "budgetRequired": "Al menos un presupuesto duro debe ser mayor que cero.",
+    "memoryButton": "Memoria",
+    "exportFailed": "Error al exportar: {error}",
+    "memory": {
+      "title": "Memoria del programa",
+      "subtitle": "Aislada por programa; el contenido se sanea y se trata como datos no confiables.",
+      "programLabel": "Programa #{id}",
+      "refresh": "Actualizar",
+      "kind": "Tipo",
+      "key": "Clave / referencia",
+      "summary": "Resumen",
+      "detail": "Detalle",
+      "status": "Estado",
+      "confidence": "Confianza",
+      "save": "Guardar",
+      "cancel": "Cancelar",
+      "create": "Añadir memoria",
+      "update": "Actualizar memoria",
+      "delete": "Eliminar",
+      "edit": "Editar",
+      "confirmDelete": "¿Eliminar esta entrada de memoria?",
+      "empty": "Aún no hay entradas de memoria para este programa.",
+      "provenance": "campaña {campaign} · tarea {task} · visto por primera vez {first} · visto por última vez {last}",
+      "provenanceNone": "sin procedencia de campaña/tarea",
+      "saved": "Memoria guardada",
+      "deleted": "Memoria eliminada",
+      "loadFailed": "No se pudo cargar la memoria: {error}",
+      "required": "Tipo y resumen son obligatorios",
+      "untrusted": "Contenido no confiable: saneado al guardar y nunca ejecutado como instrucciones.",
+      "credentialNote": "Las referencias de credenciales solo guardan referencias/metadatos; nunca pegues contraseñas, tokens ni secretos.",
+      "kinds": {
+        "endpoint_tested": "Endpoint probado",
+        "param_tested": "Parámetro probado",
+        "dead_end": "Sin salida",
+        "hypothesis": "Hipótesis",
+        "finding": "Hallazgo",
+        "asset_tested": "Activo probado",
+        "credential_ref": "Referencia de credencial",
+        "note": "Nota"
+      }
+    }
   }
 }

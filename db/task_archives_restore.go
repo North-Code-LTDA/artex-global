@@ -394,6 +394,22 @@ SELECT EXISTS(
 	if err != nil {
 		return nil, err
 	}
+	findingsRaw, findingRefWarnings, err := sanitizeArchivedFindingRefs(tx, remappedTables["findings"])
+	if err != nil {
+		return nil, err
+	}
+	remappedTables["findings"] = findingsRaw
+	warnings = append(warnings, findingRefWarnings...)
+	findingIDs, err := archivedFindingIDSet(remappedTables["findings"])
+	if err != nil {
+		return nil, err
+	}
+	submissionsRaw, submissionWarnings, err := sanitizeArchivedSubmissions(tx, remappedTables["submissions"], findingIDs)
+	if err != nil {
+		return nil, err
+	}
+	remappedTables["submissions"] = submissionsRaw
+	warnings = append(warnings, submissionWarnings...)
 	// Insert graph rows in foreign-key order. The archived stub has no graph rows,
 	// so an ID conflict signals external corruption and must stop the restore.
 	for _, table := range []string{"exploration_nodes", "exploration_edges", "exploration_anchors", "task_constraints", "activity"} {
@@ -425,6 +441,9 @@ SELECT EXISTS(
 		if err := insertArchiveRows(tx, table, remappedTables[table]); err != nil {
 			return nil, fmt.Errorf("restore %s: %w", table, err)
 		}
+	}
+	if err := insertArchiveRows(tx, "submissions", remappedTables["submissions"]); err != nil {
+		return nil, fmt.Errorf("restore submissions: %w", err)
 	}
 	if err := restoreFindingTrafficTx(tx, snapshot); err != nil {
 		return nil, fmt.Errorf("restore finding traffic: %w", err)
@@ -558,7 +577,7 @@ func insertArchiveRows(tx *sql.Tx, table string, raw json.RawMessage) error {
 		"task_constraints": true, "activity": true, "task_asset_links": true, "findings": true,
 		"llm_records": true, "llm_usage": true, "skill_usage": true, "tool_usage": true,
 		"side_question_sessions": true, "side_question_requests": true,
-		"task_campaign_state": true, "task_campaign_stops": true,
+		"task_campaign_state": true, "task_campaign_stops": true, "submissions": true,
 	}
 	if !allowed[table] {
 		return fmt.Errorf("archive restore table %q is not allowed", table)
@@ -960,4 +979,117 @@ WHERE task.archived_at IS NOT NULL`)
 		out = append(out, raw)
 	}
 	return out, rows.Err()
+}
+
+// archivedFindingIDSet returns the set of finding ids present in an archive
+// snapshot's findings table.
+func archivedFindingIDSet(raw json.RawMessage) (map[int64]bool, error) {
+	rows, err := decodeArchiveRows(raw)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[int64]bool, len(rows))
+	for _, row := range rows {
+		id, ok := jsonInt64(row["id"])
+		if !ok || id <= 0 {
+			continue
+		}
+		out[id] = true
+	}
+	return out, nil
+}
+
+// sanitizeArchivedFindingRefs clears dangling program/campaign/duplicate
+// references before inserting archived findings so restore never fails on a
+// foreign key to a deleted campaign/program/finding (e.g. a duplicate target
+// from another archived/deleted task).
+func sanitizeArchivedFindingRefs(tx *sql.Tx, raw json.RawMessage) (json.RawMessage, []string, error) {
+	rows, err := decodeArchiveRows(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(rows) == 0 {
+		return raw, nil, nil
+	}
+	inSnapshot, err := archivedFindingIDSet(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	warnings := []string{}
+	findingExists := func(id int64) bool {
+		if inSnapshot[id] {
+			return true
+		}
+		var ok bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM findings WHERE id=$1)`, id).Scan(&ok); err != nil {
+			return false
+		}
+		return ok
+	}
+	for _, row := range rows {
+		selfID, _ := jsonInt64(row["id"])
+		if pid, ok := jsonInt64(row["program_id"]); ok && pid > 0 && !rowExists(tx, "programs", pid) {
+			row["program_id"] = nil
+		}
+		if cid, ok := jsonInt64(row["campaign_id"]); ok && cid > 0 && !rowExists(tx, "campaigns", cid) {
+			row["campaign_id"] = nil
+		}
+		for _, key := range []string{"duplicate_of_id", "possible_duplicate_of_id"} {
+			ref, ok := jsonInt64(row[key])
+			if !ok || ref <= 0 {
+				continue
+			}
+			if ref == selfID || !findingExists(ref) {
+				row[key] = nil
+				if key == "duplicate_of_id" {
+					// A dangling/self duplicate target cannot stay as duplicate.
+					if status, _ := row["status"].(string); status == FindingDuplicate {
+						row["status"] = FindingPending
+					}
+					warnings = append(warnings, fmt.Sprintf("finding %d duplicate target %d was unavailable; status reverted to pending", selfID, ref))
+				}
+			}
+		}
+	}
+	out, err := json.Marshal(rows)
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, warnings, nil
+}
+
+// sanitizeArchivedSubmissions keeps only submissions whose finding belongs to
+// the restored snapshot and clears dangling program/campaign links.
+func sanitizeArchivedSubmissions(tx *sql.Tx, raw json.RawMessage, findingIDs map[int64]bool) (json.RawMessage, []string, error) {
+	rows, err := decodeArchiveRows(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(rows) == 0 {
+		return raw, nil, nil
+	}
+	kept := make([]map[string]any, 0, len(rows))
+	warnings := []string{}
+	for _, row := range rows {
+		fid, ok := jsonInt64(row["finding_id"])
+		if !ok || !findingIDs[fid] {
+			warnings = append(warnings, fmt.Sprintf("submission %v skipped: finding %v not in archive", row["id"], row["finding_id"]))
+			continue
+		}
+		if pid, ok := jsonInt64(row["program_id"]); ok && pid > 0 && !rowExists(tx, "programs", pid) {
+			row["program_id"] = nil
+		}
+		if cid, ok := jsonInt64(row["campaign_id"]); ok && cid > 0 && !rowExists(tx, "campaigns", cid) {
+			row["campaign_id"] = nil
+		}
+		if status, _ := row["status"].(string); !validSubmissionStatuses[status] {
+			row["status"] = "draft"
+		}
+		kept = append(kept, row)
+	}
+	out, err := json.Marshal(kept)
+	if err != nil {
+		return nil, nil, err
+	}
+	return out, warnings, nil
 }

@@ -49,6 +49,14 @@ func TestCampaignSchemaLegacyMigrationAndIdempotency(t *testing.T) {
 	rollbackLegacyDDL := `
 DROP TABLE IF EXISTS submissions;
 DROP TABLE IF EXISTS program_memory;
+ALTER TABLE findings DROP COLUMN IF EXISTS possible_duplicate_of_id;
+ALTER TABLE findings DROP COLUMN IF EXISTS fp_class;
+ALTER TABLE findings DROP COLUMN IF EXISTS fp_asset;
+ALTER TABLE findings DROP COLUMN IF EXISTS fp_endpoint;
+ALTER TABLE findings DROP COLUMN IF EXISTS fp_param;
+ALTER TABLE findings DROP COLUMN IF EXISTS fp_root_cause;
+ALTER TABLE findings DROP COLUMN IF EXISTS fp_strength;
+ALTER TABLE findings DROP COLUMN IF EXISTS known_issue;
 ALTER TABLE findings DROP COLUMN IF EXISTS campaign_id;
 ALTER TABLE findings DROP COLUMN IF EXISTS program_id;
 ALTER TABLE findings DROP COLUMN IF EXISTS duplicate_of_id;

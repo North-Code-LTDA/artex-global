@@ -144,6 +144,16 @@ func loadTaskCampaignContextData(pg *db.DB, taskID int64) (*agent.CampaignContex
 		}
 	}
 
+	if data.ProgramID > 0 {
+		mctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		mem, merr := pg.ProgramMemoryDigest(mctx, data.ProgramID, 12)
+		cancel()
+		if merr != nil {
+			log.Printf("[campaign-context] task %d program memory load failed: %v", taskID, merr)
+		} else if strings.TrimSpace(mem) != "" {
+			data.ProgramMemory = mem
+		}
+	}
 	return data, nil
 }
 
@@ -313,13 +323,7 @@ func buildPlannerCampaignContextForTask(pg *db.DB, taskID int64) string {
 	if data == nil {
 		return ""
 	}
-	out := agent.BuildPlannerCampaignContext(*data)
-	if data.ProgramID > 0 {
-		if mem, merr := pg.ProgramMemoryDigest(context.Background(), data.ProgramID, 8); merr == nil && strings.TrimSpace(mem) != "" {
-			out += "\n\n" + mem
-		}
-	}
-	return out
+	return agent.BuildPlannerCampaignContext(*data)
 }
 
 func buildWorkerCampaignContextForTask(pg *db.DB, taskID int64) string {
@@ -331,11 +335,5 @@ func buildWorkerCampaignContextForTask(pg *db.DB, taskID int64) string {
 	if data == nil {
 		return ""
 	}
-	out := agent.BuildWorkerCampaignContext(*data)
-	if data.ProgramID > 0 {
-		if mem, merr := pg.ProgramMemoryDigest(context.Background(), data.ProgramID, 8); merr == nil && strings.TrimSpace(mem) != "" {
-			out += "\n\n" + mem
-		}
-	}
-	return out
+	return agent.BuildWorkerCampaignContext(*data)
 }

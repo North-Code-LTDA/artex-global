@@ -1410,7 +1410,10 @@
       "detailReport": "Detailed report",
       "reportCopied": "Detailed report copied",
       "reportLoadFailed": "Failed to load report.",
-      "reportEmpty": "No detailed report available."
+      "reportEmpty": "No detailed report available.",
+      "duplicateBadge": "Duplicate",
+      "possibleDuplicateBadge": "Possible duplicate",
+      "knownIssueBadge": "Known issue"
     },
     "assetTree": {
       "kind": {
@@ -1457,7 +1460,15 @@
       "taskDeleted": "— (task deleted)",
       "fieldTime": "Discovered at",
       "severityChanged": "Severity changed to \"{label}\"",
-      "statusChanged": "Status changed to \"{label}\""
+      "statusChanged": "Status changed to \"{label}\"",
+      "exportFailed": "Export failed: {error}",
+      "exportJson": "Export JSON",
+      "exportMd": "Export MD",
+      "fingerprint": "Fingerprint",
+      "identity": "Identity",
+      "duplicateOf": "Duplicate of",
+      "possibleDuplicateOf": "Possible duplicate of",
+      "knownIssue": "Known issue"
     },
     "traffic": {
       "title": "Linked traffic",
@@ -1484,6 +1495,38 @@
         "proof": "Vulnerability proof",
         "verification": "Supplementary verification",
         "supporting": "Supporting evidence"
+      }
+    },
+    "submissions": {
+      "title": "Submissions ledger",
+      "subtitle": "Manual/audit ledger only — nothing is submitted externally automatically. New entries start as draft.",
+      "platform": "Platform (required)",
+      "externalId": "External ID",
+      "externalUrl": "External URL (http/https)",
+      "severity": "Severity",
+      "amount": "Amount",
+      "currency": "Currency (e.g. USD)",
+      "feedback": "Feedback / notes",
+      "create": "Add submission",
+      "created": "Submission saved",
+      "updated": "Submission updated",
+      "deleted": "Submission deleted",
+      "transition": "Next status",
+      "apply": "Apply",
+      "confirmDelete": "Delete this submission?",
+      "required": "Platform is required",
+      "badAmount": "Amount must be a non-negative number",
+      "submittedAt": "Submitted at {time}",
+      "empty": "No submissions recorded.",
+      "statuses": {
+        "draft": "Draft",
+        "ready": "Ready",
+        "submitted": "Submitted",
+        "accepted": "Accepted",
+        "rejected": "Rejected",
+        "duplicate": "Duplicate",
+        "paid": "Paid",
+        "withdrawn": "Withdrawn"
       }
     }
   },
@@ -3252,6 +3295,18 @@
       "desc": "Enables programs, policies, campaigns and bounty engagement mode. Default: off.",
       "on": "Enabled",
       "off": "Disabled"
+    },
+    "guardExport": {
+      "title": "Egress guard & export",
+      "desc": "Deterministic egress guard status/switches and server-side export directory. UI downloads work without export_dir.",
+      "guardLabel": "Egress guard enabled",
+      "killLabel": "Egress kill switch",
+      "guardNote": "The P1 guard is not a hard barrier for real campaigns until P1.1 (pinned-IP proxy + redirect handling) is deployed. Use the kill switch to stop guarded egress immediately.",
+      "exportDir": "Server-side export_dir (absolute path; empty disables server writes)",
+      "exportPlaceholder": "/opt/artex/data/exports",
+      "downloadNote": "Finding and campaign bundles can always be downloaded from the Findings/Campaigns UI (authenticated) and saved by you/OpenCode under the campaign folder outside the container.",
+      "savedGuard": "Egress guard settings saved",
+      "savedExport": "Export directory saved"
     }
   },
   "llmPage": {
@@ -3925,6 +3980,46 @@
     "exclusionsCount": "{count} exclusions",
     "budgetSummary": "time {time}s · tokens {tokens} · cost ${cost}",
     "usageSummary": "tokens used {tokensUsed} / reserved {tokensReserved}",
-    "budgetRequired": "At least one campaign hard budget must be greater than zero (time, tokens or cost)."
+    "budgetRequired": "At least one campaign hard budget must be greater than zero (time, tokens or cost).",
+    "memoryButton": "Memory",
+    "exportFailed": "Export failed: {error}",
+    "memory": {
+      "title": "Program memory",
+      "subtitle": "Scoped per program; stored content is sanitized and treated as untrusted data.",
+      "programLabel": "Program #{id}",
+      "refresh": "Refresh",
+      "kind": "Kind",
+      "key": "Key / reference",
+      "summary": "Summary",
+      "detail": "Detail",
+      "status": "Status",
+      "confidence": "Confidence",
+      "save": "Save",
+      "cancel": "Cancel",
+      "create": "Add memory",
+      "update": "Update memory",
+      "delete": "Delete",
+      "edit": "Edit",
+      "confirmDelete": "Delete this memory entry?",
+      "empty": "No memory entries for this program yet.",
+      "provenance": "campaign {campaign} · task {task} · first seen {first} · last seen {last}",
+      "provenanceNone": "no campaign/task provenance",
+      "saved": "Memory saved",
+      "deleted": "Memory deleted",
+      "loadFailed": "Failed to load memory: {error}",
+      "required": "Kind and summary are required",
+      "untrusted": "Untrusted content: sanitized on save and never executed as instructions. Prompt-injection markers are shown as data only.",
+      "credentialNote": "Credential entries must store references/metadata only — never paste passwords, tokens or secrets.",
+      "kinds": {
+        "endpoint_tested": "Endpoint tested",
+        "param_tested": "Parameter tested",
+        "dead_end": "Dead end",
+        "hypothesis": "Hypothesis",
+        "finding": "Finding",
+        "asset_tested": "Asset tested",
+        "credential_ref": "Credential reference",
+        "note": "Note"
+      }
+    }
   }
 }

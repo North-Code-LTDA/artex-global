@@ -512,7 +512,52 @@ export interface Finding {
   source_task_id?: string;
   inherited?: boolean;
   assets?: FindingAsset[];
+  fingerprint?: string;
+  fingerprint_strength?: string;
+  fp_endpoint?: string;
+  fp_param?: string;
+  fp_root_cause?: string;
+  duplicate_of_id?: number;
+  possible_duplicate_of_id?: number;
+  known_issue?: string;
   ts: string;
+}
+
+export interface ProgramMemoryEntry {
+  id: number;
+  program_id: number;
+  campaign_id?: number;
+  task_id?: number;
+  kind: string;
+  fingerprint: string;
+  key: string;
+  summary: string;
+  detail?: string;
+  status?: string;
+  confidence?: string;
+  seen_count?: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Submission {
+  id: number;
+  finding_id: number;
+  program_id?: number;
+  campaign_id?: number;
+  platform: string;
+  external_id?: string;
+  external_url?: string;
+  status: string;
+  severity?: string;
+  amount?: number;
+  currency?: string;
+  feedback?: string;
+  submitted_at?: string;
+  created_at: string;
+  updated_at: string;
 }
 
 // FindingsPage 是发现列表的服务端分页响应。
@@ -951,6 +996,9 @@ export interface Settings {
   notify_enabled?: boolean; // 推送总开关，默认开；用于维护期一键止血
   notify_public_base_url?: string; // 漏洞详情回链的外部访问地址；空=消息不带回链
   notify_digest_interval_min?: number; // 汇总模式周期（分钟），默认 30
+  egress_guard_enabled?: boolean;
+  egress_kill_switch?: boolean;
+  export_dir?: string;
   // 사용자 대면 출력 언어(en/ko/zh/es/ja). 에이전트가 생성하는 리포트·요약·대화 응답이
   // 이 언어를 따른다. 설정 화면의 "표시 언어" 선택기가 UI 언어와 함께 이 값도 저장한다.
   output_language?: string;

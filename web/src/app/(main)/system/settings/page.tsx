@@ -37,6 +37,11 @@ export default function SystemSettingsPage() {
   };
   const [trafficCapture, setTrafficCapture] = React.useState(false);
   const [campaignEnabled, setCampaignEnabled] = React.useState(false);
+  const [egressGuardEnabled, setEgressGuardEnabled] = React.useState(true);
+  const [egressKillSwitch, setEgressKillSwitch] = React.useState(false);
+  const [exportDir, setExportDir] = React.useState("");
+  const [savingExportDir, setSavingExportDir] = React.useState(false);
+  const [savingGuard, setSavingGuard] = React.useState(false);
   const [agentTrafficBinding, setAgentTrafficBinding] = React.useState(false);
   const [webSearch, setWebSearch] = React.useState(false);
   const [backend, setBackend] = React.useState("ddgs");
@@ -70,6 +75,9 @@ export default function SystemSettingsPage() {
   const apply = React.useCallback((s: Settings) => {
     setTrafficCapture(!!s.traffic_capture);
     setCampaignEnabled(!!s.campaign_enabled);
+    setEgressGuardEnabled(s.egress_guard_enabled !== false);
+    setEgressKillSwitch(!!s.egress_kill_switch);
+    setExportDir(s.export_dir ?? "");
     setAgentTrafficBinding(!!s.agent_traffic_binding);
     setWebSearch(!!s.web_search_enabled);
     setBackend(s.web_search_backend || "ddgs");
@@ -158,6 +166,40 @@ export default function SystemSettingsPage() {
       .then(apply)
       .catch(() => setCampaignEnabled(!v))
       .finally(() => setSaving(false));
+  };
+
+  const saveGuardSetting = (patch: Partial<Settings>, okKey: string) => {
+    setSavingGuard(true);
+    api
+      .setSettings(patch)
+      .then((s) => {
+        apply(s);
+        toast.success(t(okKey));
+      })
+      .catch((e) => toast.error(t("toast.saveFailed", { error: (e as Error).message })))
+      .finally(() => setSavingGuard(false));
+  };
+
+  const toggleEgressGuard = (v: boolean) => {
+    setEgressGuardEnabled(v);
+    saveGuardSetting({ egress_guard_enabled: v }, "guardExport.savedGuard");
+  };
+
+  const toggleEgressKillSwitch = (v: boolean) => {
+    setEgressKillSwitch(v);
+    saveGuardSetting({ egress_kill_switch: v }, "guardExport.savedGuard");
+  };
+
+  const saveExportDir = () => {
+    setSavingExportDir(true);
+    api
+      .setSettings({ export_dir: exportDir.trim() })
+      .then((s) => {
+        apply(s);
+        toast.success(t("guardExport.savedExport"));
+      })
+      .catch((e) => toast.error(t("toast.saveFailed", { error: (e as Error).message })))
+      .finally(() => setSavingExportDir(false));
   };
 
   const toggleInjectPlanner = (v: boolean) => {
@@ -326,6 +368,60 @@ export default function SystemSettingsPage() {
               disabled={!loaded || saving}
               onCheckedChange={toggleCampaignEnabled}
             />
+          </CardContent>
+        </Card>
+
+        <Card className="mb-4 break-inside-avoid md:mb-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ShieldAlertIcon className="size-4" />
+              {t("guardExport.title")}
+            </CardTitle>
+            <CardDescription>{t("guardExport.desc")}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="egress-guard-enabled" className="text-sm font-normal text-muted-foreground">
+                {t("guardExport.guardLabel")} · {egressGuardEnabled ? t("onSuffix") : t("offSuffix")}
+              </Label>
+              <Switch
+                id="egress-guard-enabled"
+                checked={egressGuardEnabled}
+                disabled={!loaded || savingGuard}
+                onCheckedChange={toggleEgressGuard}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="egress-kill-switch" className="text-sm font-normal text-muted-foreground">
+                {t("guardExport.killLabel")} · {egressKillSwitch ? t("onSuffix") : t("offSuffix")}
+              </Label>
+              <Switch
+                id="egress-kill-switch"
+                checked={egressKillSwitch}
+                disabled={!loaded || savingGuard}
+                onCheckedChange={toggleEgressKillSwitch}
+              />
+            </div>
+            <p className="text-muted-foreground text-xs">{t("guardExport.guardNote")}</p>
+            <div className="flex flex-col gap-2 border-t pt-3">
+              <Label htmlFor="export-dir" className="text-sm font-normal text-muted-foreground">
+                {t("guardExport.exportDir")}
+              </Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="export-dir"
+                  autoComplete="off"
+                  placeholder={t("guardExport.exportPlaceholder")}
+                  value={exportDir}
+                  disabled={!loaded || savingExportDir}
+                  onChange={(e) => setExportDir(e.target.value)}
+                />
+                <Button type="button" onClick={saveExportDir} disabled={!loaded || savingExportDir}>
+                  {t("save")}
+                </Button>
+              </div>
+              <p className="text-muted-foreground text-xs">{t("guardExport.downloadNote")}</p>
+            </div>
           </CardContent>
         </Card>
 

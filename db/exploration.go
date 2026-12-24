@@ -221,7 +221,9 @@ VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
 		}
 		summary, _ := payload["summary"].(string)
 		detail, _ := payload["detail"].(string)
-		if err := RememberExplorationFactTx(context.Background(), tx, s.expID, summary, detail); err != nil {
+		confidence, _ := payload["confidence"].(string)
+		evidence, _ := payload["evidence"].(string)
+		if err := RememberExplorationFactTx(context.Background(), tx, s.expID, summary, detail, confidence, evidence, anchors); err != nil {
 			return 0, err
 		}
 	}

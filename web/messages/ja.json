@@ -1410,7 +1410,10 @@
       "detailReport": "詳細レポート",
       "reportCopied": "詳細レポートをコピーしました",
       "reportLoadFailed": "レポートの読み込みに失敗しました。",
-      "reportEmpty": "詳細レポートがありません。"
+      "reportEmpty": "詳細レポートがありません。",
+      "duplicateBadge": "重複",
+      "possibleDuplicateBadge": "重複の可能性",
+      "knownIssueBadge": "既知の問題"
     },
     "assetTree": {
       "kind": {
@@ -1457,7 +1460,15 @@
       "taskDeleted": "—(タスクは削除済み)",
       "fieldTime": "発見日時",
       "severityChanged": "深刻度レベルを「{label}」に変更しました",
-      "statusChanged": "対応ステータスを「{label}」に変更しました"
+      "statusChanged": "対応ステータスを「{label}」に変更しました",
+      "exportFailed": "エクスポート失敗: {error}",
+      "exportJson": "JSON エクスポート",
+      "exportMd": "MD エクスポート",
+      "fingerprint": "フィンガープリント",
+      "identity": "識別情報",
+      "duplicateOf": "重複先",
+      "possibleDuplicateOf": "重複の可能性",
+      "knownIssue": "既知の問題"
     },
     "traffic": {
       "title": "紐付いたトラフィック",
@@ -1484,6 +1495,38 @@
         "proof": "脆弱性の証明",
         "verification": "補足検証",
         "supporting": "補助証拠"
+      }
+    },
+    "submissions": {
+      "title": "提出台帳",
+      "subtitle": "手動/監査用の台帳のみ — 外部へ自動提出はされません。新規項目は下書きから開始します。",
+      "platform": "プラットフォーム(必須)",
+      "externalId": "外部 ID",
+      "externalUrl": "外部 URL(http/https)",
+      "severity": "重大度",
+      "amount": "金額",
+      "currency": "通貨(例: USD)",
+      "feedback": "フィードバック / メモ",
+      "create": "提出を追加",
+      "created": "提出を保存しました",
+      "updated": "提出を更新しました",
+      "deleted": "提出を削除しました",
+      "transition": "次の状態",
+      "apply": "適用",
+      "confirmDelete": "この提出を削除しますか?",
+      "required": "プラットフォームは必須です",
+      "badAmount": "金額は0以上の数値である必要があります",
+      "submittedAt": "{time} に提出",
+      "empty": "提出はまだありません。",
+      "statuses": {
+        "draft": "下書き",
+        "ready": "準備完了",
+        "submitted": "提出済み",
+        "accepted": "受理",
+        "rejected": "却下",
+        "duplicate": "重複",
+        "paid": "支払済み",
+        "withdrawn": "取り下げ"
       }
     }
   },
@@ -3252,6 +3295,18 @@
       "desc": "プログラム・ポリシー・キャンペーンとバウンティモードを有効化します。既定は無効。",
       "on": "有効",
       "off": "無効"
+    },
+    "guardExport": {
+      "title": "エグレスガードとエクスポート",
+      "desc": "決定論的エグレスガードの状態/スイッチとサーバー側エクスポートディレクトリ。UI ダウンロードは export_dir なしで動作します。",
+      "guardLabel": "エグレスガード有効",
+      "killLabel": "エグレスキルスイッチ",
+      "guardNote": "P1.1(固定 IP プロキシ + リダイレクト処理)のデプロイまで、P1 ガードは実キャンペーンのハードバリアではありません。キルスイッチでガード対象のエグレスを即時停止できます。",
+      "exportDir": "サーバー側 export_dir(絶対パス、空ならサーバー書き込み無効)",
+      "exportPlaceholder": "/opt/artex/data/exports",
+      "downloadNote": "検出/キャンペーンのバンドルは常に Findings/Campaigns UI から認証付きでダウンロードし、コンテナ外のキャンペーンフォルダに保存できます。",
+      "savedGuard": "エグレスガード設定を保存しました",
+      "savedExport": "エクスポートディレクトリを保存しました"
     }
   },
   "llmPage": {
@@ -3925,6 +3980,46 @@
     "exclusionsCount": "除外 {count} 件",
     "budgetSummary": "時間 {time}秒 · トークン {tokens} · 費用 ${cost}",
     "usageSummary": "使用トークン {tokensUsed} / 予約 {tokensReserved}",
-    "budgetRequired": "少なくとも1つのハード予算を0より大きくしてください。"
+    "budgetRequired": "少なくとも1つのハード予算を0より大きくしてください。",
+    "memoryButton": "メモリ",
+    "exportFailed": "エクスポート失敗: {error}",
+    "memory": {
+      "title": "プログラムメモリ",
+      "subtitle": "プログラム単位で分離され、保存内容はサニタイズされ信頼できないデータとして扱われます。",
+      "programLabel": "プログラム #{id}",
+      "refresh": "更新",
+      "kind": "種類",
+      "key": "キー / 参照",
+      "summary": "要約",
+      "detail": "詳細",
+      "status": "状態",
+      "confidence": "信頼度",
+      "save": "保存",
+      "cancel": "キャンセル",
+      "create": "メモリを追加",
+      "update": "メモリを更新",
+      "delete": "削除",
+      "edit": "編集",
+      "confirmDelete": "このメモリ項目を削除しますか?",
+      "empty": "このプログラムのメモリはまだありません。",
+      "provenance": "キャンペーン {campaign} · タスク {task} · 初回 {first} · 最新 {last}",
+      "provenanceNone": "キャンペーン/タスクの出所なし",
+      "saved": "メモリを保存しました",
+      "deleted": "メモリを削除しました",
+      "loadFailed": "メモリの読み込みに失敗: {error}",
+      "required": "種類と要約は必須です",
+      "untrusted": "信頼できない内容: 保存時にサニタイズされ、指示として実行されません。",
+      "credentialNote": "認証情報の項目は参照/メタデータのみ保存してください — パスワード・トークン・シークレットを貼らないでください。",
+      "kinds": {
+        "endpoint_tested": "エンドポイント検証済み",
+        "param_tested": "パラメータ検証済み",
+        "dead_end": "行き止まり",
+        "hypothesis": "仮説",
+        "finding": "検出",
+        "asset_tested": "アセット検証済み",
+        "credential_ref": "認証情報参照",
+        "note": "メモ"
+      }
+    }
   }
 }

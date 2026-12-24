@@ -80,6 +80,16 @@ func normalizeArchivedFindingVersions(raw json.RawMessage) (json.RawMessage, err
 				row[key] = 0
 			}
 		}
+		// Archives created before P2 lack the fingerprint/known-issue columns;
+		// json_populate_record would insert NULL and violate NOT NULL defaults.
+		for _, key := range []string{"fp_class", "fp_asset", "fp_endpoint", "fp_param", "fp_root_cause", "fp_strength", "known_issue"} {
+			if row[key] == nil {
+				row[key] = ""
+			}
+		}
+		if _, ok := row["possible_duplicate_of_id"]; !ok {
+			row["possible_duplicate_of_id"] = nil
+		}
 	}
 	return json.Marshal(rows)
 }

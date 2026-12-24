@@ -5,12 +5,13 @@ import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
-import { ArrowLeftIcon, ArrowUpRightIcon, ShieldAlertIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowUpRightIcon, DownloadIcon, ShieldAlertIcon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
 import { CopyButton } from "@/components/copy-button";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
+import { FindingSubmissionsPanel } from "@/components/finding-submissions-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
@@ -116,6 +117,18 @@ function FindingDetailInner() {
     [finding, id, t, tStatus],
   );
 
+  const exportFinding = React.useCallback(
+    async (format: "json" | "md") => {
+      if (!finding) return;
+      try {
+        await api.downloadFindingExport(finding.finding_id || finding.id, format);
+      } catch (e) {
+        toast.error(t("detail.exportFailed", { error: (e as Error).message }));
+      }
+    },
+    [finding, t],
+  );
+
   if (!finding) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
@@ -155,6 +168,19 @@ function FindingDetailInner() {
           {finding.inherited && finding.source_task_id && (
             <Badge variant="outline">{t("detail.sourceTask", { id: finding.source_task_id })}</Badge>
           )}
+          {finding.duplicate_of_id && <Badge variant="outline">{t("table.duplicateBadge")}</Badge>}
+          {!finding.duplicate_of_id && finding.possible_duplicate_of_id && (
+            <Badge variant="outline">{t("table.possibleDuplicateBadge")}</Badge>
+          )}
+          {finding.known_issue && <Badge variant="outline">{t("table.knownIssueBadge")}</Badge>}
+          <div className="ml-auto flex items-center gap-1">
+            <Button size="sm" variant="outline" onClick={() => void exportFinding("json")}>
+              <DownloadIcon className="size-3.5" /> {t("detail.exportJson")}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => void exportFinding("md")}>
+              <DownloadIcon className="size-3.5" /> {t("detail.exportMd")}
+            </Button>
+          </div>
         </div>
         <TabsList>
           <TabsTrigger value="overview">{t("detail.tab.overview")}</TabsTrigger>
@@ -201,6 +227,7 @@ function FindingDetailInner() {
                 readOnly={finding.inherited}
                 onChanged={load}
               />
+              <FindingSubmissionsPanel findingId={finding.finding_id || finding.id} readOnly={finding.inherited} />
               {/* 证据下方：详细报告(Markdown 渲染) */}
               <Card>
                 <CardHeader className="flex-row items-center justify-between">
@@ -278,6 +305,59 @@ function FindingDetailInner() {
                     </Select>
                   )}
                 </FieldRow>
+
+                {/* P2 fingerprint/dedup/known-issue */}
+                {finding.fingerprint && (
+                  <FieldRow label={t("detail.fingerprint")}>
+                    <code
+                      className="max-w-[14rem] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
+                      title={finding.fingerprint}
+                    >
+                      {finding.fingerprint.slice(0, 16)}
+                    </code>
+                    {finding.fingerprint_strength && (
+                      <span className="text-muted-foreground text-xs">{finding.fingerprint_strength}</span>
+                    )}
+                  </FieldRow>
+                )}
+                {(finding.fp_endpoint || finding.fp_param || finding.fp_root_cause) && (
+                  <FieldRow label={t("detail.identity")}>
+                    <div className="flex max-w-[16rem] flex-col items-end gap-0.5 font-mono text-xs">
+                      {finding.fp_endpoint && <span className="truncate">{finding.fp_endpoint}</span>}
+                      {finding.fp_param && <span className="text-muted-foreground">param: {finding.fp_param}</span>}
+                      {finding.fp_root_cause && (
+                        <span className="text-muted-foreground max-w-full break-words text-right">
+                          root: {finding.fp_root_cause}
+                        </span>
+                      )}
+                    </div>
+                  </FieldRow>
+                )}
+                {finding.duplicate_of_id && (
+                  <FieldRow label={t("detail.duplicateOf")}>
+                    <Link
+                      href={`/function/findings/detail?id=${finding.duplicate_of_id}`}
+                      className="text-primary inline-flex items-center gap-1 hover:underline"
+                    >
+                      #{finding.duplicate_of_id} <ArrowUpRightIcon className="size-3" />
+                    </Link>
+                  </FieldRow>
+                )}
+                {finding.possible_duplicate_of_id && !finding.duplicate_of_id && (
+                  <FieldRow label={t("detail.possibleDuplicateOf")}>
+                    <Link
+                      href={`/function/findings/detail?id=${finding.possible_duplicate_of_id}`}
+                      className="text-primary inline-flex items-center gap-1 hover:underline"
+                    >
+                      #{finding.possible_duplicate_of_id} <ArrowUpRightIcon className="size-3" />
+                    </Link>
+                  </FieldRow>
+                )}
+                {finding.known_issue && (
+                  <FieldRow label={t("detail.knownIssue")}>
+                    <span className="text-xs break-words">{finding.known_issue}</span>
+                  </FieldRow>
+                )}
 
                 {/* 漏洞类型 */}
                 <FieldRow label={t("detail.fieldType")}>

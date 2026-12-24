@@ -944,7 +944,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/submissions/{id}", s.updateSubmission)
 	mux.HandleFunc("DELETE /api/submissions/{id}", s.deleteSubmission)
 	mux.HandleFunc("POST /api/findings/{id}/export", s.exportFindingBundle)
+	mux.HandleFunc("GET /api/findings/{id}/export/download", s.downloadFindingExport)
 	mux.HandleFunc("POST /api/campaigns/{id}/export", s.exportCampaignBundle)
+	mux.HandleFunc("GET /api/campaigns/{id}/export/download", s.downloadCampaignExport)
 
 	mux.HandleFunc("GET /api/exploration/frontier", s.frontier)
 	mux.HandleFunc("GET /api/exploration/findings", s.findings)

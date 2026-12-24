@@ -1410,7 +1410,10 @@
       "detailReport": "详细报告",
       "reportCopied": "已复制详细报告",
       "reportLoadFailed": "报告加载失败。",
-      "reportEmpty": "暂无详细报告。"
+      "reportEmpty": "暂无详细报告。",
+      "duplicateBadge": "重复",
+      "possibleDuplicateBadge": "可能重复",
+      "knownIssueBadge": "已知问题"
     },
     "assetTree": {
       "kind": {
@@ -1457,7 +1460,15 @@
       "taskDeleted": "—（任务已删除）",
       "fieldTime": "发现时间",
       "severityChanged": "严重等级已改为「{label}」",
-      "statusChanged": "处理状态已改为「{label}」"
+      "statusChanged": "处理状态已改为「{label}」",
+      "exportFailed": "导出失败：{error}",
+      "exportJson": "导出 JSON",
+      "exportMd": "导出 MD",
+      "fingerprint": "指纹",
+      "identity": "身份信息",
+      "duplicateOf": "重复于",
+      "possibleDuplicateOf": "可能重复于",
+      "knownIssue": "已知问题"
     },
     "traffic": {
       "title": "关联流量",
@@ -1484,6 +1495,38 @@
         "proof": "漏洞证明",
         "verification": "补充验证",
         "supporting": "辅助证据"
+      }
+    },
+    "submissions": {
+      "title": "提交台账",
+      "subtitle": "仅手动/审计台账——不会自动向外部提交。新条目从草稿开始。",
+      "platform": "平台（必填）",
+      "externalId": "外部 ID",
+      "externalUrl": "外部 URL（http/https）",
+      "severity": "严重性",
+      "amount": "金额",
+      "currency": "币种（如 USD）",
+      "feedback": "反馈 / 备注",
+      "create": "添加提交",
+      "created": "提交已保存",
+      "updated": "提交已更新",
+      "deleted": "提交已删除",
+      "transition": "下一状态",
+      "apply": "应用",
+      "confirmDelete": "删除这条提交？",
+      "required": "平台必填",
+      "badAmount": "金额必须是非负数",
+      "submittedAt": "提交于 {time}",
+      "empty": "暂无提交记录。",
+      "statuses": {
+        "draft": "草稿",
+        "ready": "就绪",
+        "submitted": "已提交",
+        "accepted": "已接受",
+        "rejected": "已拒绝",
+        "duplicate": "重复",
+        "paid": "已付款",
+        "withdrawn": "已撤回"
       }
     }
   },
@@ -3252,6 +3295,18 @@
       "desc": "启用项目、策略、活动和赏金模式。默认关闭。",
       "on": "已开启",
       "off": "已关闭"
+    },
+    "guardExport": {
+      "title": "出口防护与导出",
+      "desc": "确定性出口防护状态/开关以及服务器端导出目录。UI 下载不依赖 export_dir。",
+      "guardLabel": "启用出口防护",
+      "killLabel": "出口紧急停止开关",
+      "guardNote": "在 P1.1（固定 IP 代理 + 重定向处理）部署前，P1 防护并非真实活动的硬性屏障。可用紧急开关立即停止受控出口。",
+      "exportDir": "服务器端 export_dir（绝对路径；留空禁用服务器写入）",
+      "exportPlaceholder": "/opt/artex/data/exports",
+      "downloadNote": "发现/活动包始终可在 UI 中认证下载，并由你/OpenCode 保存到容器外的活动目录。",
+      "savedGuard": "出口防护设置已保存",
+      "savedExport": "导出目录已保存"
     }
   },
   "llmPage": {
@@ -3925,6 +3980,46 @@
     "exclusionsCount": "{count} 个排除项",
     "budgetSummary": "时间 {time}秒 · Token {tokens} · 成本 ${cost}",
     "usageSummary": "已用 Token {tokensUsed} / 预留 {tokensReserved}",
-    "budgetRequired": "至少一个活动硬预算必须大于 0。"
+    "budgetRequired": "至少一个活动硬预算必须大于 0。",
+    "memoryButton": "记忆",
+    "exportFailed": "导出失败：{error}",
+    "memory": {
+      "title": "项目记忆",
+      "subtitle": "按项目隔离；内容经脱敏处理并视为不可信数据。",
+      "programLabel": "项目 #{id}",
+      "refresh": "刷新",
+      "kind": "类型",
+      "key": "键 / 引用",
+      "summary": "摘要",
+      "detail": "详情",
+      "status": "状态",
+      "confidence": "置信度",
+      "save": "保存",
+      "cancel": "取消",
+      "create": "添加记忆",
+      "update": "更新记忆",
+      "delete": "删除",
+      "edit": "编辑",
+      "confirmDelete": "删除这条记忆？",
+      "empty": "该项目暂无记忆条目。",
+      "provenance": "活动 {campaign} · 任务 {task} · 首次 {first} · 最近 {last}",
+      "provenanceNone": "无活动/任务来源",
+      "saved": "记忆已保存",
+      "deleted": "记忆已删除",
+      "loadFailed": "加载记忆失败：{error}",
+      "required": "类型和摘要必填",
+      "untrusted": "不可信内容：保存时脱敏，绝不作为指令执行。",
+      "credentialNote": "凭据条目只保存引用/元数据——切勿粘贴密码、令牌或密钥。",
+      "kinds": {
+        "endpoint_tested": "端点已测",
+        "param_tested": "参数已测",
+        "dead_end": "死路",
+        "hypothesis": "假设",
+        "finding": "发现",
+        "asset_tested": "资产已测",
+        "credential_ref": "凭据引用",
+        "note": "备注"
+      }
+    }
   }
 }

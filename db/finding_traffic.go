@@ -329,14 +329,23 @@ type RecordFindingInput struct {
 	TaskID, ExplorationID, IntentID                      int64
 	VulnClass, Name, Severity, Summary, Evidence, Worker string
 	AssetIDs                                             []int64
+	// Optional structural identity fields used for deterministic fingerprint/dedup.
+	// When omitted, endpoint/parameter are extracted from evidence/assets and are
+	// only linked as possible duplicates unless a strong exact match exists.
+	Endpoint  string
+	Parameter string
+	RootCause string
 }
 
 type RecordedFinding struct {
-	FindingID     int64           `json:"finding_id,string"`
-	NodeID        int64           `json:"finding_node_id,string"`
-	Traffic       *FindingTraffic `json:"traffic"`
-	Fingerprint   string          `json:"fingerprint,omitempty"`
-	DuplicateOfID *int64          `json:"duplicate_of_id,omitempty"`
+	FindingID             int64           `json:"finding_id,string"`
+	NodeID                int64           `json:"finding_node_id,string"`
+	Traffic               *FindingTraffic `json:"traffic"`
+	Fingerprint           string          `json:"fingerprint,omitempty"`
+	FingerprintStrength   string          `json:"fingerprint_strength,omitempty"`
+	DuplicateOfID         *int64          `json:"duplicate_of_id,omitempty"`
+	PossibleDuplicateOfID *int64          `json:"possible_duplicate_of_id,omitempty"`
+	KnownIssue            string          `json:"known_issue,omitempty"`
 }
 
 // ctx 由调用方传入本次事务所用的上下文（而非在内部取 context.Background）：
@@ -388,31 +397,39 @@ VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string
 VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, in.TaskID, out.NodeID, in.VulnClass, in.Name, in.Severity, in.Summary, in.Evidence, in.Worker, string(raw)).Scan(&out.FindingID); err != nil {
 		return nil, err
 	}
-	// A newly recorded finding is relevant progress for a bounty campaign task.
-	if in.TaskID > 0 {
+	if fpRes, fpErr := RecordFindingFingerprintTx(ctx, tx, out.FindingID, in.TaskID, in); fpErr != nil {
+		return nil, fpErr
+	} else if fpRes != nil {
+		out.Fingerprint = fpRes.Fingerprint
+		out.FingerprintStrength = fpRes.Strength
+		out.DuplicateOfID = fpRes.DuplicateOfID
+		out.PossibleDuplicateOfID = fpRes.PossibleDuplicateOfID
+		out.KnownIssue = fpRes.KnownIssue
+	}
+	isExactDuplicate := out.DuplicateOfID != nil
+	// A newly recorded (non-duplicate) finding is relevant progress for a bounty
+	// campaign task. Exact duplicates are still persisted/linked for audit but do
+	// not reset stagnation or emit a "new finding" notification.
+	if in.TaskID > 0 && !isExactDuplicate {
 		if err := TouchTaskCampaignProgressTx(ctx, tx, in.TaskID); err != nil {
 			return nil, err
 		}
 	}
-	if fp, dup, fpErr := RecordFindingFingerprintTx(ctx, tx, out.FindingID, in.TaskID, in.VulnClass, in.Name, in.Summary, in.AssetIDs); fpErr != nil {
-		return nil, fpErr
-	} else {
-		out.Fingerprint = fp
-		out.DuplicateOfID = dup
-	}
 	// 在**同一事务**里登记一条推送事件：提交即保证「漏洞落库」与「推送任务存在」
 	// 原子一致，不存在提交成功却没入队、消息永久丢失的窗口。
 	// 这里的失败被隔离在保存点上、不影响漏洞写入（见函数注释），因此忽略返回值。
-	RecordNotificationEventTx(ctx, tx, notify.EventFindingCreated, out.FindingID, notify.Snapshot{
-		Kind:      notify.EventFindingCreated,
-		FindingID: out.FindingID,
-		TaskID:    in.TaskID,
-		VulnClass: in.VulnClass,
-		Name:      in.Name,
-		Severity:  in.Severity,
-		Summary:   in.Summary,
-		AssetIDs:  assets,
-	})
+	if !isExactDuplicate {
+		RecordNotificationEventTx(ctx, tx, notify.EventFindingCreated, out.FindingID, notify.Snapshot{
+			Kind:      notify.EventFindingCreated,
+			FindingID: out.FindingID,
+			TaskID:    in.TaskID,
+			VulnClass: in.VulnClass,
+			Name:      in.Name,
+			Severity:  in.Severity,
+			Summary:   in.Summary,
+			AssetIDs:  assets,
+		})
+	}
 	if err := AddFindingTrafficTx(tx, out.FindingID, prepared); err != nil {
 		return nil, err
 	}

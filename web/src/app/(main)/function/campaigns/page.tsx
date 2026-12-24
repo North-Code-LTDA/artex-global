@@ -2,10 +2,11 @@
 
 import * as React from "react";
 
-import { MegaphoneIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import { BrainCircuitIcon, DownloadIcon, MegaphoneIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { ProgramMemoryPanel } from "@/components/program-memory-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -59,6 +60,7 @@ export default function CampaignsPage() {
   const [stagWindow, setStagWindow] = React.useState("1800");
 
   const [programPolicies, setProgramPolicies] = React.useState<Policy[]>([]);
+  const [memoryProgram, setMemoryProgram] = React.useState<number | null>(null);
 
   const reload = React.useCallback(async () => {
     try {
@@ -253,6 +255,14 @@ export default function CampaignsPage() {
     }
   }
 
+  async function exportCampaign(id: number, format: "json" | "md") {
+    try {
+      await api.downloadCampaignExport(id, format);
+    } catch (e) {
+      toast.error(t("exportFailed", { error: (e as Error).message }));
+    }
+  }
+
   async function remove(fn: () => Promise<unknown>) {
     if (!window.confirm(t("confirmDelete"))) return;
     try {
@@ -340,9 +350,16 @@ export default function CampaignsPage() {
                       {t("company")} #{p.company_id}
                     </div>
                   </div>
-                  <div className="flex shrink-0 gap-1">
+                  <div className="flex shrink-0 flex-wrap justify-end gap-1">
                     <Button size="sm" variant="outline" onClick={() => void loadProgramPolicies(p.id)}>
                       {t("policies")}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={memoryProgram === p.id ? "secondary" : "outline"}
+                      onClick={() => setMemoryProgram(memoryProgram === p.id ? null : p.id)}
+                    >
+                      <BrainCircuitIcon className="size-3.5" /> {t("memoryButton")}
                     </Button>
                     <Button size="sm" variant="ghost" onClick={() => void toggleProgram(p)}>
                       {p.status === "active" ? t("archive") : t("activate")}
@@ -509,7 +526,13 @@ export default function CampaignsPage() {
                         #{c.id} {c.name}{" "}
                         <Badge variant={c.status === "active" ? "secondary" : "outline"}>{c.status}</Badge>
                       </div>
-                      <div className="flex gap-1">
+                      <div className="flex flex-wrap gap-1">
+                        <Button size="sm" variant="outline" onClick={() => void exportCampaign(c.id, "json")}>
+                          <DownloadIcon className="size-3.5" /> JSON
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => void exportCampaign(c.id, "md")}>
+                          <DownloadIcon className="size-3.5" /> MD
+                        </Button>
                         <Button size="sm" variant="ghost" onClick={() => void toggleCampaign(c)}>
                           {c.status === "active" ? t("archive") : t("activate")}
                         </Button>
@@ -542,6 +565,7 @@ export default function CampaignsPage() {
           </CardContent>
         </Card>
       </div>
+      {memoryProgram && <ProgramMemoryPanel programId={memoryProgram} />}
     </div>
   );
 }
