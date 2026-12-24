@@ -145,11 +145,12 @@ func (s *Server) updateProgramMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Key        string `json:"key"`
-		Summary    string `json:"summary"`
-		Detail     string `json:"detail"`
-		Status     string `json:"status"`
-		Confidence string `json:"confidence"`
+		Kind       *string `json:"kind"`
+		Key        *string `json:"key"`
+		Summary    *string `json:"summary"`
+		Detail     *string `json:"detail"`
+		Status     *string `json:"status"`
+		Confidence *string `json:"confidence"`
 	}
 	if !decodeCampaignJSON(w, r, &req) {
 		return
@@ -159,20 +160,24 @@ func (s *Server) updateProgramMemory(w http.ResponseWriter, r *http.Request) {
 		writeCampaignDBErr(w, err)
 		return
 	}
-	if req.Key != "" {
-		cur.Key = req.Key
+	if req.Kind != nil && *req.Kind != "" && *req.Kind != cur.Kind {
+		writeErr(w, 400, "kind cannot be changed")
+		return
 	}
-	if req.Summary != "" {
-		cur.Summary = req.Summary
+	if req.Key != nil {
+		cur.Key = *req.Key
 	}
-	if req.Detail != "" {
-		cur.Detail = req.Detail
+	if req.Summary != nil {
+		cur.Summary = *req.Summary
 	}
-	if req.Status != "" {
-		cur.Status = req.Status
+	if req.Detail != nil {
+		cur.Detail = *req.Detail
 	}
-	if req.Confidence != "" {
-		cur.Confidence = req.Confidence
+	if req.Status != nil {
+		cur.Status = *req.Status
+	}
+	if req.Confidence != nil {
+		cur.Confidence = *req.Confidence
 	}
 	out, err := pg.UpdateProgramMemory(r.Context(), id, cur)
 	if err != nil {
@@ -334,6 +339,8 @@ type exportBundle struct {
 	JSON         []byte
 	Markdown     []byte
 	BaseName     string
+	ProgramID    int64
+	CampaignID   *int64
 	ProgramName  string
 	CampaignName string
 	Fingerprint  string
@@ -459,6 +466,9 @@ func (s *Server) buildFindingExport(ctx context.Context, pg *db.DB, fid int64) (
 	vulnClass := db.SanitizeMemoryText(f.VulnClass, 200)
 	progName := db.SanitizeMemoryText(prog.Name, 300)
 	campNameSafe := db.SanitizeMemoryText(campName, 300)
+	endpointSafe := db.SanitizeMemoryText(f.FPEndpoint, 500)
+	paramSafe := db.SanitizeMemoryText(f.FPParameter, 200)
+	rootSafe := db.SanitizeMemoryText(f.FPRootCause, 500)
 	bundle := map[string]any{
 		"exported_at":              time.Now().UTC().Format(time.RFC3339),
 		"finding_id":               fid,
@@ -469,9 +479,9 @@ func (s *Server) buildFindingExport(ctx context.Context, pg *db.DB, fid int64) (
 		"known_issue":              db.SanitizeMemoryText(knownIssue, 500),
 		"status_at_export":         possibleStatus,
 		"identity": map[string]any{
-			"endpoint":   f.FPEndpoint,
-			"parameter":  f.FPParameter,
-			"root_cause": f.FPRootCause,
+			"endpoint":   endpointSafe,
+			"parameter":  paramSafe,
+			"root_cause": rootSafe,
 		},
 		"program":      map[string]any{"id": prog.ID, "name": progName},
 		"campaign_id":  campaignID,
@@ -499,8 +509,8 @@ func (s *Server) buildFindingExport(ctx context.Context, pg *db.DB, fid int64) (
 	if knownIssue != "" {
 		fmt.Fprintf(&md, "- Known issue: %s\n", db.SanitizeMemoryText(knownIssue, 300))
 	}
-	if f.FPEndpoint != "" || f.FPParameter != "" || f.FPRootCause != "" {
-		fmt.Fprintf(&md, "- Identidade: endpoint `%s` · parâmetro `%s` · root cause `%s`\n", f.FPEndpoint, f.FPParameter, f.FPRootCause)
+	if endpointSafe != "" || paramSafe != "" || rootSafe != "" {
+		fmt.Fprintf(&md, "- Identidade: endpoint `%s` · parâmetro `%s` · root cause `%s`\n", endpointSafe, paramSafe, rootSafe)
 	}
 	fmt.Fprintf(&md, "\n## Resumo\n%s\n\n## Evidência\n```\n%s\n```\n\n## Relatório\n%s\n", summary, evidence, report)
 	if len(subs) > 0 {
@@ -511,7 +521,8 @@ func (s *Server) buildFindingExport(ctx context.Context, pg *db.DB, fid int64) (
 	}
 	return &exportBundle{
 		JSON: jsonIndent(bundle), Markdown: []byte(md.String()),
-		BaseName:    fmt.Sprintf("finding-%d-%s", fid, fpShort(fp)),
+		BaseName:  fmt.Sprintf("finding-%d-%s", fid, fpShort(fp)),
+		ProgramID: prog.ID, CampaignID: campaignID,
 		ProgramName: progName, CampaignName: campNameSafe, Fingerprint: fp,
 	}, http.StatusOK, nil
 }
@@ -553,7 +564,7 @@ FROM findings WHERE campaign_id=$1 ORDER BY id`, cid)
 			"duplicate_of_id": dupOf, "possible_duplicate_of_id": possibleDupOf,
 			"status": status, "severity": severity,
 			"name": db.SanitizeMemoryText(name, 500), "vulnclass": db.SanitizeMemoryText(vulnClass, 200),
-			"endpoint": endpoint, "parameter": param, "root_cause": rootCause,
+			"endpoint": db.SanitizeMemoryText(endpoint, 500), "parameter": db.SanitizeMemoryText(param, 200), "root_cause": db.SanitizeMemoryText(rootCause, 500),
 			"known_issue": db.SanitizeMemoryText(knownIssue, 500),
 			"summary":     db.SanitizeMemoryText(summary, db.MaxMemoryDetailRunes),
 			"report":      db.SanitizeMemoryMultiline(report, 8000),
@@ -585,7 +596,8 @@ FROM findings WHERE campaign_id=$1 ORDER BY id`, cid)
 	}
 	return &exportBundle{
 		JSON: jsonIndent(payload), Markdown: []byte(md.String()),
-		BaseName:    fmt.Sprintf("campaign-%d-%s", camp.ID, slugPart(campName)),
+		BaseName:  fmt.Sprintf("campaign-%d-%s", camp.ID, slugPart(campName)),
+		ProgramID: prog.ID, CampaignID: &camp.ID,
 		ProgramName: progName, CampaignName: campName,
 	}, http.StatusOK, nil
 }
@@ -617,21 +629,64 @@ FROM submissions WHERE campaign_id=$1 ORDER BY id`, campaignID)
 	return out, rows.Err()
 }
 
-func writeExportFile(root, dir, name string, data []byte) (string, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
+func prepareExportDir(root, dir string) (string, string, error) {
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", "", err
+	}
+	fi, err := os.Stat(root)
+	if err != nil || !fi.IsDir() {
+		return "", "", fmt.Errorf("export_dir is not a directory")
 	}
 	resolvedRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return "", err
+		return "", "", err
+	}
+	if resolvedRoot == string(filepath.Separator) {
+		return "", "", fmt.Errorf("export_dir cannot resolve to the filesystem root")
+	}
+	cleanRoot := filepath.Clean(root)
+	rel, err := filepath.Rel(cleanRoot, filepath.Clean(dir))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", "", fmt.Errorf("export path escapes export root")
+	}
+	cur := cleanRoot
+	if rel != "." {
+		for _, part := range strings.Split(rel, string(filepath.Separator)) {
+			if part == "" || part == "." {
+				continue
+			}
+			next := filepath.Join(cur, part)
+			info, lerr := os.Lstat(next)
+			switch {
+			case os.IsNotExist(lerr):
+				if err := os.Mkdir(next, 0o700); err != nil {
+					return "", "", err
+				}
+			case lerr != nil:
+				return "", "", lerr
+			case info.Mode()&os.ModeSymlink != 0:
+				return "", "", fmt.Errorf("export path component is a symlink")
+			case !info.IsDir():
+				return "", "", fmt.Errorf("export path component is not a directory")
+			}
+			cur = next
+		}
 	}
 	resolvedDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	rel, err := filepath.Rel(resolvedRoot, resolvedDir)
+	rel, err = filepath.Rel(resolvedRoot, resolvedDir)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", fmt.Errorf("export path escapes export root via symlink")
+		return "", "", fmt.Errorf("export path escapes export root")
+	}
+	return resolvedRoot, resolvedDir, nil
+}
+
+func writeExportFile(root, dir, name string, data []byte) (string, error) {
+	_, resolvedDir, err := prepareExportDir(root, dir)
+	if err != nil {
+		return "", err
 	}
 	tmp, err := os.CreateTemp(resolvedDir, ".export-*")
 	if err != nil {
@@ -752,7 +807,11 @@ func (s *Server) exportFindingBundle(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err.Error())
 		return
 	}
-	dir, err := safeJoin(root, slugPart(b.ProgramName), slugPart(b.CampaignName), b.BaseName)
+	campDir := slugPart(b.CampaignName) + "-none"
+	if b.CampaignID != nil {
+		campDir = fmt.Sprintf("%s-%d", slugPart(b.CampaignName), *b.CampaignID)
+	}
+	dir, err := safeJoin(root, fmt.Sprintf("%s-%d", slugPart(b.ProgramName), b.ProgramID), campDir, b.BaseName)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -795,7 +854,11 @@ func (s *Server) exportCampaignBundle(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err.Error())
 		return
 	}
-	dir, err := safeJoin(root, slugPart(b.ProgramName), slugPart(b.CampaignName))
+	campDir := slugPart(b.CampaignName) + "-none"
+	if b.CampaignID != nil {
+		campDir = fmt.Sprintf("%s-%d", slugPart(b.CampaignName), *b.CampaignID)
+	}
+	dir, err := safeJoin(root, fmt.Sprintf("%s-%d", slugPart(b.ProgramName), b.ProgramID), campDir)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return

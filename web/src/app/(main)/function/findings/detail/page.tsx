@@ -26,6 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getDateLocale } from "@/i18n/datetime";
 import { api } from "@/lib/api";
 import { useBuiltinLabels } from "@/lib/builtin-i18n";
+import { shouldShowCampaignFindingPanels } from "@/lib/p2-ui";
 import type { Finding, FindingStatus, Severity } from "@/lib/types";
 
 import { FindingLineageView } from "./lineage";
@@ -65,6 +66,7 @@ function FindingDetailInner() {
   const [finding, setFinding] = React.useState<Finding | null>(null);
   const [loaded, setLoaded] = React.useState(false);
   const [tab, setTab] = React.useState("overview");
+  const [campaignEnabled, setCampaignEnabled] = React.useState(false);
   const t = useTranslations("findings");
   const tStatus = useTranslations("status");
 
@@ -82,6 +84,13 @@ function FindingDetailInner() {
   React.useEffect(() => {
     load();
   }, [load]);
+
+  React.useEffect(() => {
+    api
+      .settings()
+      .then((s) => setCampaignEnabled(!!s.campaign_enabled))
+      .catch(() => setCampaignEnabled(false));
+  }, []);
 
   const changeSeverity = React.useCallback(
     async (next: Severity) => {
@@ -145,6 +154,7 @@ function FindingDetailInner() {
   }
 
   const title = finding.name || finding.vulnclass || t("table.unclassified");
+  const campaignPanels = shouldShowCampaignFindingPanels(campaignEnabled, finding.program_id);
 
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
@@ -173,14 +183,16 @@ function FindingDetailInner() {
             <Badge variant="outline">{t("table.possibleDuplicateBadge")}</Badge>
           )}
           {finding.known_issue && <Badge variant="outline">{t("table.knownIssueBadge")}</Badge>}
-          <div className="ml-auto flex items-center gap-1">
-            <Button size="sm" variant="outline" onClick={() => void exportFinding("json")}>
-              <DownloadIcon className="size-3.5" /> {t("detail.exportJson")}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => void exportFinding("md")}>
-              <DownloadIcon className="size-3.5" /> {t("detail.exportMd")}
-            </Button>
-          </div>
+          {campaignPanels && (
+            <div className="ml-auto flex items-center gap-1">
+              <Button size="sm" variant="outline" onClick={() => void exportFinding("json")}>
+                <DownloadIcon className="size-3.5" /> {t("detail.exportJson")}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => void exportFinding("md")}>
+                <DownloadIcon className="size-3.5" /> {t("detail.exportMd")}
+              </Button>
+            </div>
+          )}
         </div>
         <TabsList>
           <TabsTrigger value="overview">{t("detail.tab.overview")}</TabsTrigger>
@@ -227,7 +239,9 @@ function FindingDetailInner() {
                 readOnly={finding.inherited}
                 onChanged={load}
               />
-              <FindingSubmissionsPanel findingId={finding.finding_id || finding.id} readOnly={finding.inherited} />
+              {campaignPanels && (
+                <FindingSubmissionsPanel findingId={finding.finding_id || finding.id} readOnly={finding.inherited} />
+              )}
               {/* 证据下方：详细报告(Markdown 渲染) */}
               <Card>
                 <CardHeader className="flex-row items-center justify-between">

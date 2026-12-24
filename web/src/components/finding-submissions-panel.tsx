@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { isSubmissionDeletable } from "@/lib/p2-ui";
 import type { Submission } from "@/lib/types";
 
 export const SUBMISSION_STATUSES = [
@@ -220,7 +221,7 @@ export function FindingSubmissionsPanel({ findingId, readOnly }: { findingId: st
             {items.map((sub) => {
               const href = safeExternalUrl(sub.external_url);
               const allowed = NEXT_STATUSES[sub.status] ?? [];
-              const deletable = ["draft", "ready", "withdrawn"].includes(sub.status);
+              const deletable = isSubmissionDeletable(sub.status);
               return (
                 <div key={sub.id} className="grid gap-1.5 rounded-md border p-3 text-sm">
                   <div className="flex flex-wrap items-center justify-between gap-2">

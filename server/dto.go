@@ -327,6 +327,8 @@ type FindingDTO struct {
 	DuplicateOfID         *int64 `json:"duplicate_of_id,omitempty"`
 	PossibleDuplicateOfID *int64 `json:"possible_duplicate_of_id,omitempty"`
 	KnownIssue            string `json:"known_issue,omitempty"`
+	ProgramID             *int64 `json:"program_id,omitempty"`
+	CampaignID            *int64 `json:"campaign_id,omitempty"`
 	VulnClass             string `json:"vulnclass"`
 	Name                  string `json:"name,omitempty"` // 漏洞名称;为空时前端回退展示 vulnclass
 	Severity              string `json:"severity"`       // critical | high | medium | low
@@ -442,6 +444,8 @@ func findingDTOsForOwner(taskID, description string, in []*db.Node, meta map[int
 			d.DuplicateOfID = m.DuplicateOfID
 			d.PossibleDuplicateOfID = m.PossibleDuplicateOfID
 			d.KnownIssue = m.KnownIssue
+			d.ProgramID = m.ProgramID
+			d.CampaignID = m.CampaignID
 		}
 		out = append(out, d)
 	}
@@ -488,6 +492,8 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		DuplicateOfID:         f.DuplicateOfID,
 		PossibleDuplicateOfID: f.PossibleDuplicateOfID,
 		KnownIssue:            f.KnownIssue,
+		ProgramID:             f.ProgramID,
+		CampaignID:            f.CampaignID,
 	}
 	d.Assets = findingAssetDTOs(f.AssetIDs, assets)
 	if f.TaskID != nil {

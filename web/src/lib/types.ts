@@ -520,6 +520,8 @@ export interface Finding {
   duplicate_of_id?: number;
   possible_duplicate_of_id?: number;
   known_issue?: string;
+  program_id?: number;
+  campaign_id?: number;
   ts: string;
 }
 

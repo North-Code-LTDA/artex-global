@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -38,6 +39,28 @@ func TestP2SafeJoinAndSlug(t *testing.T) {
 	}
 	if got := slugPart("../../etc/passwd"); strings.Contains(got, "..") || strings.Contains(got, "/") {
 		t.Fatalf("slugPart unsafe: %q", got)
+	}
+}
+
+func TestP2ExportSymlinkSafety(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeExportFile(root, filepath.Join(link, "sub"), "finding.json", []byte("x")); err == nil {
+		t.Fatal("writeExportFile followed symlink component")
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Fatalf("symlink escaped root and wrote outside: %v", entries)
+	}
+	rootLink := filepath.Join(t.TempDir(), "rootlink")
+	if err := os.Symlink("/", rootLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeExportFile(rootLink, filepath.Join(rootLink, "tmp", fmt.Sprintf("artex-symlink-test-%d", time.Now().UnixNano())), "f", []byte("x")); err == nil {
+		t.Fatal("writeExportFile accepted export_dir symlink resolving to /")
 	}
 }
 
@@ -113,7 +136,23 @@ func TestP2APIMemorySubmissionsAndDownloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	reportSecret := `{"password":"reportjson"} Authorization: Bearer reportbearer`
-	if _, err := m.pg.Exec(`UPDATE findings SET report=$2, known_issue=$3 WHERE id=$1`, rec.FindingID, reportSecret, "Missing HSTS on marketing page"); err != nil {
+	if _, err := m.pg.Exec(`UPDATE findings SET report=$2, known_issue=$3, fp_endpoint=$4, fp_param=$5, fp_root_cause=$6 WHERE id=$1`,
+		rec.FindingID, reportSecret, "Missing HSTS on marketing page", "/reset/password=endpointleak", "access_token=paramleak", "password is rootleak"); err != nil {
+		t.Fatal(err)
+	}
+	snap := db.TrafficEvidenceSnapshot{
+		SourceTrafficID: "traffic-1", CapturedAt: time.Now().Unix(),
+		URL: "https://target.example/api/users/2?access_token=urlleak", Method: "GET", Status: 200,
+		ContentType: "application/json", ReqHead: "Cookie: session=headerleak",
+		RespHead: "Authorization: Bearer respsecret", ReqHash: "reqhash", RespHash: "resphash", ReqLen: 10, RespLen: 20,
+	}
+	snap.ID = db.TrafficSnapshotID(snap)
+	if err := m.pg.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
+		return db.AddFindingTrafficTx(tx, rec.FindingID, []db.PreparedTrafficEvidence{{
+			Ref:      db.TrafficRef{TrafficID: "traffic-1", Role: "proof", Note: "evidence note password=noteleak"},
+			Snapshot: snap,
+		}})
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -208,9 +247,30 @@ func TestP2APIMemorySubmissionsAndDownloads(t *testing.T) {
 	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "dead_end") {
 		t.Fatalf("list memory failed: %d %s", rr.Code, rr.Body.String())
 	}
-	rr = do("PATCH", fmt.Sprintf("/api/memory/%d", memID), token, map[string]any{"status": "confirmed", "summary": "updated memory"})
+	// Payload mirrors the UI (includes kind) and clears optional fields.
+	rr = do("PATCH", fmt.Sprintf("/api/memory/%d", memID), token, map[string]any{
+		"kind": "dead_end", "key": "/login", "summary": "updated memory password=updateleak",
+		"detail": "", "status": "", "confidence": "",
+	})
 	if rr.Code != 200 {
-		t.Fatalf("update memory expected 200, got %d %s", rr.Code, rr.Body.String())
+		t.Fatalf("update memory with UI payload expected 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	updMem := decode(rr)
+	if detail, _ := updMem["detail"].(string); detail != "" {
+		t.Fatalf("detail not cleared: %v", updMem)
+	}
+	if status, _ := updMem["status"].(string); status != "" {
+		t.Fatalf("status not cleared: %v", updMem)
+	}
+	if conf, _ := updMem["confidence"].(string); conf != "" {
+		t.Fatalf("confidence not cleared: %v", updMem)
+	}
+	if summary, _ := updMem["summary"].(string); strings.Contains(summary, "updateleak") {
+		t.Fatalf("updated memory leaked secret: %v", updMem)
+	}
+	rr = do("PATCH", fmt.Sprintf("/api/memory/%d", memID), token, map[string]any{"kind": "note", "summary": "cannot change kind"})
+	if rr.Code != 400 {
+		t.Fatalf("changing memory kind expected 400, got %d %s", rr.Code, rr.Body.String())
 	}
 	rr = do("DELETE", fmt.Sprintf("/api/memory/%d", memID), token, nil)
 	if rr.Code != 200 {
@@ -256,8 +316,31 @@ func TestP2APIMemorySubmissionsAndDownloads(t *testing.T) {
 		t.Fatalf("second platform submission expected 201, got %d %s", rr.Code, rr.Body.String())
 	}
 	sub2ID := int64(decode(rr)["id"].(float64))
-	rr = do("DELETE", fmt.Sprintf("/api/submissions/%d", sub2ID), token, nil)
-	if rr.Code != 200 {
+	// Platform change into an occupied active platform must conflict.
+	rr = do("PATCH", fmt.Sprintf("/api/submissions/%d", sub2ID), token, map[string]any{"platform": "hackerone"})
+	if rr.Code != 409 {
+		t.Fatalf("platform change conflict expected 409, got %d %s", rr.Code, rr.Body.String())
+	}
+	if rr = do("PATCH", fmt.Sprintf("/api/submissions/%d", sub2ID), token, map[string]any{"status": "withdrawn"}); rr.Code != 200 {
+		t.Fatalf("withdraw bugcrowd expected 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	rr = do("POST", subPath, token, map[string]any{"platform": "bugcrowd", "status": "draft"})
+	if rr.Code != 201 {
+		t.Fatalf("third submission expected 201, got %d %s", rr.Code, rr.Body.String())
+	}
+	sub3ID := int64(decode(rr)["id"].(float64))
+	// withdrawn -> draft must also re-check active uniqueness.
+	rr = do("PATCH", fmt.Sprintf("/api/submissions/%d", sub2ID), token, map[string]any{"status": "draft"})
+	if rr.Code != 409 {
+		t.Fatalf("withdrawn->draft active conflict expected 409, got %d %s", rr.Code, rr.Body.String())
+	}
+	if rr = do("DELETE", fmt.Sprintf("/api/submissions/%d", sub3ID), token, nil); rr.Code != 200 {
+		t.Fatalf("delete draft submission expected 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	if rr = do("PATCH", fmt.Sprintf("/api/submissions/%d", sub2ID), token, map[string]any{"status": "draft"}); rr.Code != 200 {
+		t.Fatalf("withdrawn->draft after freeing platform expected 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	if rr = do("DELETE", fmt.Sprintf("/api/submissions/%d", sub2ID), token, nil); rr.Code != 200 {
 		t.Fatalf("delete draft submission expected 200, got %d %s", rr.Code, rr.Body.String())
 	}
 
@@ -272,7 +355,8 @@ func TestP2APIMemorySubmissionsAndDownloads(t *testing.T) {
 		t.Fatalf("missing attachment filename header: %q", cd)
 	}
 	body := rr.Body.String()
-	for _, leak := range []string{"nameleak", "namejson", "summarysecret", "abc123", "cookie123", "csrf456", "urlpass", "reportjson", "reportbearer"} {
+	for _, leak := range []string{"nameleak", "namejson", "summarysecret", "abc123", "cookie123", "csrf456", "urlpass", "reportjson", "reportbearer",
+		"endpointleak", "paramleak", "rootleak", "headerleak", "respsecret", "noteleak", "urlleak"} {
 		if strings.Contains(body, leak) {
 			t.Fatalf("export leaked secret %q: %s", leak, body)
 		}
@@ -287,16 +371,26 @@ func TestP2APIMemorySubmissionsAndDownloads(t *testing.T) {
 	if fp, _ := bundle["fingerprint"].(string); fp == "" {
 		t.Fatalf("export missing fingerprint: %v", bundle)
 	}
-	if _, ok := bundle["traffic_refs"]; !ok {
-		t.Fatalf("export missing traffic_refs: %v", bundle)
+	if refs, ok := bundle["traffic_refs"].([]any); !ok || len(refs) != 1 {
+		t.Fatalf("export missing traffic_refs: %v", bundle["traffic_refs"])
 	}
 	rr = do("GET", fmt.Sprintf("/api/findings/%d/export/download?format=md", rec.FindingID), token, nil)
-	if rr.Code != 200 || !strings.Contains(rr.Header().Get("Content-Disposition"), ".md") || strings.Contains(rr.Body.String(), "reportbearer") {
-		t.Fatalf("markdown download failed/leaked: %d %q", rr.Code, rr.Header().Get("Content-Disposition"))
+	if rr.Code != 200 || !strings.Contains(rr.Header().Get("Content-Disposition"), ".md") {
+		t.Fatalf("markdown download failed: %d %q", rr.Code, rr.Header().Get("Content-Disposition"))
+	}
+	for _, leak := range []string{"reportbearer", "endpointleak", "paramleak", "rootleak", "headerleak", "respsecret", "noteleak", "urlleak"} {
+		if strings.Contains(rr.Body.String(), leak) {
+			t.Fatalf("markdown export leaked %q: %s", leak, rr.Body.String())
+		}
 	}
 	rr = do("GET", fmt.Sprintf("/api/campaigns/%d/export/download?format=json", camp.ID), token, nil)
-	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "findings") || strings.Contains(rr.Body.String(), "reportbearer") {
-		t.Fatalf("campaign download failed/leaked: %d %s", rr.Code, rr.Body.String())
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "findings") {
+		t.Fatalf("campaign download failed: %d %s", rr.Code, rr.Body.String())
+	}
+	for _, leak := range []string{"reportbearer", "endpointleak", "paramleak", "rootleak", "nameleak", "summarysecret"} {
+		if strings.Contains(rr.Body.String(), leak) {
+			t.Fatalf("campaign download leaked %q: %s", leak, rr.Body.String())
+		}
 	}
 	rr = do("POST", fmt.Sprintf("/api/findings/%d/export", rec.FindingID), token, nil)
 	if rr.Code != 400 {
@@ -328,14 +422,14 @@ func TestP2APIMemorySubmissionsAndDownloads(t *testing.T) {
 	for _, f := range files {
 		path := f.(string)
 		rel, err := filepath.Rel(exportRoot, path)
-		if err != nil || strings.HasPrefix(rel, "..") {
-			t.Fatalf("export path outside root: %s", path)
+		if err != nil || strings.HasPrefix(rel, "..") || !strings.Contains(rel, fmt.Sprintf("-%d", prog.ID)) {
+			t.Fatalf("export path outside root/missing ids: %s (rel=%s)", path, rel)
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read export file: %v", err)
 		}
-		for _, leak := range []string{"nameleak", "summarysecret", "urlpass", "reportbearer"} {
+		for _, leak := range []string{"nameleak", "summarysecret", "urlpass", "reportbearer", "endpointleak", "paramleak", "rootleak"} {
 			if strings.Contains(string(data), leak) {
 				t.Fatalf("written export leaked %q", leak)
 			}
@@ -344,6 +438,19 @@ func TestP2APIMemorySubmissionsAndDownloads(t *testing.T) {
 	rr = do("POST", fmt.Sprintf("/api/campaigns/%d/export", camp.ID), token, nil)
 	if rr.Code != 200 {
 		t.Fatalf("campaign server export expected 200, got %d %s", rr.Code, rr.Body.String())
+	}
+	var campExp map[string]any
+	_ = json.Unmarshal(rr.Body.Bytes(), &campExp)
+	for _, f := range campExp["files"].([]any) {
+		data, err := os.ReadFile(f.(string))
+		if err != nil {
+			t.Fatalf("read campaign export: %v", err)
+		}
+		for _, leak := range []string{"reportbearer", "endpointleak", "paramleak", "rootleak", "nameleak"} {
+			if strings.Contains(string(data), leak) {
+				t.Fatalf("campaign export file leaked %q", leak)
+			}
+		}
 	}
 	// Upload body size / invalid format checks.
 	rr = do("GET", fmt.Sprintf("/api/findings/%d/export/download?format=exe", rec.FindingID), token, nil)

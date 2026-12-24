@@ -24,9 +24,10 @@ const (
 
 var (
 	rePEMPrivateKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
-	reURLUserinfo   = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@`)
+	reURLUserinfo   = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@`)
 	reHeaderValue   = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|api-key)\s*:\s*[^\n]+`)
-	reSecretKV      = regexp.MustCompile(`(?i)(["']?[a-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|authorization|cookie|session(?:_id)?|csrf(?:_token)?|credential|private[_-]?key|client[_-]?secret)[a-z0-9_.-]*["']?(?:\s*[:=]\s*|\s+is\s+|\s+was\s+))(?:"[^"]*"|'[^']*'|[^\s,;&]+)`)
+	reSecretKV      = regexp.MustCompile(`(?i)(["']?[a-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|authorization|cookie|session(?:_id)?|csrf(?:_token)?|credential|private[_-]?key|client[_-]?secret)[a-z0-9_.-]*["']?(?:\s*[:=]\s*|\s+(?:is|was)\s*[:=]?\s*))(?:"[^"]*"|'[^']*'|[^\n,;&]+)`)
+	reRefSecretLike = regexp.MustCompile(`(?i)(\S+:\S+|\b[A-Za-z0-9_.-]+\s*=\s*\S+|-----BEGIN|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.)`)
 	reBearer        = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
 	reJWT           = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
 	reAWSAccessKey  = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
@@ -378,8 +379,11 @@ func validateProgramMemory(m *ProgramMemoryEntry) error {
 		return validationErr("summary is required")
 	}
 	if m.Kind == "credential_ref" {
-		// Credentials are references/metadata only. Strip anything that looks like a
-		// secret value; callers must provide a label/reference, never the secret.
+		// Credentials are references/metadata only. Reject obvious secret material
+		// (user:pass, assignments, cloud tokens/PEM) rather than storing it.
+		if reRefSecretLike.MatchString(m.Key + " " + m.Summary + " " + m.Detail) {
+			return validationErr("credential entries must contain references/metadata only, not secret values")
+		}
 		if m.Key == "" {
 			m.Key = "ref"
 		}
@@ -727,14 +731,14 @@ func RecordFindingFingerprintTx(ctx context.Context, tx *sql.Tx, findingID, task
 			err = tx.QueryRowContext(ctx,
 				`SELECT id FROM findings WHERE program_id=$1 AND id<>$2
 				   AND fp_class=$3 AND fp_asset=$4 AND fp_endpoint=$5 AND fp_param=$6
-				   AND COALESCE(status,'pending') <> 'duplicate'
+				   AND COALESCE(status,'pending') IN ('pending','in_progress','confirmed','risk_accepted')
 				 ORDER BY id LIMIT 1`,
 				programID.Int64, findingID, identity.Class, identity.Asset, identity.Endpoint, identity.Parameter).Scan(&cand)
 		default:
 			err = tx.QueryRowContext(ctx,
 				`SELECT id FROM findings WHERE program_id=$1 AND id<>$2
 				   AND fp_class=$3 AND fp_asset=$4
-				   AND COALESCE(status,'pending') <> 'duplicate'
+				   AND COALESCE(status,'pending') IN ('pending','in_progress','confirmed','risk_accepted')
 				 ORDER BY id LIMIT 1`,
 				programID.Int64, findingID, identity.Class, identity.Asset).Scan(&cand)
 		}
@@ -947,6 +951,20 @@ func validateSubmissionFields(s *Submission) error {
 	return nil
 }
 
+func submissionActiveConflictTx(ctx context.Context, tx *sql.Tx, findingID int64, platform string, excludeID int64) (bool, error) {
+	var exists bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM submissions
+		WHERE finding_id=$1 AND lower(platform)=lower($2) AND status IN ('draft','ready','submitted') AND id<>$3)`,
+		findingID, platform, excludeID).Scan(&exists)
+	return exists, err
+}
+
+func lockSubmissionFindingTx(ctx context.Context, tx *sql.Tx, findingID int64) error {
+	key := "submission-active:" + strconv.FormatInt(findingID, 10)
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key)
+	return err
+}
+
 func (d *DB) CreateSubmission(ctx context.Context, s *Submission) (*Submission, error) {
 	if s == nil || s.FindingID <= 0 {
 		return nil, validationErr("finding_id must be > 0")
@@ -971,8 +989,13 @@ func (d *DB) CreateSubmission(ctx context.Context, s *Submission) (*Submission, 
 	if err := validateSubmissionFields(s); err != nil {
 		return nil, err
 	}
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback() //nolint:errcheck
 	var findingProgram, findingCampaign sql.NullInt64
-	if err := d.QueryRowContext(ctx, `SELECT program_id, campaign_id FROM findings WHERE id=$1`, s.FindingID).Scan(&findingProgram, &findingCampaign); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT program_id, campaign_id FROM findings WHERE id=$1`, s.FindingID).Scan(&findingProgram, &findingCampaign); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, notFoundErr("finding not found")
 		}
@@ -981,21 +1004,31 @@ func (d *DB) CreateSubmission(ctx context.Context, s *Submission) (*Submission, 
 	if !findingProgram.Valid {
 		return nil, validationErr("finding is not linked to a program/campaign")
 	}
-	s.ProgramID = ptrFromNull(findingProgram)
-	s.CampaignID = ptrFromNull(findingCampaign)
-	var active int
-	if err := d.QueryRowContext(ctx, `SELECT COUNT(*) FROM submissions WHERE finding_id=$1 AND lower(platform)=lower($2) AND status IN ('draft','ready','submitted')`, s.FindingID, s.Platform).Scan(&active); err != nil {
+	if err := lockSubmissionFindingTx(ctx, tx, s.FindingID); err != nil {
 		return nil, err
 	}
-	if active > 0 {
+	conflict, err := submissionActiveConflictTx(ctx, tx, s.FindingID, s.Platform, 0)
+	if err != nil {
+		return nil, err
+	}
+	if conflict {
 		return nil, conflictErr("an active submission already exists for this finding/platform")
 	}
-	row := d.QueryRowContext(ctx, `INSERT INTO submissions(finding_id, program_id, campaign_id, platform, external_id, external_url, status, severity, amount, currency, feedback, submitted_at)
+	s.ProgramID = ptrFromNull(findingProgram)
+	s.CampaignID = ptrFromNull(findingCampaign)
+	row := tx.QueryRowContext(ctx, `INSERT INTO submissions(finding_id, program_id, campaign_id, platform, external_id, external_url, status, severity, amount, currency, feedback, submitted_at)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, CASE WHEN $7 IN ('submitted','accepted','rejected','duplicate','paid') THEN now() ELSE NULL END)
 RETURNING id, finding_id, program_id, campaign_id, platform, external_id, external_url, status, severity,
  amount::double precision, currency, feedback, submitted_at, created_at, updated_at`,
 		s.FindingID, s.ProgramID, s.CampaignID, s.Platform, s.ExternalID, s.ExternalURL, s.Status, s.Severity, s.Amount, s.Currency, s.Feedback)
-	return scanSubmission(row)
+	out, err := scanSubmission(row)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func ptrFromNull(n sql.NullInt64) *int64 {
@@ -1076,6 +1109,18 @@ func (d *DB) UpdateSubmission(ctx context.Context, id int64, patch *Submission) 
 	}
 	if err := validateSubmissionFields(cur); err != nil {
 		return nil, err
+	}
+	if cur.Status == "draft" || cur.Status == "ready" || cur.Status == "submitted" {
+		if err := lockSubmissionFindingTx(ctx, tx, cur.FindingID); err != nil {
+			return nil, err
+		}
+		conflict, err := submissionActiveConflictTx(ctx, tx, cur.FindingID, cur.Platform, cur.ID)
+		if err != nil {
+			return nil, err
+		}
+		if conflict {
+			return nil, conflictErr("an active submission already exists for this finding/platform")
+		}
 	}
 	submittedAt := cur.SubmittedAt
 	if cur.Status == "submitted" || cur.Status == "accepted" || cur.Status == "rejected" || cur.Status == "duplicate" || cur.Status == "paid" {

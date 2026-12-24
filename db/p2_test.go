@@ -36,6 +36,10 @@ func TestSanitizeMemoryTextAndFingerprint(t *testing.T) {
 		{"pem key", "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----", "MIIEowIBAAKCAQEA"},
 		{"query token", "GET /api?access_token=abc123&x=1 HTTP/1.1", "abc123"},
 		{"authorization header", "Authorization: Bearer supersecretbearer", "supersecretbearer"},
+		{"password sentence", "password: correct horse battery staple", "battery"},
+		{"password is colon", "password is: correctsecret value", "correctsecret"},
+		{"url token userinfo", "https://token123@example.com/path", "token123"},
+		{"url user pass", "https://admin:hunter2@example.com/path", "hunter2"},
 	}
 	for _, tc := range secretCases {
 		got := SanitizeMemoryText(tc.input, 500)
@@ -139,6 +143,18 @@ func TestProgramMemoryIsolationAndSubmissions(t *testing.T) {
 	if err := d.DeleteProgramMemory(ctx, upd.ID); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := d.UpsertProgramMemory(ctx, &ProgramMemoryEntry{
+		ProgramID: f.program.ID, Kind: "credential_ref", Key: "admin:hunter2", Summary: "credential ref", Confidence: "observed",
+	}); err == nil {
+		t.Fatal("credential_ref accepted secret-shaped key")
+	}
+	cred, err := d.UpsertProgramMemory(ctx, &ProgramMemoryEntry{
+		ProgramID: f.program.ID, Kind: "credential_ref", Key: "qa-sandbox-account", Summary: "test account reference (metadata only)", Confidence: "observed",
+	})
+	if err != nil {
+		t.Fatalf("valid credential_ref rejected: %v", err)
+	}
+	_ = d.DeleteProgramMemory(ctx, cred.ID)
 
 	assetID := insertP2TestAsset(t, d, f, fmt.Sprintf("mem-%d.example", time.Now().UnixNano()))
 	tx1 := mustTx(t, d)
@@ -182,6 +198,17 @@ func insertP2TestAsset(t *testing.T, d *DB, f *budgetFixture, domain string) int
 	if err := d.QueryRow(`INSERT INTO assets(type, domain, root_domain, company_id, company_source, task_ids)
 		VALUES ('root_domain', $1, $1, $2, 'explicit', '{}') RETURNING id`, domain, f.company).Scan(&id); err != nil {
 		t.Fatalf("insert test asset: %v", err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM assets WHERE id=$1`, id) })
+	return id
+}
+
+func insertP2ServiceTestAsset(t *testing.T, d *DB, companyID int64, domain, rawURL string) int64 {
+	t.Helper()
+	var id int64
+	if err := d.QueryRow(`INSERT INTO assets(type, domain, url, service_type, company_id, company_source, task_ids)
+		VALUES ('service', $1, $2, 'http', $3, 'explicit', '{}') RETURNING id`, domain, rawURL, companyID).Scan(&id); err != nil {
+		t.Fatalf("insert test service asset: %v", err)
 	}
 	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM assets WHERE id=$1`, id) })
 	return id
@@ -245,6 +272,22 @@ func TestFindingDedupStrongAndPossible(t *testing.T) {
 	}
 	if f2.Status != FindingDuplicate || f2.DuplicateOfID == nil || *f2.DuplicateOfID != first.FindingID {
 		t.Fatalf("duplicate metadata wrong: %+v", f2)
+	}
+	memEntries, err := d.ListProgramMemory(ctx, f.program.ID, "finding", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sawOriginal, sawDuplicateLink := false, false
+	for _, e := range memEntries {
+		if strings.Contains(e.Summary, "User A can read user B profile") && e.Status == "" {
+			sawOriginal = true
+		}
+		if strings.Contains(e.Summary, "Profile enumeration via IDOR") && e.Status == "duplicate" {
+			sawDuplicateLink = true
+		}
+	}
+	if !sawOriginal || !sawDuplicateLink {
+		t.Fatalf("finding memory entries not preserved separately: original=%v dupLink=%v entries=%+v", sawOriginal, sawDuplicateLink, memEntries)
 	}
 
 	// Same asset+class but different endpoint -> distinct finding, no link.
@@ -332,8 +375,9 @@ func TestFindingFingerprintIsolatedAcrossPrograms(t *testing.T) {
 	f2 := setupBudgetFixture(t, d, Budget{TimeSeconds: 3600, MaxTokens: 100000}, nil)
 	t1 := createBountyTaskForFixture(t, f1, "prog1 task", nil)
 	t2 := createBountyTaskForFixture(t, f2, "prog2 task", nil)
-	a1 := insertP2TestAsset(t, d, f1, fmt.Sprintf("same-%d.example", time.Now().UnixNano()))
-	a2 := insertP2TestAsset(t, d, f2, fmt.Sprintf("same-%d.example", time.Now().UnixNano()+1))
+	sharedHost := fmt.Sprintf("same-%d.example", time.Now().UnixNano())
+	a1 := insertP2ServiceTestAsset(t, d, f1.company, sharedHost, "https://"+sharedHost+"/one")
+	a2 := insertP2ServiceTestAsset(t, d, f2.company, sharedHost, "https://"+sharedHost+"/two")
 	in := RecordFindingInput{
 		VulnClass: "IDOR", Name: "same bug", Severity: "high", Summary: "same",
 		AssetIDs: []int64{a1}, Endpoint: "/api/users/1", Parameter: "id", RootCause: "missing ownership check",
@@ -376,18 +420,25 @@ func TestKnownIssueMatchingAndInactiveDedupTarget(t *testing.T) {
 		Endpoint: "/api/profile", Parameter: "id", RootCause: "missing ownership check",
 	}
 	first := recordP2Finding(t, d, task, assetID, base)
-	// Mark the first finding false_positive; an identical new finding must not be
-	// auto-marked duplicate of the false-positive finding.
-	if _, err := d.SetFindingStatus(first.FindingID, FindingFalsePositive); err != nil {
+	// Inactive triage states must never be auto-dedup or possible-duplicate targets;
+	// chain each new identical finding into the next inactive state.
+	prev := first
+	for _, inactive := range []string{FindingFalsePositive, FindingIgnored, FindingResolved, FindingFixed} {
+		if _, err := d.SetFindingStatus(prev.FindingID, inactive); err != nil {
+			t.Fatal(err)
+		}
+		next := recordP2Finding(t, d, task, assetID, base)
+		if next.DuplicateOfID != nil || next.PossibleDuplicateOfID != nil {
+			t.Fatalf("%s finding must not be a dedup/possible target: %+v", inactive, next)
+		}
+		fn, err := d.GetFinding(next.FindingID)
+		if err != nil || fn == nil || fn.Status == FindingDuplicate || fn.DuplicateOfID != nil || fn.PossibleDuplicateOfID != nil {
+			t.Fatalf("finding after %s status wrong: %+v %v", inactive, fn, err)
+		}
+		prev = next
+	}
+	if _, err := d.SetFindingStatus(prev.FindingID, FindingFalsePositive); err != nil {
 		t.Fatal(err)
-	}
-	second := recordP2Finding(t, d, task, assetID, base)
-	if second.DuplicateOfID != nil {
-		t.Fatalf("false_positive finding must not be an auto-dedup target: %+v", second)
-	}
-	f2, err := d.GetFinding(second.FindingID)
-	if err != nil || f2 == nil || f2.Status == FindingDuplicate {
-		t.Fatalf("second finding status wrong: %+v %v", f2, err)
 	}
 
 	knownIn := base

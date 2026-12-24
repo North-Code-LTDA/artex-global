@@ -145,7 +145,7 @@ export function ProgramMemoryPanel({ programId }: { programId: number }) {
         <div className="rounded-md border border-dashed p-3">
           <p className="text-muted-foreground mb-2 text-xs">{t("untrusted")}</p>
           <div className="grid gap-2 md:grid-cols-2">
-            <Select value={kind} onValueChange={setKind}>
+            <Select value={kind} onValueChange={setKind} disabled={editingId !== null}>
               <SelectTrigger className="w-full">
                 <SelectValue />
               </SelectTrigger>
