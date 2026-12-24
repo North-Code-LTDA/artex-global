@@ -1384,3 +1384,187 @@ CREATE INDEX IF NOT EXISTS idx_notification_deliveries_batch
     ON notification_deliveries(batch_id) WHERE batch_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_notification_deliveries_channel
     ON notification_deliveries(channel_id, id DESC);
+
+-- =====================================================================
+-- N. Campaigns, engagement modes, shared budgets, and mode-scoped prompts (P0)
+-- Additive and idempotent DDL; never mutates existing tasks/prompts/settings.
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS programs (
+    id          BIGSERIAL PRIMARY KEY,
+    company_id  BIGINT NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
+    name        TEXT NOT NULL CHECK (btrim(name) <> ''),
+    description TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_programs_company ON programs(company_id);
+DROP TRIGGER IF EXISTS trg_programs_upd ON programs;
+CREATE TRIGGER trg_programs_upd BEFORE UPDATE ON programs
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS policies (
+    id                  BIGSERIAL PRIMARY KEY,
+    program_id          BIGINT NOT NULL REFERENCES programs(id) ON DELETE RESTRICT,
+    name                TEXT NOT NULL DEFAULT '',
+    exclusions          JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(exclusions) = 'array'),
+    rate_limits         JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(rate_limits) = 'array'),
+    "window"            JSONB NOT NULL DEFAULT '{"timezone":"UTC"}'::jsonb CHECK (jsonb_typeof("window") = 'object'),
+    allowed_methods     JSONB CHECK (allowed_methods IS NULL OR jsonb_typeof(allowed_methods) = 'array'),
+    test_accounts       JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(test_accounts) = 'array'),
+    severity_rubric     JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(severity_rubric) = 'object'),
+    known_issues        JSONB NOT NULL DEFAULT '[]' CHECK (jsonb_typeof(known_issues) = 'array'),
+    submission_template JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(submission_template) = 'object'),
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (id, program_id)
+);
+CREATE INDEX IF NOT EXISTS idx_policies_program ON policies(program_id);
+DROP TRIGGER IF EXISTS trg_policies_upd ON policies;
+CREATE TRIGGER trg_policies_upd BEFORE UPDATE ON policies
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS campaigns (
+    id                  BIGSERIAL PRIMARY KEY,
+    program_id          BIGINT NOT NULL REFERENCES programs(id) ON DELETE RESTRICT,
+    policy_id           BIGINT NOT NULL,
+    name                TEXT NOT NULL CHECK (btrim(name) <> ''),
+    description         TEXT NOT NULL DEFAULT '',
+    status              TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
+    budget              JSONB NOT NULL CHECK (jsonb_typeof(budget) = 'object'),
+    default_task_budget JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(default_task_budget) = 'object'),
+    default_stagnation  JSONB NOT NULL DEFAULT '{"enabled":false,"window_seconds":0}'::jsonb
+                          CHECK (jsonb_typeof(default_stagnation) = 'object'),
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT fk_campaign_policy_program FOREIGN KEY (policy_id, program_id)
+        REFERENCES policies(id, program_id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS idx_campaigns_program ON campaigns(program_id);
+CREATE INDEX IF NOT EXISTS idx_campaigns_policy ON campaigns(policy_id);
+CREATE INDEX IF NOT EXISTS idx_campaigns_status ON campaigns(status, id);
+DROP TRIGGER IF EXISTS trg_campaigns_upd ON campaigns;
+CREATE TRIGGER trg_campaigns_upd BEFORE UPDATE ON campaigns
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS campaign_budget_state (
+    campaign_id      BIGINT PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE,
+    clock_started_at TIMESTAMPTZ,
+    tokens_reserved  BIGINT NOT NULL DEFAULT 0 CHECK (tokens_reserved >= 0),
+    tokens_consumed  BIGINT NOT NULL DEFAULT 0 CHECK (tokens_consumed >= 0),
+    cost_reserved    NUMERIC(18,8) NOT NULL DEFAULT 0 CHECK (cost_reserved >= 0),
+    cost_consumed    NUMERIC(18,8) NOT NULL DEFAULT 0 CHECK (cost_consumed >= 0),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+DROP TRIGGER IF EXISTS trg_campaign_budget_state_upd ON campaign_budget_state;
+CREATE TRIGGER trg_campaign_budget_state_upd BEFORE UPDATE ON campaign_budget_state
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS llm_budget_reservations (
+    id              BIGSERIAL PRIMARY KEY,
+    campaign_id     BIGINT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    task_id         BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    agent           TEXT NOT NULL DEFAULT '',
+    reserved_tokens BIGINT NOT NULL CHECK (reserved_tokens >= 0),
+    reserved_cost   NUMERIC(18,8) NOT NULL CHECK (reserved_cost >= 0),
+    actual_tokens   BIGINT,
+    actual_cost     NUMERIC(18,8),
+    status          TEXT NOT NULL DEFAULT 'reserved' CHECK (status IN ('reserved','settled','released')),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    settled_at      TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_budget_res_task_status ON llm_budget_reservations(task_id, status);
+CREATE INDEX IF NOT EXISTS idx_budget_res_campaign_status ON llm_budget_reservations(campaign_id, status);
+
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS engagement_mode TEXT NOT NULL DEFAULT 'pentest';
+ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_engagement_mode_check;
+ALTER TABLE tasks ADD CONSTRAINT tasks_engagement_mode_check
+    CHECK (engagement_mode IN ('pentest','bounty','redteam'));
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS campaign_id BIGINT;
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'tasks'::regclass AND conname = 'fk_tasks_campaign'
+    ) THEN
+        ALTER TABLE tasks ADD CONSTRAINT fk_tasks_campaign
+            FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE RESTRICT;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_tasks_campaign_id ON tasks(campaign_id) WHERE campaign_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tasks_bounty_active ON tasks(engagement_mode)
+    WHERE engagement_mode = 'bounty' AND deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS task_campaign_state (
+    task_id              BIGINT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    program_id           BIGINT NOT NULL REFERENCES programs(id) ON DELETE RESTRICT,
+    campaign_id          BIGINT NOT NULL REFERENCES campaigns(id) ON DELETE RESTRICT,
+    policy_id            BIGINT NOT NULL REFERENCES policies(id) ON DELETE RESTRICT,
+    policy_snapshot      JSONB NOT NULL CHECK (jsonb_typeof(policy_snapshot) = 'object'),
+    effective_budget     JSONB NOT NULL CHECK (jsonb_typeof(effective_budget) = 'object'),
+    effective_stagnation JSONB NOT NULL CHECK (jsonb_typeof(effective_stagnation) = 'object'),
+    budget_override      JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(budget_override) = 'object'),
+    stagnation_override  JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(stagnation_override) = 'object'),
+    tokens_reserved      BIGINT NOT NULL DEFAULT 0 CHECK (tokens_reserved >= 0),
+    tokens_consumed      BIGINT NOT NULL DEFAULT 0 CHECK (tokens_consumed >= 0),
+    cost_reserved        NUMERIC(18,8) NOT NULL DEFAULT 0 CHECK (cost_reserved >= 0),
+    cost_consumed        NUMERIC(18,8) NOT NULL DEFAULT 0 CHECK (cost_consumed >= 0),
+    last_progress_at     TIMESTAMPTZ,
+    stop_reason          TEXT NOT NULL DEFAULT '' CHECK (stop_reason IN (
+                             '',
+                             'budget_time_exhausted',
+                             'budget_tokens_exhausted',
+                             'budget_cost_exhausted',
+                             'stagnated',
+                             'campaign_budget_time_exhausted',
+                             'campaign_budget_tokens_exhausted',
+                             'campaign_budget_cost_exhausted'
+                         )),
+    stopped_at           TIMESTAMPTZ,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT ck_task_campaign_stopped CHECK (
+        (stop_reason = '' AND stopped_at IS NULL) OR (stop_reason <> '' AND stopped_at IS NOT NULL)
+    )
+);
+CREATE INDEX IF NOT EXISTS idx_task_campaign_state_campaign ON task_campaign_state(campaign_id);
+DROP TRIGGER IF EXISTS trg_task_campaign_state_upd ON task_campaign_state;
+CREATE TRIGGER trg_task_campaign_state_upd BEFORE UPDATE ON task_campaign_state
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS task_campaign_stops (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    stop_reason TEXT NOT NULL,
+    stopped_at  TIMESTAMPTZ NOT NULL,
+    resumed_at  TIMESTAMPTZ,
+    resume_note JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(resume_note) = 'object'),
+    detail      JSONB NOT NULL DEFAULT '{}' CHECK (jsonb_typeof(detail) = 'object')
+);
+CREATE INDEX IF NOT EXISTS idx_task_campaign_stops_task ON task_campaign_stops(task_id, id DESC);
+
+ALTER TABLE agent_prompts ADD COLUMN IF NOT EXISTS engagement_mode TEXT NOT NULL DEFAULT 'pentest';
+ALTER TABLE agent_prompts DROP CONSTRAINT IF EXISTS agent_prompts_engagement_mode_check;
+ALTER TABLE agent_prompts ADD CONSTRAINT agent_prompts_engagement_mode_check
+    CHECK (engagement_mode IN ('pentest','bounty'));
+ALTER TABLE agent_prompts DROP CONSTRAINT IF EXISTS agent_prompts_agent_id_version_key;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_agent_prompts_mode_version
+    ON agent_prompts(agent_id, engagement_mode, version);
+
+CREATE TABLE IF NOT EXISTS agent_prompt_current (
+    agent_id          BIGINT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+    engagement_mode   TEXT NOT NULL CHECK (engagement_mode IN ('pentest','bounty')),
+    current_prompt_id BIGINT NOT NULL REFERENCES agent_prompts(id) ON DELETE CASCADE,
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (agent_id, engagement_mode)
+);
+DROP TRIGGER IF EXISTS trg_agent_prompt_current_upd ON agent_prompt_current;
+CREATE TRIGGER trg_agent_prompt_current_upd BEFORE UPDATE ON agent_prompt_current
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- Additive backfill of existing pentest current prompt pointers into the new table.
+INSERT INTO agent_prompt_current(agent_id, engagement_mode, current_prompt_id)
+SELECT a.id, 'pentest', a.current_prompt_id
+FROM agents a
+WHERE a.current_prompt_id IS NOT NULL
+ON CONFLICT (agent_id, engagement_mode) DO NOTHING;

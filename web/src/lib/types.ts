@@ -3,6 +3,7 @@
 
 export type TaskStatus = "created" | "queued" | "running" | "paused" | "done" | "failed" | "timeout";
 export type EngineMode = "exploring" | "paused" | "stalled" | "idle";
+export type EngagementMode = "pentest" | "bounty" | "redteam";
 
 export interface Task {
   id: string;
@@ -39,6 +40,8 @@ export interface Task {
   archive_blocked_by_task_id?: string; // live direct dependent that must be archived first
   company_ids?: number[]; // associated company scopes; current company assets join the task at creation
   coverage_enabled?: boolean; // 资产覆盖度功能开关(创建时定,默认开)；false=不计算/不展示覆盖度
+  engagement_mode?: EngagementMode;
+  campaign_id?: number | null;
 }
 
 export interface TaskCategory {
@@ -1612,4 +1615,178 @@ export interface InterceptExecution {
   session: string;
   seq: number;
   items: Activity[];
+}
+
+// ---- Campaigns & engagement policies (P0 foundation) ----
+export type ProgramStatus = "active" | "archived";
+export type CampaignStatus = "active" | "archived";
+
+export type CampaignStopReason =
+  | ""
+  | "budget_time_exhausted"
+  | "budget_tokens_exhausted"
+  | "budget_cost_exhausted"
+  | "stagnated"
+  | "campaign_budget_time_exhausted"
+  | "campaign_budget_tokens_exhausted"
+  | "campaign_budget_cost_exhausted";
+
+export interface BudgetPricing {
+  input_usd_per_million: number;
+  output_usd_per_million: number;
+  cache_read_usd_per_million: number;
+  cache_write_usd_per_million: number;
+}
+
+export interface CampaignBudget {
+  time_seconds: number;
+  max_tokens: number;
+  max_cost_usd: number;
+  pricing?: BudgetPricing;
+}
+
+export interface TaskBudgetCaps {
+  time_seconds?: number;
+  max_tokens?: number;
+  max_cost_usd?: number;
+}
+
+export interface StagnationConfig {
+  enabled: boolean;
+  window_seconds: number;
+}
+
+export type PolicyExclusionType = "root_domain" | "subdomain" | "wildcard" | "url" | "ip" | "cidr" | "other";
+
+export interface PolicyExclusion {
+  type: PolicyExclusionType;
+  value: string;
+  note?: string;
+  reason?: string;
+}
+
+export interface PolicyRateLimit {
+  target: "global" | "host" | "path_prefix";
+  target_value?: string;
+  requests_per_second?: number;
+  requests_per_minute?: number;
+  max_concurrent?: number;
+  note?: string;
+}
+
+export interface PolicyWindow {
+  timezone: string;
+  start_at?: string;
+  end_at?: string;
+  days_of_week?: string[];
+  daily_start?: string;
+  daily_end?: string;
+}
+
+export interface PolicyTestAccount {
+  label: string;
+  identifier: string;
+  role?: string;
+  notes?: string;
+}
+
+export interface PolicySeverityRubric {
+  critical?: string;
+  high?: string;
+  medium?: string;
+  low?: string;
+  notes?: string;
+}
+
+export interface PolicyKnownIssue {
+  title: string;
+  description?: string;
+  disposition: "out_of_scope" | "duplicate" | "accepted_risk" | "informational" | "other";
+  reference?: string;
+}
+
+export interface PolicySubmissionTemplateField {
+  name: string;
+  label?: string;
+  required?: boolean;
+  instructions?: string;
+}
+
+export interface PolicySubmissionTemplate {
+  title_example?: string;
+  body_markdown: string;
+  fields?: PolicySubmissionTemplateField[];
+}
+
+export interface Program {
+  id: number;
+  company_id: number;
+  name: string;
+  description: string;
+  status: ProgramStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Policy {
+  id: number;
+  program_id: number;
+  name: string;
+  exclusions: PolicyExclusion[];
+  rate_limits: PolicyRateLimit[];
+  window: PolicyWindow;
+  allowed_methods: string[] | null;
+  test_accounts: PolicyTestAccount[];
+  severity_rubric: PolicySeverityRubric;
+  known_issues: PolicyKnownIssue[];
+  submission_template: PolicySubmissionTemplate;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Campaign {
+  id: number;
+  program_id: number;
+  policy_id: number;
+  name: string;
+  description: string;
+  status: CampaignStatus;
+  budget: CampaignBudget;
+  default_task_budget: TaskBudgetCaps;
+  default_stagnation: StagnationConfig;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TaskCampaignStop {
+  id: number;
+  task_id: number;
+  stop_reason: CampaignStopReason | string;
+  stopped_at: string;
+  resumed_at?: string | null;
+  resume_note?: Record<string, unknown>;
+  detail?: Record<string, unknown>;
+}
+
+export interface TaskCampaignState {
+  applicable?: boolean;
+  task_id: number;
+  program_id?: number;
+  campaign_id?: number;
+  policy_id?: number;
+  policy_snapshot?: Partial<Policy>;
+  effective_budget?: TaskBudgetCaps;
+  effective_stagnation?: StagnationConfig;
+  budget_override?: TaskBudgetCaps;
+  stagnation_override?: Partial<StagnationConfig>;
+  tokens_reserved?: number;
+  tokens_consumed?: number;
+  cost_reserved?: number;
+  cost_consumed?: number;
+  last_progress_at?: string | null;
+  stop_reason?: CampaignStopReason;
+  stopped_at?: string | null;
+  stops?: TaskCampaignStop[];
+  created_at?: string;
+  updated_at?: string;
 }
