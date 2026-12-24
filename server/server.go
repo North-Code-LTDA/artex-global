@@ -843,6 +843,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/tasks/{id}/category", s.updateTaskCategory)
 	mux.HandleFunc("PUT /api/tasks/{id}/campaign", s.updateTaskCampaign)
 	mux.HandleFunc("GET /api/tasks/{id}/campaign-state", s.getTaskCampaignState)
+	mux.HandleFunc("POST /api/tasks/{id}/campaign/resume", s.resumeTaskCampaign)
 	// 任务级资产拦截/允许规则
 	mux.HandleFunc("GET /api/tasks/{id}/intercept-rules", s.taskInterceptListRules)
 	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules", s.taskInterceptCreateRule)

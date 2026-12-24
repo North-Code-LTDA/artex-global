@@ -400,9 +400,37 @@ func evaluateBountyHardBudget(row db.ActiveBountyEvalRow, now time.Time) evalDec
 		}
 	}
 
-	// T9 hook: stagnation evaluation will plug in here after hard budget checks
-	// (only when zero open/running intents and zero active worker/LLM calls).
+	// 5. Stagnation: only when enabled, window elapsed since last relevant
+	// progress (or first run), and ZERO open/running intents. Active workers/LLM
+	// calls are additionally checked by the evaluator before stopping.
+	if row.EffectiveStagnation.Enabled && row.EffectiveStagnation.WindowSeconds > 0 && row.FirstRunAt != nil && row.ActiveIntents == 0 {
+		last := *row.FirstRunAt
+		if row.LastProgressAt != nil {
+			last = *row.LastProgressAt
+		}
+		window := time.Duration(row.EffectiveStagnation.WindowSeconds) * time.Second
+		if !now.Before(last.Add(window)) {
+			if legacyDue {
+				return evalDecision{triggered: true, legacyTimeout: true}
+			}
+			return evalDecision{
+				triggered: true,
+				scope:     db.BudgetScopeTask,
+				reason:    db.StopReasonStagnated,
+			}
+		}
+	}
 	return evalDecision{}
+}
+
+// taskBusy reports whether a task currently has an active planner/worker LLM
+// call or an in-flight task operation. Stagnation never fires while busy.
+func (ce *CampaignEvaluator) taskBusy(taskID int64) bool {
+	if ce == nil || ce.engine == nil || taskID <= 0 {
+		return false
+	}
+	str := strconv.FormatInt(taskID, 10)
+	return ce.engine.inflightCount(str) > 0 || ce.engine.ActiveLLMCalls(str) > 0
 }
 
 // EvaluateOnce scans all active (non-terminal, non-paused, non-queued, started)
@@ -448,6 +476,9 @@ func (ce *CampaignEvaluator) EvaluateOnce(ctx context.Context) {
 		}
 		dec := evaluateBountyHardBudget(row, now)
 		if !dec.triggered {
+			continue
+		}
+		if dec.reason == db.StopReasonStagnated && ce.taskBusy(row.TaskID) {
 			continue
 		}
 		if dec.legacyTimeout {
@@ -530,6 +561,9 @@ func (ce *CampaignEvaluator) evaluateTask(ctx context.Context, t *Task, ignoreEn
 	if !dec.triggered {
 		return false, ""
 	}
+	if dec.reason == db.StopReasonStagnated && ce.taskBusy(row.TaskID) {
+		return false, ""
+	}
 	if dec.legacyTimeout {
 		ce.deferToLegacyTimeout(ctx, row.TaskID)
 		return true, "timeout"
@@ -601,6 +635,11 @@ func (ce *CampaignEvaluator) StopTask(ctx context.Context, taskID int64, reason 
 
 	// Legacy timeout settlement already won for this task; never override it.
 	if ce.engine != nil && ce.engine.isSettling(taskIDStr) {
+		return false, nil
+	}
+	// Stagnation must never stop while a planner/worker is active. The DB CAS
+	// also re-checks open/running intents in the same transaction.
+	if reason == db.StopReasonStagnated && ce.taskBusy(taskID) {
 		return false, nil
 	}
 

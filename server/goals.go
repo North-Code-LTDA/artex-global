@@ -60,6 +60,10 @@ func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
 }
 
 func (s *Server) startTaskEngine(t *Task) {
+	if isBountyTask(t) {
+		// A resumed bounty task must not inherit a stale campaign stop barrier.
+		s.engine.clearCampaignStopping(t.ID)
+	}
 	ctx := s.engine.execContextFor(s.ctx, t.ID)
 	if ctx.Err() != nil || s.engine.IsDeleting(t.ID) {
 		return

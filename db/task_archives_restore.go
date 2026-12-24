@@ -89,6 +89,8 @@ WHERE relation.source_task_id=$1 LIMIT 1`, taskID).Scan(&dependent)
 		args  []any
 	}{
 		{`DELETE FROM task_relations WHERE task_id=$1 OR source_task_id=$1`, []any{taskID}},
+		{`DELETE FROM task_campaign_state WHERE task_id=$1`, []any{taskID}},
+		{`DELETE FROM task_campaign_stops WHERE task_id=$1`, []any{taskID}},
 		{`DELETE FROM task_asset_links WHERE task_id=$1`, []any{taskID}},
 		{`DELETE FROM task_llm_profiles WHERE task_id=$1`, []any{taskID}},
 		{`DELETE FROM task_scope WHERE task_id=$1`, []any{taskID}},
@@ -122,7 +124,8 @@ AND NOT EXISTS (
  name='',category_id=NULL,description='',goal='',paused=true,queued=false,queued_at=NULL,queue_mode='',
  llm_profile_id=NULL,active_llm_profile_id=NULL,llm_chain_revision=llm_chain_revision+1,
  company_id=NULL,parent_ref=NULL,timeout_seconds=0,coverage_enabled=true,pinned_at=NULL,
- first_run_at=NULL,deadline_at=NULL,archived_at=now(),deleted_at=now()
+ first_run_at=NULL,deadline_at=NULL,archived_at=now(),deleted_at=now(),
+ engagement_mode='pentest',campaign_id=NULL
 WHERE id=$1`, taskID); err != nil {
 		return err
 	}
@@ -225,11 +228,58 @@ WHERE archive.id=$1 FOR UPDATE OF archive,task`, archiveID).Scan(&taskID, &expID
 			warnings = append(warnings, fmt.Sprintf("LLM 配置 %d 已删除，已从任务配置中移除", profileID))
 		}
 	}
+	// Campaign relation validation (bounty requires surviving campaign/program/company/state;
+	// pentest/redteam silently clear a dangling optional campaign link with a warning).
+	mode := EngagementModePentest
+	if rawMode, ok := taskRow["engagement_mode"].(string); ok && rawMode != "" {
+		mode = rawMode
+	}
+	campaignID, _ := jsonInt64(taskRow["campaign_id"])
+	if mode == EngagementModeBounty {
+		if campaignID <= 0 {
+			return nil, conflictErr("cannot restore bounty task %d: missing campaign_id", taskID)
+		}
+		var ok bool
+		if err := tx.QueryRow(`
+SELECT EXISTS(
+  SELECT 1 FROM campaigns c
+  JOIN programs p ON p.id = c.program_id
+  JOIN companies co ON co.id = p.company_id
+  JOIN policies pol ON pol.id = c.policy_id AND pol.program_id = c.program_id
+  WHERE c.id = $1
+)`, campaignID).Scan(&ok); err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, conflictErr("cannot restore bounty task %d: campaign %d no longer exists", taskID, campaignID)
+		}
+		var stateCount int
+		stateRaw := remappedRawTable(snapshot.Tables, "task_campaign_state")
+		if len(stateRaw) > 0 {
+			_ = tx.QueryRow(`SELECT json_array_length($1::json)`, string(stateRaw)).Scan(&stateCount)
+		}
+		if stateCount != 1 {
+			return nil, conflictErr("cannot restore bounty task %d: campaign state snapshot is missing or invalid", taskID)
+		}
+	} else {
+		taskRow["engagement_mode"] = mode
+		if campaignID > 0 && !rowExists(tx, "campaigns", campaignID) {
+			taskRow["campaign_id"] = nil
+			warnings = append(warnings, fmt.Sprintf("task %d campaign %d was deleted; campaign link cleared", taskID, campaignID))
+		}
+	}
 	if err := restoreExplorationStub(tx, snapshot.Tables["explorations"], expID); err != nil {
 		return nil, err
 	}
 	if err := restoreTaskStub(tx, taskRow, taskID, remainingTimeoutSeconds); err != nil {
 		return nil, err
+	}
+	for _, table := range []string{"task_campaign_state", "task_campaign_stops"} {
+		if raw := remappedRawTable(snapshot.Tables, table); len(raw) > 0 {
+			if err := insertArchiveRows(tx, table, raw); err != nil {
+				return nil, fmt.Errorf("restore %s: %w", table, err)
+			}
+		}
 	}
 
 	remappedTables, err := remapArchiveAssetReferences(snapshot.Tables, assetMap)
@@ -325,10 +375,23 @@ func restoreTaskStub(tx *sql.Tx, row map[string]any, taskID, remaining int64) er
  deadline_at=CASE WHEN archived.paused AND $3>0 THEN now()+make_interval(secs=>$3::double precision)
                   ELSE archived.deadline_at END,
  deleted_at=NULL,archived_at=NULL,completed_at=archived.completed_at,
+ engagement_mode=COALESCE(NULLIF(archived.engagement_mode,''),'pentest'),
+ campaign_id=archived.campaign_id,
  created_at=archived.created_at,updated_at=archived.updated_at
 FROM json_populate_record(NULL::tasks,$2::json) archived
 WHERE current.id=$1 AND archived.id=$1`, taskID, string(raw), remaining)
 	return err
+}
+
+func remappedRawTable(tables map[string]json.RawMessage, name string) json.RawMessage {
+	if tables == nil {
+		return nil
+	}
+	raw := tables[name]
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return nil
+	}
+	return raw
 }
 
 func firstArchiveRow(raw json.RawMessage) json.RawMessage {
@@ -389,6 +452,7 @@ func insertArchiveRows(tx *sql.Tx, table string, raw json.RawMessage) error {
 		"task_constraints": true, "activity": true, "task_asset_links": true, "findings": true,
 		"llm_records": true, "llm_usage": true, "skill_usage": true, "tool_usage": true,
 		"side_question_sessions": true, "side_question_requests": true,
+		"task_campaign_state": true, "task_campaign_stops": true,
 	}
 	if !allowed[table] {
 		return fmt.Errorf("archive restore table %q is not allowed", table)

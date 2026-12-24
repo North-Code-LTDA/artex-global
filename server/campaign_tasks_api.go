@@ -124,3 +124,52 @@ func (s *Server) getTaskCampaignState(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, view)
 }
+
+// resumeTaskCampaign handles POST /api/tasks/{id}/campaign/resume.
+func (s *Server) resumeTaskCampaign(w http.ResponseWriter, r *http.Request) {
+	if !s.requireCampaignEnabled(w, r) {
+		return
+	}
+	pg := s.pg(w)
+	if pg == nil {
+		return
+	}
+	taskID, ok := parsePositivePathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var req struct {
+		AdditionalTaskBudget     *db.TaskBudgetPatch `json:"additional_task_budget"`
+		AdditionalCampaignBudget *db.TaskBudgetPatch `json:"additional_campaign_budget"`
+		Hint                     string              `json:"hint"`
+		ResetStagnation          bool                `json:"reset_stagnation"`
+	}
+	if !decodeCampaignJSON(w, r, &req) {
+		return
+	}
+	in := db.TaskCampaignResumeInput{
+		AdditionalTaskBudget:     req.AdditionalTaskBudget,
+		AdditionalCampaignBudget: req.AdditionalCampaignBudget,
+		Hint:                     req.Hint,
+		ResetStagnation:          req.ResetStagnation,
+	}
+	task, err := s.m.ResumeTaskCampaign(r.Context(), strconv.FormatInt(taskID, 10), in)
+	if err != nil {
+		writeCampaignDBErr(w, err)
+		return
+	}
+	s.engine.clearCampaignStopping(task.ID)
+	s.reviveTask(task)
+	dto := taskDTO(task, s.resolvedTaskStatus(task))
+	archiveBlockers, _ := pg.TaskArchiveBlockers()
+	applyTaskArchiveBlocker(&dto, archiveBlockers)
+	view, err := pg.GetTaskCampaignStateView(taskID)
+	if err != nil {
+		writeCampaignDBErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"task":           dto,
+		"campaign_state": view,
+	})
+}

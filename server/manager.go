@@ -933,6 +933,40 @@ func (m *Manager) UpdateTaskEngagementPreStart(taskID string, patch pgdb.TaskEng
 	return task, nil
 }
 
+// ResumeTaskCampaign commits a bounty task resume (budget increments/hint/
+// stagnation reset) and mirrors the non-terminal lifecycle fields onto the
+// in-memory task handle. The caller must clear any engine stop barrier and
+// admit/wake the task runtime after this returns.
+func (m *Manager) ResumeTaskCampaign(ctx context.Context, id string, in pgdb.TaskCampaignResumeInput) (*Task, error) {
+	m.taskStateMu.Lock()
+	defer m.taskStateMu.Unlock()
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || n <= 0 {
+		return nil, &pgdb.NotFoundError{Message: "task not found"}
+	}
+	updated, err := m.pg.ResumeTaskCampaign(ctx, n, in)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	task := m.tasks[id]
+	m.mu.RUnlock()
+	if task == nil {
+		return taskFromPG(updated, m.pg.Exploration(updated.ExplorationID), m.interceptor), nil
+	}
+	task.updateLifecycle(func(state *taskLifecycleState) {
+		state.Status = "running"
+		state.Paused = false
+		state.Queued = false
+		state.QueueMode = ""
+		state.QueuedAt = 0
+		state.CompletedAt = 0
+		state.EngagementMode = updated.EngagementMode
+		state.CampaignID = cloneInt64Ptr(updated.CampaignID)
+	})
+	return task, nil
+}
+
 // CreateTask creates a task + its exploration and makes it active.
 // timeoutSeconds is the task-level wall-clock budget (0 = 不限时).
 func (m *Manager) CreateTask(description, goal string, llmProfileID *int64, timeoutSeconds, planHeartbeatSeconds int) (*Task, error) {

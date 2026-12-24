@@ -1,6 +1,7 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -124,6 +125,13 @@ SET source=EXCLUDED.source,
 	if rows == 0 {
 		return fmt.Errorf("%w: task or asset association does not exist", ErrTaskAssetInvalid)
 	}
+	if s.tx != nil {
+		if err := TouchTaskCampaignProgressTx(context.Background(), s.tx, taskID); err != nil {
+			return err
+		}
+	} else if err := s.db.TouchTaskCampaignProgress(taskID); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -244,6 +252,9 @@ func (s *AssetStore) RegisterTaskAssetScopes(taskID int64, inputs []ScopeInput) 
 			mutation.ScopesExisting++
 		}
 	}
+	if err := TouchTaskCampaignProgressTx(context.Background(), tx, taskID); err != nil {
+		return mutation, err
+	}
 	if err := tx.Commit(); err != nil {
 		return mutation, err
 	}
@@ -308,6 +319,9 @@ SET source='manual', source_summary=EXCLUDED.source_summary, source_node_id=NULL
 	}
 	mutation.Existing = existing
 	mutation.Attached = len(assetIDs) - existing
+	if err := TouchTaskCampaignProgressTx(context.Background(), tx, taskID); err != nil {
+		return mutation, err
+	}
 	return mutation, tx.Commit()
 }
 

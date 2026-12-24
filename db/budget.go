@@ -159,6 +159,7 @@ type ActiveBountyEvalRow struct {
 	CampaignTokensConsumed int64
 	CampaignCostReserved   float64
 	CampaignCostConsumed   float64
+	ActiveIntents          int64
 }
 
 // ComputeCostUSD calculates USD cost from token counts and campaign pricing
@@ -1162,7 +1163,11 @@ SELECT t.id, t.exploration_id, t.status, t.paused, t.queued,
        c.budget,
        cbs.clock_started_at,
        COALESCE(cbs.tokens_reserved, 0), COALESCE(cbs.tokens_consumed, 0),
-       COALESCE(cbs.cost_reserved, 0)::double precision, COALESCE(cbs.cost_consumed, 0)::double precision
+       COALESCE(cbs.cost_reserved, 0)::double precision, COALESCE(cbs.cost_consumed, 0)::double precision,
+       (SELECT count(*) FROM exploration_nodes n
+         WHERE n.exploration_id = t.exploration_id
+           AND n.kind = 'intent'
+           AND n.state IN ('open','running')) AS active_intents
 FROM tasks t
 JOIN task_campaign_state s ON s.task_id = t.id
 JOIN campaigns c ON c.id = s.campaign_id
@@ -1196,6 +1201,7 @@ ORDER BY s.campaign_id ASC, t.id ASC`, args...)
 			&clockStartedAt,
 			&r.CampaignTokensReserved, &r.CampaignTokensConsumed,
 			&r.CampaignCostReserved, &r.CampaignCostConsumed,
+			&r.ActiveIntents,
 		); err != nil {
 			return nil, err
 		}
@@ -1263,6 +1269,23 @@ func StopTaskCampaignTx(ctx context.Context, tx *sql.Tx, taskID int64, reason st
 			return false, 0, time.Time{}, nil
 		}
 		return false, 0, time.Time{}, err
+	}
+	if reason == StopReasonStagnated {
+		// Stagnation must never stop a task that still has open/running intents.
+		// Re-check inside the same transaction as the first-winner stop CAS.
+		var active int64
+		if err := tx.QueryRowContext(ctx, `
+SELECT count(*)
+FROM tasks t
+JOIN exploration_nodes n ON n.exploration_id = t.exploration_id
+WHERE t.id = $1
+  AND n.kind = 'intent'
+  AND n.state IN ('open','running')`, taskID).Scan(&active); err != nil {
+			return false, 0, time.Time{}, err
+		}
+		if active > 0 {
+			return false, campaignID, time.Time{}, nil
+		}
 	}
 	return stopTaskCampaignLockedTx(ctx, tx, campaignID, taskID, reason, detail)
 }
