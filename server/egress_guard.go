@@ -28,18 +28,25 @@ func (s *Server) checkEgress(ctx context.Context, tool string, input json.RawMes
 	if taskID <= 0 {
 		return true, "", nil
 	}
+	if s.m.pg.GetBool(settingEgressKillSwitch, false) {
+		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=kill_switch", taskID, tool)
+		return false, "egress kill switch is active: all task egress is blocked", nil
+	}
 	mode := ri.EngagementMode
 	if mode == "" {
-		if pt, err := s.m.pg.GetTask(taskID); err == nil && pt != nil {
-			mode = pt.EngagementMode
+		pt, err := s.m.pg.GetTask(taskID)
+		if err != nil || pt == nil {
+			log.Printf("[egress] BLOCK task_id=%d tool=%s reason=mode_lookup_failed", taskID, tool)
+			return false, "egress: unable to determine task engagement mode (fail-closed)", nil
 		}
+		mode = pt.EngagementMode
 	}
 	if mode != db.EngagementModeBounty {
 		return true, "", nil
 	}
-	if s.m.pg.GetBool(settingEgressKillSwitch, false) {
-		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=kill_switch", taskID, tool)
-		return false, "egress kill switch is active: all bounty egress is blocked", nil
+	if tool == "WebSearch" || tool == "web_search" {
+		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=web_search_not_allowed", taskID, tool)
+		return false, "egress: web search is not permitted by the campaign egress policy", nil
 	}
 	if !s.m.pg.GetBool(settingEgressGuardEnabled, true) {
 		return true, "", nil

@@ -2,6 +2,7 @@ package db
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,78 @@ import (
 // CompleteTaskArchive performs the hot-store compaction only after the external
 // package has been fully written and checksummed. The task/exploration rows remain
 // as minimal ID stubs; all heavyweight task-owned rows move into the package.
+// releaseTaskReservedBudget releases any reserved LLM budget rows for taskID
+// in the global lock order (campaigns -> campaign_budget_state ->
+// task_campaign_state -> llm_budget_reservations). Called before archiving so
+// the archive transaction never touches campaign budget counters out of order.
+func (d *DB) releaseTaskReservedBudget(ctx context.Context, taskID int64) error {
+	tx, err := d.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	var campID int64
+	if err := tx.QueryRowContext(ctx, `SELECT campaign_id FROM task_campaign_state WHERE task_id=$1`, taskID).Scan(&campID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	var dummy int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM campaigns WHERE id=$1 FOR SHARE`, campID).Scan(&dummy); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM campaign_budget_state WHERE campaign_id=$1 FOR UPDATE`, campID).Scan(&dummy); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM task_campaign_state WHERE task_id=$1 FOR UPDATE`, taskID).Scan(&dummy); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id, reserved_tokens, reserved_cost::double precision FROM llm_budget_reservations WHERE task_id=$1 AND status='reserved' FOR UPDATE`, taskID)
+	if err != nil {
+		return err
+	}
+	type resv struct {
+		id   int64
+		tok  int64
+		cost float64
+	}
+	var list []resv
+	var sumTok int64
+	var sumCost float64
+	for rows.Next() {
+		var r resv
+		if err := rows.Scan(&r.id, &r.tok, &r.cost); err != nil {
+			rows.Close()
+			return err
+		}
+		list = append(list, r)
+		sumTok += r.tok
+		sumCost += r.cost
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	for _, r := range list {
+		if _, err := tx.ExecContext(ctx, `UPDATE llm_budget_reservations SET status='released', settled_at=now() WHERE id=$1 AND status='reserved'`, r.id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE task_campaign_state SET tokens_reserved=GREATEST(0, tokens_reserved-$2), cost_reserved=GREATEST(0, cost_reserved-$3) WHERE task_id=$1`, taskID, sumTok, sumCost); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE campaign_budget_state SET tokens_reserved=GREATEST(0, tokens_reserved-$2), cost_reserved=GREATEST(0, cost_reserved-$3) WHERE campaign_id=$1`, campID, sumTok, sumCost); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (d *DB) CompleteTaskArchive(
 	archiveID int64,
 	snapshot *TaskArchiveSnapshot,
@@ -23,6 +96,11 @@ func (d *DB) CompleteTaskArchive(
 ) error {
 	if snapshot == nil || snapshot.FormatVersion != TaskArchiveFormatVersion {
 		return ErrTaskArchiveFormatMismatch
+	}
+	if snapshot.TaskID > 0 {
+		if err := d.releaseTaskReservedBudget(context.Background(), snapshot.TaskID); err != nil {
+			return err
+		}
 	}
 	countsRaw, err := json.Marshal(snapshot.DataCounts)
 	if err != nil {
@@ -63,31 +141,6 @@ WHERE relation.source_task_id=$1 LIMIT 1`, taskID).Scan(&dependent)
 	// Prevent task/asset ownership from changing while exclusivity is rechecked.
 	if _, err := tx.Exec(`LOCK TABLE assets, exploration_anchors IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 		return err
-	}
-	// Release any outstanding reserved LLM budget rows for this (paused/archived)
-	// task so reserved counters do not stay stranded while the state is cold.
-	var releaseCampID, releaseTok int64
-	var releaseCost float64
-	if relErr := tx.QueryRow(`SELECT s.campaign_id,
-       COALESCE(SUM(r.reserved_tokens),0),
-       COALESCE(SUM(r.reserved_cost),0)::double precision
-FROM task_campaign_state s
-LEFT JOIN llm_budget_reservations r ON r.task_id=s.task_id AND r.status='reserved'
-WHERE s.task_id=$1
-GROUP BY s.campaign_id`, taskID).Scan(&releaseCampID, &releaseTok, &releaseCost); relErr == nil {
-		if _, err := tx.Exec(`UPDATE llm_budget_reservations SET status='released', settled_at=now() WHERE task_id=$1 AND status='reserved'`, taskID); err != nil {
-			return err
-		}
-		if releaseTok > 0 || releaseCost > 0 {
-			if _, err := tx.Exec(`UPDATE task_campaign_state SET tokens_reserved=GREATEST(0, tokens_reserved-$2), cost_reserved=GREATEST(0, cost_reserved-$3) WHERE task_id=$1`, taskID, releaseTok, releaseCost); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`UPDATE campaign_budget_state SET tokens_reserved=GREATEST(0, tokens_reserved-$2), cost_reserved=GREATEST(0, cost_reserved-$3) WHERE campaign_id=$1`, releaseCampID, releaseTok, releaseCost); err != nil {
-				return err
-			}
-		}
-	} else if !errors.Is(relErr, sql.ErrNoRows) {
-		return relErr
 	}
 	if _, err := tx.Exec(`DELETE FROM intercept_pending WHERE COALESCE(task_id,'')=$1`, strconv.FormatInt(taskID, 10)); err != nil {
 		return err
@@ -291,12 +344,27 @@ SELECT EXISTS(
 		if stateTaskID != taskID || stateCampID != campaignID {
 			return nil, conflictErr("cannot restore bounty task %d: campaign state row does not match task/campaign", taskID)
 		}
+		var campProgramID int64
+		if err := tx.QueryRow(`SELECT program_id FROM campaigns WHERE id=$1`, campaignID).Scan(&campProgramID); err != nil || campProgramID != stateProgID {
+			return nil, conflictErr("cannot restore bounty task %d: campaign state program does not match campaign", taskID)
+		}
 		if stateProgID <= 0 || !rowExists(tx, "programs", stateProgID) {
 			return nil, conflictErr("cannot restore bounty task %d: program %d from campaign snapshot no longer exists", taskID, stateProgID)
 		}
 		if statePolicyID <= 0 || !rowExists(tx, "policies", statePolicyID) {
 			return nil, conflictErr("cannot restore bounty task %d: policy %d from campaign snapshot no longer exists", taskID, statePolicyID)
 		}
+		var cbsExists bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM campaign_budget_state WHERE campaign_id=$1)`, campaignID).Scan(&cbsExists); err != nil || !cbsExists {
+			return nil, conflictErr("cannot restore bounty task %d: campaign budget state missing", taskID)
+		}
+		// Reserved counters in the snapshot cannot be trusted: reservations are not
+		// archived and may have been expired/released concurrently. Restore them at
+		// zero so budget Guard/Evaluator starts from a consistent state.
+		stateRow["tokens_reserved"] = 0
+		stateRow["cost_reserved"] = 0
+		sanitized, _ := json.Marshal(stateRows)
+		snapshot.Tables["task_campaign_state"] = sanitized
 	} else {
 		taskRow["engagement_mode"] = mode
 		if campaignID > 0 && !rowExists(tx, "campaigns", campaignID) {

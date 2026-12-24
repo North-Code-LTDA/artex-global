@@ -28,6 +28,7 @@ type Resolver interface {
 
 type Scope struct {
 	Domains  []string
+	Hosts    []string
 	Networks []*net.IPNet
 	IPs      []net.IP
 }
@@ -62,8 +63,13 @@ type Engine struct {
 }
 
 type taskState struct {
-	hits     map[string][]time.Time
+	buckets  map[string]*tokenBucket
 	inflight map[string]int
+}
+
+type tokenBucket struct {
+	tokens float64
+	last   time.Time
 }
 
 func NewEngine() *Engine { return &Engine{state: map[int64]*taskState{}} }
@@ -74,6 +80,12 @@ func BuildPolicy(data *db.EgressPolicyData, resolver Resolver) *Policy {
 	}
 	p := &Policy{Exclusions: data.Policy.Exclusions, AllowedMethods: data.Policy.AllowedMethods,
 		Window: data.Policy.Window, RateLimits: data.Policy.RateLimits, Resolver: resolver}
+	for _, h := range data.Scope.Hosts {
+		h = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(h, ".")))
+		if h != "" {
+			p.Scope.Hosts = append(p.Scope.Hosts, h)
+		}
+	}
 	for _, d := range data.Scope.Domains {
 		d = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(d, ".")))
 		d = strings.TrimPrefix(d, "*.")
@@ -99,7 +111,7 @@ func BuildPolicy(data *db.EgressPolicyData, resolver Resolver) *Policy {
 func (e *Engine) getState(taskID int64) *taskState {
 	st := e.state[taskID]
 	if st == nil {
-		st = &taskState{hits: map[string][]time.Time{}, inflight: map[string]int{}}
+		st = &taskState{buckets: map[string]*tokenBucket{}, inflight: map[string]int{}}
 		e.state[taskID] = st
 	}
 	return st
@@ -147,10 +159,18 @@ func (e *Engine) Check(ctx context.Context, taskID int64, p *Policy, t Target, m
 		}
 	}
 	domainAllowed := false
-	for _, d := range p.Scope.Domains {
-		if host == d || strings.HasSuffix(host, "."+d) {
+	for _, h := range p.Scope.Hosts {
+		if host == h {
 			domainAllowed = true
 			break
+		}
+	}
+	if !domainAllowed {
+		for _, d := range p.Scope.Domains {
+			if host == d || strings.HasSuffix(host, "."+d) {
+				domainAllowed = true
+				break
+			}
 		}
 	}
 	allIPsInScope := len(ips) > 0
@@ -172,78 +192,33 @@ func (e *Engine) Check(ctx context.Context, taskID int64, p *Policy, t Target, m
 		return Decision{Reason: "egress: DNS resolution returned no addresses"}
 	}
 
-	// Rate limits / concurrency.
+	// Rate limits / concurrency (token bucket with fractional rate support).
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	st := e.getState(taskID)
 	var releases []func()
-	allowed := true
-	var reason string
 	for _, rule := range p.RateLimits {
 		if !rateRuleMatches(rule, host, t.Path) {
 			continue
 		}
-		key := rateRuleKey(rule)
+		key := rateRuleKey(rule, host, t.Path)
 		if rule.RequestsPerSecond != nil && *rule.RequestsPerSecond > 0 {
-			limit := int(*rule.RequestsPerSecond)
-			if float64(int(*rule.RequestsPerSecond)) < *rule.RequestsPerSecond && limit == 0 {
-				limit = 1
-			}
-			cutoff := now.Add(-time.Second)
-			kept := st.hits[key][:0]
-			for _, ts := range st.hits[key] {
-				if ts.After(cutoff) {
-					kept = append(kept, ts)
-				}
-			}
-			st.hits[key] = kept
-			if len(kept) >= limit {
-				allowed, reason = false, fmt.Sprintf("egress: rate limit exceeded (%d req/s) for %s", limit, host)
-				break
+			if !allowBucket(st, key+":s", *rule.RequestsPerSecond, now) {
+				return Decision{Reason: fmt.Sprintf("egress: rate limit exceeded (%.3g req/s) for %s", *rule.RequestsPerSecond, host)}
 			}
 		}
 		if rule.RequestsPerMinute != nil && *rule.RequestsPerMinute > 0 {
-			limit := int(*rule.RequestsPerMinute)
-			if float64(int(*rule.RequestsPerMinute)) < *rule.RequestsPerMinute && limit == 0 {
-				limit = 1
-			}
-			cutoff := now.Add(-time.Minute)
-			kept := st.hits[key+":m"][:0]
-			for _, ts := range st.hits[key+":m"] {
-				if ts.After(cutoff) {
-					kept = append(kept, ts)
-				}
-			}
-			st.hits[key+":m"] = kept
-			if len(kept) >= limit {
-				allowed, reason = false, fmt.Sprintf("egress: rate limit exceeded (%d req/min) for %s", limit, host)
-				break
+			if !allowBucket(st, key+":m", *rule.RequestsPerMinute/60.0, now) {
+				return Decision{Reason: fmt.Sprintf("egress: rate limit exceeded (%.3g req/min) for %s", *rule.RequestsPerMinute, host)}
 			}
 		}
 		if rule.MaxConcurrent != nil && *rule.MaxConcurrent > 0 {
 			if st.inflight[key] >= *rule.MaxConcurrent {
-				allowed, reason = false, fmt.Sprintf("egress: concurrency limit exceeded (%d) for %s", *rule.MaxConcurrent, host)
-				break
+				return Decision{Reason: fmt.Sprintf("egress: concurrency limit exceeded (%d) for %s", *rule.MaxConcurrent, host)}
 			}
-		}
-	}
-	if !allowed {
-		return Decision{Reason: reason}
-	}
-	for _, rule := range p.RateLimits {
-		if !rateRuleMatches(rule, host, t.Path) {
-			continue
-		}
-		key := rateRuleKey(rule)
-		if (rule.RequestsPerSecond != nil && *rule.RequestsPerSecond > 0) ||
-			(rule.RequestsPerMinute != nil && *rule.RequestsPerMinute > 0) {
-			st.hits[key] = append(st.hits[key], now)
-			st.hits[key+":m"] = append(st.hits[key+":m"], now)
-		}
-		if rule.MaxConcurrent != nil && *rule.MaxConcurrent > 0 {
 			st.inflight[key]++
-			var once sync.Once
 			keyCopy := key
+			var once sync.Once
 			releases = append(releases, func() {
 				once.Do(func() {
 					e.mu.Lock()
@@ -269,8 +244,14 @@ func (e *Engine) Check(ctx context.Context, taskID int64, p *Policy, t Target, m
 	return Decision{Allowed: true, Release: release}
 }
 
-func rateRuleKey(rule db.RateLimitRule) string {
-	return fmt.Sprintf("%s|%s|%v|%v|%v", rule.Target, rule.TargetValue, ptrFloat(rule.RequestsPerSecond), ptrFloat(rule.RequestsPerMinute), ptrInt(rule.MaxConcurrent))
+func rateRuleKey(rule db.RateLimitRule, host, path string) string {
+	scope := rule.TargetValue
+	if rule.Target == "host" {
+		scope = host
+	} else if rule.Target == "path_prefix" {
+		scope = path
+	}
+	return fmt.Sprintf("%s|%s|%v|%v|%v", rule.Target, scope, ptrFloat(rule.RequestsPerSecond), ptrFloat(rule.RequestsPerMinute), ptrInt(rule.MaxConcurrent))
 }
 func ptrFloat(v *float64) float64 {
 	if v == nil {
@@ -283,6 +264,35 @@ func ptrInt(v *int) int {
 		return 0
 	}
 	return *v
+}
+
+func allowBucket(st *taskState, key string, ratePerSec float64, now time.Time) bool {
+	if ratePerSec <= 0 {
+		return true
+	}
+	b := st.buckets[key]
+	capacity := ratePerSec
+	if capacity < 1 {
+		capacity = 1
+	}
+	if b == nil {
+		st.buckets[key] = &tokenBucket{tokens: capacity - 1, last: now}
+		return true
+	}
+	elapsed := now.Sub(b.last).Seconds()
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	b.tokens += elapsed * ratePerSec
+	if b.tokens > capacity {
+		b.tokens = capacity
+	}
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens -= 1
+	return true
 }
 
 func rateRuleMatches(rule db.RateLimitRule, host, path string) bool {
@@ -348,11 +358,24 @@ func isForbiddenIP(ip net.IP) bool {
 	if ip.Equal(meta) {
 		return true
 	}
-	if ip.To4() != nil && ip.Equal(net.ParseIP("100.100.100.200")) {
-		return true
+	for _, cidr := range forbiddenCIDRs {
+		if cidr.Contains(ip) {
+			return true
+		}
 	}
 	return false
 }
+
+var forbiddenCIDRs = func() []*net.IPNet {
+	raw := []string{"0.0.0.0/8", "100.64.0.0/10", "100.100.100.200/32", "169.254.0.0/16", "192.0.0.0/24", "198.18.0.0/15", "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32"}
+	out := make([]*net.IPNet, 0, len(raw))
+	for _, r := range raw {
+		if _, n, err := net.ParseCIDR(r); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}()
 
 func exclusionMatches(ex db.PolicyExclusion, host, path, rawURL string, ips []net.IP) bool {
 	v := strings.TrimSpace(ex.Value)
@@ -403,13 +426,19 @@ func exclusionMatches(ex db.PolicyExclusion, host, path, rawURL string, ips []ne
 func checkWindow(w db.PolicyWindow, now time.Time) error {
 	if w.StartAt != "" {
 		t, err := time.Parse(time.RFC3339, w.StartAt)
-		if err == nil && now.Before(t) {
+		if err != nil {
+			return errors.New("egress: invalid policy window start_at")
+		}
+		if now.Before(t) {
 			return errors.New("egress: outside authorized window (start_at)")
 		}
 	}
 	if w.EndAt != "" {
 		t, err := time.Parse(time.RFC3339, w.EndAt)
-		if err == nil && now.After(t) {
+		if err != nil {
+			return errors.New("egress: invalid policy window end_at")
+		}
+		if now.After(t) {
 			return errors.New("egress: outside authorized window (end_at)")
 		}
 	}
@@ -435,18 +464,19 @@ func checkWindow(w db.PolicyWindow, now time.Time) error {
 			return fmt.Errorf("egress: outside authorized window (day %s)", day)
 		}
 	}
-	if w.DailyStart != "" && w.DailyEnd != "" {
+	if w.DailyStart != "" || w.DailyEnd != "" {
 		startMin, ok1 := parseHHMM(w.DailyStart)
 		endMin, ok2 := parseHHMM(w.DailyEnd)
-		if ok1 && ok2 {
-			cur := locNow.Hour()*60 + locNow.Minute()
-			if startMin <= endMin {
-				if cur < startMin || cur > endMin {
-					return errors.New("egress: outside authorized window (daily)")
-				}
-			} else if cur < startMin && cur > endMin {
-				return errors.New("egress: outside authorized window (daily overnight)")
+		if !ok1 || !ok2 {
+			return errors.New("egress: invalid policy daily window")
+		}
+		cur := locNow.Hour()*60 + locNow.Minute()
+		if startMin <= endMin {
+			if cur < startMin || cur > endMin {
+				return errors.New("egress: outside authorized window (daily)")
 			}
+		} else if cur < startMin && cur > endMin {
+			return errors.New("egress: outside authorized window (daily overnight)")
 		}
 	}
 	return nil
@@ -465,9 +495,21 @@ func parseHHMM(s string) (int, bool) {
 	return h*60 + m, true
 }
 
-var networkBinaries = regexp.MustCompile(`(^|[\s;&|])(curl|wget|nc|ncat|netcat|socat|ssh|scp|sftp|telnet|ping|nmap|masscan|dig|nslookup|host|openssl)(\s|$)`)
-var scriptNetworkRe = regexp.MustCompile(`(?i)(python3?|node|perl|ruby|php).*(socket|http\.client|urllib|requests|httpx|aiohttp|fetch\s*\(|https?://)`)
-var proxyBypassRe = regexp.MustCompile(`(?i)(--noproxy|no_proxy\s*=|unset\s+[^\n]*(http_proxy|https_proxy|all_proxy)|env\s+-u\s+[^\n]*(http_proxy|https_proxy|all_proxy)|curl\s+[^\n]*\s-x\s*["']{0,1}\s*["']{0,1}(\s|$))`)
+var networkBinaryRe = regexp.MustCompile(`(?i)^(curl|wget|nc|ncat|netcat|socat|ssh|scp|sftp|telnet|ping|nmap|masscan|dig|nslookup|host|openssl)$`)
+var scriptNetworkRe = regexp.MustCompile(`(?i)\b(python3?|node|perl|ruby|php)\b.*(socket|http\.client|urllib|requests|httpx|aiohttp|fetch\s*\(|https?://)`)
+var proxyBypassRe = regexp.MustCompile(`(?i)(--noproxy|--proxy\s+["']{0,1}\s*["']{0,1}(\s|$)|no_proxy\s*=|(?:http|https|all)_proxy\s*=\s*["']{0,1}\s*["']{0,1}(\s|;|$)|unset\s+[^\n]*(http_proxy|https_proxy|all_proxy)|env\s+(-u|--unset)(=|\s)+[^\n]*(http_proxy|https_proxy|all_proxy))`)
+var shellEscapeRe = regexp.MustCompile(`(?i)(/dev/(tcp|udp)|(^|[;&|]\s*)(bash|sh|zsh|dash|ksh)\s+-c|(^|[;&|]\s*)eval\s)`)
+var shellSplitRe = regexp.MustCompile(`\s*(?:&&|\|\||[;|\n])\s*`)
+var hostRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
+
+var fileExtensions = map[string]bool{
+	"py": true, "go": true, "json": true, "sh": true, "txt": true, "js": true, "ts": true, "tsx": true,
+	"jsx": true, "md": true, "html": true, "htm": true, "yaml": true, "yml": true, "toml": true,
+	"conf": true, "cfg": true, "ini": true, "log": true, "xml": true, "csv": true, "zip": true,
+	"tar": true, "gz": true, "zst": true, "jpg": true, "jpeg": true, "png": true, "gif": true, "svg": true,
+	"exe": true, "bin": true, "out": true, "db": true, "sqlite": true, "lock": true, "mod": true, "sum": true,
+	"php": true, "rb": true, "pl": true, "c": true, "h": true, "cpp": true, "java": true, "class": true, "jar": true,
+}
 
 // ExtractTargets extracts network targets and detects obvious proxy-bypass
 // attempts from a tool input. An error means the input must be denied
@@ -480,117 +522,274 @@ func ExtractTargets(toolName string, input []byte) ([]Target, error) {
 		}
 	}
 	var targets []Target
-	var stringsToScan []string
+	var shellTexts []string
+	var methodDefault string
+	var findMethod func(any)
+	findMethod = func(v any) {
+		if methodDefault != "" {
+			return
+		}
+		switch x := v.(type) {
+		case map[string]any:
+			for k, val := range x {
+				if strings.EqualFold(k, "method") {
+					if s, ok := val.(string); ok && strings.TrimSpace(s) != "" {
+						methodDefault = strings.ToUpper(strings.TrimSpace(s))
+						return
+					}
+				}
+				findMethod(val)
+			}
+		case []any:
+			for _, val := range x {
+				findMethod(val)
+			}
+		}
+	}
+	findMethod(raw)
 	seenStrings := map[string]bool{}
+	isShellTool := toolName == "Bash" || toolName == "shell_open" || toolName == "shell_send" || toolName == "bash" || toolName == "shell"
 	var walk func(v any, key string)
 	walk = func(v any, key string) {
 		switch x := v.(type) {
 		case map[string]any:
 			for k, val := range x {
-				walk(val, strings.ToLower(k))
+				lk := strings.ToLower(k)
+				if lk == "method" {
+					if s, ok := val.(string); ok && methodDefault == "" {
+						methodDefault = strings.ToUpper(strings.TrimSpace(s))
+					}
+				}
+				walk(val, lk)
 			}
 		case []any:
 			for _, val := range x {
 				walk(val, key)
 			}
 		case string:
-			if x == "" || seenStrings[x] {
+			if x == "" {
 				return
 			}
-			seenStrings[x] = true
-			stringsToScan = append(stringsToScan, x)
 			if key == "url" || key == "uri" || key == "endpoint" || key == "target" || key == "target_url" {
-				if t, ok := targetFromString(x, "GET"); ok {
+				if t, ok := targetFromString(x, firstNonEmpty(methodDefault, "GET")); ok {
 					targets = append(targets, t)
 				}
-			} else if key == "host" || key == "hostname" || key == "domain" {
-				targets = append(targets, Target{Host: strings.ToLower(strings.TrimSuffix(x, ".")), Method: "GET", Raw: x})
+			} else if key == "host" || key == "hostname" || key == "domain" || key == "ip" || key == "address" || key == "server" || key == "proxy" {
+				h := strings.TrimSpace(x)
+				if strings.HasPrefix(strings.ToLower(h), "http://") || strings.HasPrefix(strings.ToLower(h), "https://") {
+					if t, ok := targetFromString(h, firstNonEmpty(methodDefault, "GET")); ok {
+						targets = append(targets, t)
+					}
+				} else if strings.Contains(h, "://") {
+					// skip non-http schemes as targets
+				} else {
+					hhost, hport, hpath := splitHostToken(h)
+					if hhost != "" {
+						targets = append(targets, Target{Host: strings.ToLower(strings.TrimSuffix(hhost, ".")), Port: hport, Path: hpath, Method: firstNonEmpty(methodDefault, "GET"), Raw: x})
+					}
+				}
+			}
+			if isShellTool || key == "command" || key == "cmd" || key == "shell" || key == "script" || key == "text" && isShellTool {
+				if !seenStrings[x] {
+					seenStrings[x] = true
+					shellTexts = append(shellTexts, x)
+				}
 			}
 		}
 	}
 	walk(raw, "")
-	allText := strings.Join(stringsToScan, "\n")
-	shellTool := toolName == "Bash" || toolName == "shell_open" || toolName == "shell_send" || toolName == "bash" || toolName == "shell"
-	// Non-shell tools: scan any string value for URLs (method defaults GET; JSON
-	// method fields are not modeled beyond explicit url/endpoint extraction).
-	if !shellTool {
-		for _, m := range urlRe.FindAllString(allText, -1) {
+	if isShellTool && len(input) > 0 && len(shellTexts) == 0 {
+		shellTexts = append(shellTexts, string(input))
+	}
+	allShell := strings.Join(shellTexts, "\n")
+	if allShell != "" {
+		if proxyBypassRe.MatchString(allShell) {
+			return nil, errors.New("egress: proxy bypass attempt is not allowed in bounty mode")
+		}
+		if shellEscapeRe.MatchString(allShell) {
+			return nil, errors.New("egress: shell -c/eval or /dev/tcp bypass is not allowed in bounty mode")
+		}
+		// URLs anywhere in shell text are also validated (assignments, subshells).
+		for _, m := range urlRe.FindAllString(allShell, -1) {
 			if t, ok := targetFromString(m, "GET"); ok {
 				targets = append(targets, t)
 			}
 		}
+		for _, seg := range shellSplitRe.Split(allShell, -1) {
+			segTargets, hasNet, err := parseShellSegment(seg, methodDefault)
+			if err != nil {
+				return nil, err
+			}
+			if hasNet && len(segTargets) == 0 {
+				return nil, errors.New("egress: network-capable shell command without a determinable target is blocked in bounty mode")
+			}
+			targets = append(targets, segTargets...)
+		}
 	}
-	if shellTool {
-		if proxyBypassRe.MatchString(allText) {
-			return nil, errors.New("egress: proxy bypass attempt is not allowed in bounty mode")
+	if !isShellTool {
+		// For non-shell tools scan remaining free-text values for URLs too.
+		var walkText func(v any)
+		walkText = func(v any) {
+			switch x := v.(type) {
+			case map[string]any:
+				for _, val := range x {
+					walkText(val)
+				}
+			case []any:
+				for _, val := range x {
+					walkText(val)
+				}
+			case string:
+				for _, m := range urlRe.FindAllString(x, -1) {
+					if t, ok := targetFromString(m, firstNonEmpty(methodDefault, "GET")); ok {
+						targets = append(targets, t)
+					}
+				}
+			}
 		}
-		targets = append(targets, shellTargets(allText)...)
-		if isNetworkCapableShell(allText) && len(targets) == 0 {
-			return nil, errors.New("egress: network-capable shell command without a determinable target is blocked in bounty mode")
-		}
+		walkText(raw)
 	}
-	if toolName == "WebFetch" || toolName == "web_fetch" {
-		if len(targets) == 0 {
-			return nil, errors.New("egress: WebFetch requires a URL target")
-		}
+	if (toolName == "WebFetch" || toolName == "web_fetch") && len(targets) == 0 {
+		return nil, errors.New("egress: WebFetch requires a URL target")
+	}
+	if strings.HasPrefix(toolName, "mcp__") && len(targets) == 0 {
+		return nil, errors.New("egress: MCP tool without determinable target is blocked in bounty mode (fail-closed)")
 	}
 	return dedupeTargets(targets), nil
 }
 
-func isNetworkCapableShell(cmd string) bool {
-	if networkBinaries.MatchString(cmd) {
-		return true
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
 	}
-	return scriptNetworkRe.MatchString(cmd)
+	return b
 }
 
-func shellTargets(cmd string) []Target {
-	// Tokenize enough for common curl/wget/nc/ssh/nmap patterns; robust quoting is
-	// out of scope here because undeterminable commands fail closed.
-	tokens := strings.Fields(strings.NewReplacer(";", " ; ", "&&", " && ", "||", " || ", "|", " | ", "\n", " ").Replace(cmd))
-	var out []Target
-	curMethod := "GET"
-	nextMethod := false
-	collectNext := false
-	for _, tok := range tokens {
-		tok = strings.Trim(tok, `"'()`)
+func parseShellSegment(seg string, fallbackMethod string) ([]Target, bool, error) {
+	seg = strings.TrimSpace(seg)
+	if seg == "" {
+		return nil, false, nil
+	}
+	tokens := strings.Fields(strings.NewReplacer(";", " ", "&&", " ", "||", " ", "|", " ").Replace(seg))
+	method := strings.ToUpper(fallbackMethod)
+	if method == "" {
+		method = "GET"
+	}
+	methodExplicit := false
+	var bin string
+	startIdx := -1
+	for i, tok := range tokens {
+		t := strings.Trim(tok, `"'()`)
+		if t == "" || (strings.Contains(t, "=") && !strings.HasPrefix(t, "-")) {
+			continue
+		}
+		base := t
+		if j := strings.LastIndex(base, "/"); j >= 0 {
+			base = base[j+1:]
+		}
+		if networkBinaryRe.MatchString(base) {
+			bin = strings.ToLower(base)
+			startIdx = i
+			break
+		}
+		if scriptNetworkRe.MatchString(seg) {
+			return nil, true, nil
+		}
+	}
+	if startIdx < 0 {
+		return nil, scriptNetworkRe.MatchString(seg), nil
+	}
+	var dests []string
+	args := tokens[startIdx+1:]
+	needVal := map[string]bool{
+		"-H": true, "--header": true, "-o": true, "--output": true, "-u": true, "--user": true,
+		"-A": true, "--user-agent": true, "-e": true, "--referer": true, "-b": true, "--cookie": true,
+		"-c": true, "--cookie-jar": true, "-x": true, "--proxy": true, "--connect-timeout": true,
+		"-m": true, "--max-time": true, "--resolve": true, "-T": true, "--upload-file": true,
+		"--post-data": true, "--post-file": true, "--cert": true, "--key": true, "--cacert": true,
+		"-E": true, "--data-raw": true, "--data-binary": true, "--data-urlencode": true,
+		"--retry": true, "-w": true, "--write-out": true, "--form-string": true,
+	}
+	postFlags := map[string]bool{"-d": true, "--data": true, "--data-raw": true, "--data-binary": true, "--data-urlencode": true, "-F": true, "--form": true, "--form-string": true, "--post-data": true, "--post-file": true}
+	for i := 0; i < len(args); i++ {
+		tok := strings.Trim(args[i], `"'()`)
 		if tok == "" {
 			continue
 		}
-		if nextMethod {
-			curMethod = strings.ToUpper(tok)
-			nextMethod = false
-			continue
-		}
-		if tok == "-X" || tok == "--request" || tok == "--method" {
-			nextMethod = true
-			continue
-		}
-		if strings.HasPrefix(tok, "-X") && len(tok) > 2 {
-			curMethod = strings.ToUpper(strings.TrimPrefix(tok, "-X"))
-			continue
-		}
 		if tok == "--" {
-			collectNext = true
-			continue
+			for j := i + 1; j < len(args); j++ {
+				dests = append(dests, strings.Trim(args[j], `"'()`))
+			}
+			break
 		}
 		if strings.HasPrefix(tok, "-") {
-			continue
-		}
-		if t, ok := targetFromString(tok, curMethod); ok {
-			out = append(out, t)
-			collectNext = false
-			continue
-		}
-		// Bare hostname/IP tokens following a network binary or -- .
-		if collectNext || looksLikeHost(tok) {
-			host, port, path := splitHostToken(tok)
-			if host != "" {
-				out = append(out, Target{Host: host, Port: port, Path: path, Method: curMethod, Raw: tok})
+			name, val, hasEq := strings.Cut(tok, "=")
+			if name == "-X" || name == "--request" || name == "--method" {
+				if hasEq {
+					method, methodExplicit = strings.ToUpper(val), true
+				} else if i+1 < len(args) {
+					i++
+					method, methodExplicit = strings.ToUpper(strings.Trim(args[i], `"'()`)), true
+				}
+				continue
 			}
+			if strings.HasPrefix(name, "-X") && len(name) > 2 && !strings.HasPrefix(name, "--") {
+				method, methodExplicit = strings.ToUpper(name[2:]), true
+				continue
+			}
+			if name == "--url" {
+				if hasEq {
+					dests = append(dests, val)
+				} else if i+1 < len(args) {
+					i++
+					dests = append(dests, strings.Trim(args[i], `"'()`))
+				}
+				continue
+			}
+			if postFlags[name] || (strings.HasPrefix(tok, "-d") && len(tok) > 2) || (strings.HasPrefix(tok, "-F") && len(tok) > 2) {
+				if !methodExplicit && method == "GET" {
+					method = "POST"
+				}
+				// -d=value, -dvalue or -d value consume payload, not a target.
+				if (name == "-d" || name == "-F") && !hasEq && len(tok) == 2 && i+1 < len(args) {
+					i++
+				}
+				continue
+			}
+			if name == "-I" || name == "--head" {
+				if !methodExplicit {
+					method = "HEAD"
+				}
+				continue
+			}
+			if name == "-T" || name == "--upload-file" {
+				if !methodExplicit {
+					method = "PUT"
+				}
+			}
+			if needVal[name] && !hasEq {
+				if i+1 < len(args) {
+					i++
+				}
+				continue
+			}
+			continue
+		}
+		dests = append(dests, tok)
+	}
+	var targets []Target
+	for _, cand := range dests {
+		if cand == "" || strings.HasPrefix(cand, "$") || strings.Contains(cand, "$(") || strings.Contains(cand, "`") {
+			continue
+		}
+		if at := strings.LastIndex(cand, "@"); at >= 0 && (bin == "ssh" || bin == "scp" || bin == "sftp") {
+			cand = cand[at+1:]
+		}
+		if t, ok := targetFromString(cand, method); ok {
+			targets = append(targets, t)
 		}
 	}
-	return out
+	return targets, true, nil
 }
 
 func targetFromString(s, defaultMethod string) (Target, bool) {
@@ -605,7 +804,6 @@ func targetFromString(s, defaultMethod string) (Target, bool) {
 		}
 		return Target{URL: u, Host: strings.ToLower(u.Hostname()), Port: u.Port(), Method: defaultMethod, Path: u.Path, Raw: s}, true
 	}
-	// bare host[:port][/path]
 	host, port, path := splitHostToken(s)
 	if host == "" || !looksLikeHost(host) {
 		return Target{}, false
@@ -631,9 +829,6 @@ func looksLikeHost(tok string) bool {
 	if ip := net.ParseIP(strings.Trim(tok, "[]")); ip != nil {
 		return true
 	}
-	if strings.EqualFold(tok, "localhost") {
-		return true
-	}
 	h := tok
 	if i := strings.Index(h, "/"); i >= 0 {
 		h = h[:i]
@@ -641,28 +836,48 @@ func looksLikeHost(tok string) bool {
 	if hh, _, err := net.SplitHostPort(h); err == nil {
 		h = hh
 	}
-	// Require a dot and a plausible TLD-ish last label, avoiding filenames.
-	parts := strings.Split(h, ".")
-	if len(parts) < 2 {
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	h = strings.ToLower(strings.TrimSuffix(h, "."))
+	if !hostRe.MatchString(h) {
 		return false
 	}
+	parts := strings.Split(h, ".")
 	last := parts[len(parts)-1]
-	if last == "" || strings.ContainsAny(last, "_-") {
+	if fileExtensions[last] || len(last) < 2 {
 		return false
 	}
 	return true
 }
 
 func dedupeTargets(in []Target) []Target {
-	seen := map[string]bool{}
-	out := in[:0]
+	order := make([]string, 0, len(in))
+	byKey := map[string]Target{}
 	for _, t := range in {
-		k := strings.ToLower(t.Host) + "|" + t.Port + "|" + t.Method + "|" + t.Path
-		if t.Host == "" || seen[k] {
+		if t.Host == "" {
 			continue
 		}
-		seen[k] = true
-		out = append(out, t)
+		t.Host = strings.ToLower(t.Host)
+		if t.Method == "" {
+			t.Method = "GET"
+		}
+		t.Method = strings.ToUpper(t.Method)
+		k := t.Host + "|" + t.Port + "|" + t.Path
+		if old, ok := byKey[k]; ok {
+			// Prefer an explicit non-GET method when duplicate targets arise from
+			// URL regex + shell option parsing.
+			if old.Method == "GET" && t.Method != "GET" {
+				byKey[k] = t
+			}
+			continue
+		}
+		order = append(order, k)
+		byKey[k] = t
+	}
+	out := make([]Target, 0, len(order))
+	for _, k := range order {
+		out = append(out, byKey[k])
 	}
 	return out
 }

@@ -113,6 +113,10 @@ func TestServerCheckEgressBountyScopeKillSwitchAndPentestBypass(t *testing.T) {
 	if ok, _, _ := s.checkEgress(ctxPentest, "WebFetch", fetch("https://anything.example/")); !ok {
 		t.Fatal("pentest task must bypass campaign egress guard")
 	}
+	t.Cleanup(func() {
+		_ = m.pg.SetBool(settingEgressKillSwitch, false)
+		_ = m.pg.SetBool(settingEgressGuardEnabled, true)
+	})
 	if err := m.pg.SetBool(settingEgressKillSwitch, true); err != nil {
 		t.Fatal(err)
 	}

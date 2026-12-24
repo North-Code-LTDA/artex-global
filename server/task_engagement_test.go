@@ -75,7 +75,7 @@ func TestTaskFromPGPropagatesEngagementFields(t *testing.T) {
 		ID:            1,
 		ExplorationID: 10,
 		CreatedAt:     time.Unix(1700000000, 0),
-	}, nil, nil)
+	}, nil, nil, nil)
 	if legacy.EngagementMode != pgdb.EngagementModePentest || legacy.CampaignID != nil {
 		t.Fatalf("legacy taskFromPG=%q/%v, want pentest/nil", legacy.EngagementMode, legacy.CampaignID)
 	}
@@ -88,7 +88,7 @@ func TestTaskFromPGPropagatesEngagementFields(t *testing.T) {
 		CampaignID:     &cid,
 		CreatedAt:      time.Unix(1700000000, 0),
 	}
-	bounty := taskFromPG(pt, nil, nil)
+	bounty := taskFromPG(pt, nil, nil, nil)
 	cid = 77 // mutate source pointer
 	if bounty.EngagementMode != pgdb.EngagementModeBounty || bounty.CampaignID == nil || *bounty.CampaignID != 55 {
 		t.Fatalf("bounty taskFromPG=%q/%v, want bounty/55", bounty.EngagementMode, bounty.CampaignID)

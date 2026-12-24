@@ -12,7 +12,8 @@ import (
 // Company (company_scope + company-owned assets). It is never duplicated in a
 // Policy.
 type EgressScope struct {
-	Domains  []string
+	Domains  []string // company_scope domains: exact + subdomains
+	Hosts    []string // asset-derived exact hosts only (no wildcard expansion)
 	Networks []string
 	IPs      []string
 }
@@ -90,14 +91,14 @@ WHERE s.task_id = $1`, taskID).Scan(&polRaw, &companyID)
 			return nil, err
 		}
 		if domain != "" && typ != "ip" {
-			data.Scope.Domains = append(data.Scope.Domains, strings.ToLower(strings.TrimSuffix(domain, ".")))
+			data.Scope.Hosts = append(data.Scope.Hosts, strings.ToLower(strings.TrimSuffix(domain, ".")))
 		}
 		if ip != "" {
 			data.Scope.IPs = append(data.Scope.IPs, ip)
 		}
 		if rawURL != "" {
 			if u, err := url.Parse(rawURL); err == nil && u.Hostname() != "" {
-				data.Scope.Domains = append(data.Scope.Domains, strings.ToLower(u.Hostname()))
+				data.Scope.Hosts = append(data.Scope.Hosts, strings.ToLower(u.Hostname()))
 			}
 		}
 	}

@@ -254,6 +254,7 @@ type Manager struct {
 	// capture is on it becomes the MITM's upstream; when capture is off it is
 	// injected into agent bash env / WebFetch directly. See ProxyAddr.
 	globalProxy string
+	egressCheck guard.EgressCheck
 }
 
 // Settings keys the UI toggles at runtime.
@@ -852,7 +853,7 @@ func unixNanoOrZero(t *time.Time) int64 {
 	return t.UnixNano()
 }
 
-func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Interceptor) *Task {
+func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Interceptor, egressCheck guard.EgressCheck) *Task {
 	engagementMode := pt.EngagementMode
 	if engagementMode == "" {
 		engagementMode = pgdb.EngagementModePentest
@@ -876,7 +877,30 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		EngagementMode:  engagementMode,
 		CampaignID:      cloneInt64Ptr(pt.CampaignID),
 		FirstRunAt:      unixOrZero(pt.FirstRunAt), DeadlineAt: unixOrZero(pt.DeadlineAt),
-		Store: store, Guard: guard.NewWithInterceptor(ic), notify: make(chan struct{}, 1),
+		Store: store, Guard: newTaskGuard(ic, egressCheck), notify: make(chan struct{}, 1),
+	}
+}
+
+func newTaskGuard(ic *intercept.Interceptor, ec guard.EgressCheck) *guard.Guard {
+	g := guard.NewWithInterceptor(ic)
+	g.SetEgressCheck(ec)
+	return g
+}
+
+// SetEgressCheck wires the deterministic egress/RoE guard into every live task
+// guard and all tasks constructed later.
+func (m *Manager) SetEgressCheck(fn guard.EgressCheck) {
+	m.mu.Lock()
+	m.egressCheck = fn
+	tasks := make([]*Task, 0, len(m.tasks))
+	for _, t := range m.tasks {
+		tasks = append(tasks, t)
+	}
+	m.mu.Unlock()
+	for _, t := range tasks {
+		if t != nil && t.Guard != nil {
+			t.Guard.SetEgressCheck(fn)
+		}
 	}
 }
 
@@ -924,7 +948,7 @@ func (m *Manager) UpdateTaskEngagementPreStart(taskID string, patch pgdb.TaskEng
 	task := m.tasks[taskID]
 	m.mu.RUnlock()
 	if task == nil {
-		return taskFromPG(updated, m.pg.Exploration(updated.ExplorationID), m.interceptor), nil
+		return taskFromPG(updated, m.pg.Exploration(updated.ExplorationID), m.interceptor, m.egressCheck), nil
 	}
 	task.updateLifecycle(func(state *taskLifecycleState) {
 		state.EngagementMode = updated.EngagementMode
@@ -952,7 +976,7 @@ func (m *Manager) ResumeTaskCampaign(ctx context.Context, id string, in pgdb.Tas
 	task := m.tasks[id]
 	m.mu.RUnlock()
 	if task == nil {
-		return taskFromPG(updated, m.pg.Exploration(updated.ExplorationID), m.interceptor), nil
+		return taskFromPG(updated, m.pg.Exploration(updated.ExplorationID), m.interceptor, m.egressCheck), nil
 	}
 	task.updateLifecycle(func(state *taskLifecycleState) {
 		state.Status = "running"
@@ -988,7 +1012,7 @@ func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.Task
 	if err != nil {
 		return nil, err
 	}
-	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
+	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor, m.egressCheck)
 	m.mu.Lock()
 	m.tasks[t.ID] = t
 	m.active = t.ID
@@ -1187,7 +1211,7 @@ func (m *Manager) LoadExisting() []*Task {
 		if _, ok := m.tasks[id]; ok {
 			continue
 		}
-		t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
+		t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor, m.egressCheck)
 		m.tasks[id] = t
 		loaded = append(loaded, t)
 	}

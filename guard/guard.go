@@ -35,6 +35,8 @@ type Guard struct {
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
 	egressCheck EgressCheck
+	releaseMu   sync.Mutex
+	releases    map[string][]func()
 }
 
 // EgressCheck is the deterministic pre-tool egress/RoE hook. allowed=false blocks
@@ -98,8 +100,14 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 			return g.block(ev.ToolName, systemBlockMessage(reason), cmd)
 		}
 		if release != nil {
-			// Release concurrency leases even if the tool aborts before PostToolUse.
-			time.AfterFunc(2*time.Minute, release)
+			g.releaseMu.Lock()
+			if g.releases == nil {
+				g.releases = map[string][]func(){}
+			}
+			g.releases[ev.ToolName] = append(g.releases[ev.ToolName], release)
+			g.releaseMu.Unlock()
+			// Fallback release in case the tool aborts before PostToolUse.
+			time.AfterFunc(10*time.Minute, release)
 		}
 	}
 	g.record(ev.ToolName, "allow", "", cmd)
@@ -183,6 +191,19 @@ var reBlocked = regexp.MustCompile(`(?i)\b(403|forbidden|waf|blocked|rate.?limit
 // results into blocked / error / ok so the planner can change strategy instead
 // of giving up at a WAF.
 func (g *Guard) postToolUse(_ context.Context, ev hook.Event) hook.Result {
+	g.releaseMu.Lock()
+	if q := g.releases[ev.ToolName]; len(q) > 0 {
+		rel := q[0]
+		if len(q) == 1 {
+			delete(g.releases, ev.ToolName)
+		} else {
+			g.releases[ev.ToolName] = q[1:]
+		}
+		g.releaseMu.Unlock()
+		rel()
+	} else {
+		g.releaseMu.Unlock()
+	}
 	if ev.ToolName != "Bash" {
 		return hook.Result{}
 	}
