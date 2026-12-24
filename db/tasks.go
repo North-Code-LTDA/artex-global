@@ -167,12 +167,17 @@ type TaskCreateOptions struct {
 	EngagementMode string
 	// CampaignID optionally links the task to a campaign (tasks.campaign_id).
 	CampaignID *int64
+	// TaskBudgetOverride overrides campaign.default_task_budget for bounty tasks.
+	TaskBudgetOverride *TaskBudgetPatch
+	// StagnationOverride overrides campaign.default_stagnation for bounty tasks.
+	StagnationOverride *StagnationPatch
 	// InterceptRules 是任务级资产拦截规则,创建时随任务在同一事务内写入 task_intercept_rules。
 	InterceptRules []TaskInterceptRuleInput
 }
 
 // CreateTaskWithOptions creates an exploration, task, direct source relations,
-// and the ordered task LLM chain in one transaction.
+// the ordered task LLM chain, and (for bounty tasks) the initial
+// task_campaign_state snapshot in one transaction.
 func (d *DB) CreateTaskWithOptions(description, goal string, opts TaskCreateOptions) (*Task, error) {
 	if len(opts.SourceTaskIDs) > MaxTaskSourceCount {
 		return nil, fmt.Errorf("too many source tasks: got %d, maximum is %d", len(opts.SourceTaskIDs), MaxTaskSourceCount)
@@ -182,11 +187,76 @@ func (d *DB) CreateTaskWithOptions(description, goal string, opts TaskCreateOpti
 		return nil, err
 	}
 	opts.CompanyIDs = companyIDs
+
+	engagementMode, err := NormalizeEngagementMode(opts.EngagementMode)
+	if err != nil {
+		return nil, err
+	}
+	var campaignID *int64
+	if opts.CampaignID != nil {
+		if *opts.CampaignID <= 0 {
+			return nil, validationErr("campaign_id must be > 0")
+		}
+		id := *opts.CampaignID
+		campaignID = &id
+	}
+	if engagementMode == EngagementModeBounty {
+		if campaignID == nil {
+			return nil, validationErr("campaign_id is required for bounty tasks")
+		}
+		if opts.TaskBudgetOverride != nil {
+			if err := ValidateTaskBudgetPatch(*opts.TaskBudgetOverride); err != nil {
+				return nil, err
+			}
+		}
+		if opts.StagnationOverride != nil {
+			if err := ValidateStagnationPatch(*opts.StagnationOverride); err != nil {
+				return nil, err
+			}
+		}
+	} else {
+		if opts.TaskBudgetOverride != nil {
+			return nil, validationErr("campaign_task_budget is only allowed for bounty tasks")
+		}
+		if opts.StagnationOverride != nil {
+			return nil, validationErr("campaign_stagnation is only allowed for bounty tasks")
+		}
+	}
+
 	tx, err := d.Begin()
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+
+	var (
+		campaignBundle      *activeCampaignBundle
+		effectiveBudget     TaskBudget
+		effectiveStagnation Stagnation
+		budgetOverride      TaskBudgetPatch
+		stagnationOverride  StagnationPatch
+	)
+	if campaignID != nil {
+		campaignBundle, err = loadActiveCampaignBundleTx(tx, *campaignID)
+		if err != nil {
+			return nil, err
+		}
+		if engagementMode == EngagementModeBounty {
+			budgetOverride = mergeTaskBudgetPatch(TaskBudgetPatch{}, opts.TaskBudgetOverride)
+			stagnationOverride = mergeStagnationPatch(StagnationPatch{}, opts.StagnationOverride)
+			effectiveBudget, effectiveStagnation, err = ResolveTaskCampaignSetup(
+				campaignBundle.Campaign,
+				campaignBundle.Program,
+				campaignBundle.Policy,
+				&budgetOverride,
+				&stagnationOverride,
+			)
+			if err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	var expID int64
 	if err := tx.QueryRow(`INSERT INTO explorations(description, goal) VALUES ($1,$2) RETURNING id`, description, goal).Scan(&expID); err != nil {
 		return nil, err
@@ -228,15 +298,6 @@ VALUES ($1, 'fact', $2, 0, 'origin', 'system')`, expID, string(originPayload)); 
 		id := opts.LLMProfileIDs[0]
 		active = &id
 	}
-	engagementMode := opts.EngagementMode
-	if engagementMode == "" {
-		engagementMode = EngagementModePentest
-	}
-	var campaignID *int64
-	if opts.CampaignID != nil {
-		id := *opts.CampaignID
-		campaignID = &id
-	}
 	t := &Task{
 		Name: opts.Name, CategoryID: opts.CategoryID, CategoryName: categoryName,
 		Description: description, Goal: goal, ExplorationID: expID,
@@ -253,6 +314,11 @@ INSERT INTO tasks(name, category_id, description, goal, exploration_id, llm_prof
 VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11)
 RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, coverageEnabled, engagementMode, campaignID).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt); err != nil {
 		return nil, err
+	}
+	if engagementMode == EngagementModeBounty && campaignBundle != nil {
+		if err := upsertTaskCampaignStateTx(tx, t.ID, campaignBundle, effectiveBudget, effectiveStagnation, budgetOverride, stagnationOverride); err != nil {
+			return nil, err
+		}
 	}
 	if err := insertTaskRelations(tx, t.ID, opts.SourceTaskIDs); err != nil {
 		return nil, err
@@ -386,9 +452,31 @@ func (d *DB) SetParentRef(id int64, parentRef string) error {
 
 // ListTasks returns alive tasks with pinned tasks first, then newest ids.
 func (d *DB) ListTasks() ([]*Task, error) {
+	return d.listTasksByCampaignFilter(nil)
+}
+
+// ListTasksByCampaign returns alive tasks linked to campaignID with pinned
+// tasks first, then newest ids.
+func (d *DB) ListTasksByCampaign(campaignID int64) ([]*Task, error) {
+	if campaignID <= 0 {
+		return nil, validationErr("campaign_id must be > 0")
+	}
+	return d.listTasksByCampaignFilter(&campaignID)
+}
+
+func (d *DB) listTasksByCampaignFilter(campaignID *int64) ([]*Task, error) {
 	// id 是 BIGSERIAL，同一时刻创建的任务也有稳定且唯一的顺序。
-	rows, err := d.Query(`SELECT ` + taskCols + ` FROM tasks WHERE deleted_at IS NULL
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if campaignID != nil {
+		rows, err = d.Query(`SELECT `+taskCols+` FROM tasks WHERE deleted_at IS NULL AND campaign_id = $1
+ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, id DESC`, *campaignID)
+	} else {
+		rows, err = d.Query(`SELECT ` + taskCols + ` FROM tasks WHERE deleted_at IS NULL
 ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, id DESC`)
+	}
 	if err != nil {
 		return nil, err
 	}

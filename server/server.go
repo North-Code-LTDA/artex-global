@@ -798,6 +798,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/{id}", s.getTask)
 	mux.HandleFunc("PATCH /api/tasks/{id}", s.updateTaskMetadata)
 	mux.HandleFunc("PATCH /api/tasks/{id}/category", s.updateTaskCategory)
+	mux.HandleFunc("PUT /api/tasks/{id}/campaign", s.updateTaskCampaign)
+	mux.HandleFunc("GET /api/tasks/{id}/campaign-state", s.getTaskCampaignState)
 	// 任务级资产拦截/允许规则
 	mux.HandleFunc("GET /api/tasks/{id}/intercept-rules", s.taskInterceptListRules)
 	mux.HandleFunc("POST /api/tasks/{id}/intercept-rules", s.taskInterceptCreateRule)
@@ -1166,11 +1168,25 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
+	campaignID, ok := parseOptionalPositiveInt64Query(w, r, "campaign_id")
+	if !ok {
+		return
+	}
 	active := ""
 	if t := s.m.ActiveTask(); t != nil {
 		active = t.ID
 	}
 	list := s.m.List()
+	if campaignID != nil {
+		filtered := make([]*Task, 0, len(list))
+		for _, t := range list {
+			cid := t.lifecycleSnapshot().CampaignID
+			if cid != nil && *cid == *campaignID {
+				filtered = append(filtered, t)
+			}
+		}
+		list = filtered
+	}
 	metrics, _ := s.m.PG().TaskListMetricsAll()
 	archiveBlockers, _ := s.m.PG().TaskArchiveBlockers()
 	dtos := make([]TaskDTO, 0, len(list))
@@ -1587,14 +1603,29 @@ type createTaskReq struct {
 	PlanHeartbeatSeconds int      `json:"plan_heartbeat_seconds"`      // planner 心跳触发间隔(秒);0/省略=默认600(10min);下限=默认=600,低于自动抬到600
 	SeedFirstIntent      *bool    `json:"seed_first_intent,omitempty"` // 创建时直接下发一条种子意图(内容=描述+目标),让 worker 免等首轮 planner 直接开跑;省略/null=默认关闭,走标准先规划再执行。显式传 true 才开(CTF 常一 work 解决时可省掉开跑前的 planner 轮)。
 	CoverageEnabled      *bool    `json:"coverage_enabled,omitempty"`  // 资产覆盖度功能;省略/null=默认开(true)。false=关闭覆盖度计算/展示/自动累积范围+隐藏 add_task_scope/list_untested_assets。company 关联不受影响。
+	// Campaign / engagement mode options (gated by campaign_enabled flag).
+	EngagementMode     string              `json:"engagement_mode,omitempty"`
+	CampaignID         *int64              `json:"campaign_id,omitempty"`
+	CampaignTaskBudget *db.TaskBudgetPatch `json:"campaign_task_budget,omitempty"`
+	CampaignStagnation *db.StagnationPatch `json:"campaign_stagnation,omitempty"`
 	// InterceptRules 任务级资产拦截/允许规则(创建时录入,存 task_intercept_rules,不进全局表)。
 	InterceptRules []taskInterceptRuleReq `json:"intercept_rules,omitempty"`
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxCreateTaskBodyBytes)
 	var req createTaskReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "request body too large")
+			return
+		}
 		writeErr(w, 400, "bad json: "+err.Error())
+		return
+	}
+	if err := s.validateCreateTaskCampaignFields(&req); err != nil {
+		writeCampaignDBErr(w, err)
 		return
 	}
 	if strings.TrimSpace(req.Description) == "" {
@@ -1644,8 +1675,12 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
 		TimeoutSeconds: req.TimeoutSeconds, PlanHeartbeatSeconds: req.PlanHeartbeatSeconds,
-		CoverageEnabled: req.CoverageEnabled,
-		InterceptRules:  interceptRules,
+		CoverageEnabled:    req.CoverageEnabled,
+		EngagementMode:     strings.TrimSpace(req.EngagementMode),
+		CampaignID:         req.CampaignID,
+		TaskBudgetOverride: req.CampaignTaskBudget,
+		StagnationOverride: req.CampaignStagnation,
+		InterceptRules:     interceptRules,
 	})
 	if err != nil {
 		if errors.Is(err, db.ErrTaskCategoryInvalid) || errors.Is(err, db.ErrTaskCategoryNotFound) {
@@ -1654,6 +1689,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, db.ErrTaskCompanyIDsInvalid) || errors.Is(err, db.ErrTaskCompanyNotFound) {
 			writeErr(w, 400, errCreateTaskCompanyInvalid)
+			return
+		}
+		if errors.Is(err, db.ErrValidation) || errors.Is(err, db.ErrNotFound) || errors.Is(err, db.ErrConflict) {
+			writeCampaignDBErr(w, err)
 			return
 		}
 		writeErr(w, 500, err.Error())

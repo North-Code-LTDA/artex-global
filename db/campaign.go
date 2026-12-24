@@ -2290,33 +2290,11 @@ WHERE campaign_id = $1`, id).Scan(&clockStartedAt, &tokensReserved, &tokensConsu
 	if clockStartedAt.Valid {
 		t := clockStartedAt.Time.UTC()
 		usage.ClockStartedAt = &t
-		elapsed := int64(now.Sub(t).Seconds())
-		if elapsed < 0 {
-			elapsed = 0
-		}
-		usage.TimeElapsedSeconds = elapsed
+		usage.TimeElapsedSeconds = ElapsedSeconds(usage.ClockStartedAt, nil, nil, now)
 	}
-	if c.Budget.TimeSeconds > 0 {
-		rem := c.Budget.TimeSeconds - usage.TimeElapsedSeconds
-		if rem < 0 {
-			rem = 0
-		}
-		usage.TimeRemainingSeconds = &rem
-	}
-	if c.Budget.MaxTokens > 0 {
-		rem := c.Budget.MaxTokens - (usage.TokensConsumed + usage.TokensReserved)
-		if rem < 0 {
-			rem = 0
-		}
-		usage.TokensRemaining = &rem
-	}
-	if c.Budget.MaxCostUSD > 0 {
-		rem := c.Budget.MaxCostUSD - (usage.CostConsumed + usage.CostReserved)
-		if rem < 0 {
-			rem = 0
-		}
-		usage.CostRemaining = &rem
-	}
+	usage.TimeRemainingSeconds = RemainingInt64(c.Budget.TimeSeconds, usage.TimeElapsedSeconds)
+	usage.TokensRemaining = RemainingInt64(c.Budget.MaxTokens, usage.TokensConsumed+usage.TokensReserved)
+	usage.CostRemaining = RemainingFloat64(c.Budget.MaxCostUSD, usage.CostConsumed+usage.CostReserved)
 
 	// Best-effort soft request approximation derived from egress-capable tool invocations.
 	reqApproxByTask := map[int64]int64{}
@@ -2325,8 +2303,7 @@ SELECT tu.task_id, COUNT(*)
 FROM tool_usage tu
 JOIN tasks t ON t.id = tu.task_id
 WHERE t.campaign_id = $1 AND t.deleted_at IS NULL
-  AND (LOWER(tu.tool_key) IN ('bash', 'webfetch', 'web_fetch', 'web_search', 'websearch', 'http_request')
-       OR LOWER(tu.tool_key) LIKE 'mcp%')
+  AND `+egressToolUsageFilter+`
 GROUP BY tu.task_id`, id)
 	if err != nil {
 		return nil, err
@@ -2385,25 +2362,21 @@ ORDER BY t.id DESC`, id)
 		if firstRunAt.Valid {
 			ft := firstRunAt.Time.UTC()
 			tu.FirstRunAt = &ft
-			endRef := now
-			if stoppedAt.Valid {
-				endRef = stoppedAt.Time.UTC()
-			} else if completedAt.Valid {
-				endRef = completedAt.Time.UTC()
-			}
-			elapsed := int64(endRef.Sub(ft).Seconds())
-			if elapsed < 0 {
-				elapsed = 0
-			}
-			tu.TimeElapsedSeconds = elapsed
 		}
-		if lastProgressAt.Valid {
-			lp := lastProgressAt.Time.UTC()
-			tu.LastProgressAt = &lp
-		}
+		var stoppedPtr, completedPtr *time.Time
 		if stoppedAt.Valid {
 			st := stoppedAt.Time.UTC()
 			tu.StoppedAt = &st
+			stoppedPtr = &st
+		}
+		if completedAt.Valid {
+			ct := completedAt.Time.UTC()
+			completedPtr = &ct
+		}
+		tu.TimeElapsedSeconds = ElapsedSeconds(tu.FirstRunAt, stoppedPtr, completedPtr, now)
+		if lastProgressAt.Valid {
+			lp := lastProgressAt.Time.UTC()
+			tu.LastProgressAt = &lp
 		}
 		if len(effBudgetRaw) > 0 {
 			var tb TaskBudget
@@ -2411,27 +2384,9 @@ ORDER BY t.id DESC`, id)
 				return nil, fmt.Errorf("decode task %d effective_budget: %w", tu.TaskID, err)
 			}
 			tu.EffectiveBudget = &tb
-			if tb.TimeSeconds > 0 {
-				rem := tb.TimeSeconds - tu.TimeElapsedSeconds
-				if rem < 0 {
-					rem = 0
-				}
-				tu.TimeRemainingSeconds = &rem
-			}
-			if tb.MaxTokens > 0 {
-				rem := tb.MaxTokens - (tu.TokensConsumed + tu.TokensReserved)
-				if rem < 0 {
-					rem = 0
-				}
-				tu.TokensRemaining = &rem
-			}
-			if tb.MaxCostUSD > 0 {
-				rem := tb.MaxCostUSD - (tu.CostConsumed + tu.CostReserved)
-				if rem < 0 {
-					rem = 0
-				}
-				tu.CostRemaining = &rem
-			}
+			tu.TimeRemainingSeconds = RemainingInt64(tb.TimeSeconds, tu.TimeElapsedSeconds)
+			tu.TokensRemaining = RemainingInt64(tb.MaxTokens, tu.TokensConsumed+tu.TokensReserved)
+			tu.CostRemaining = RemainingFloat64(tb.MaxCostUSD, tu.CostConsumed+tu.CostReserved)
 		}
 		if len(effStagnationRaw) > 0 {
 			var sg Stagnation

@@ -905,6 +905,33 @@ func (m *Manager) UpdateTaskMetadata(taskID string, patch pgdb.TaskPatch) (*Task
 	return task, nil
 }
 
+// UpdateTaskEngagementPreStart applies a pre-start engagement_mode, campaign_id,
+// and bounty override update atomically in PostgreSQL and mirrors the committed
+// mode/campaign_id onto the live task handle.
+func (m *Manager) UpdateTaskEngagementPreStart(taskID string, patch pgdb.TaskEngagementPatch) (*Task, error) {
+	m.taskStateMu.Lock()
+	defer m.taskStateMu.Unlock()
+	id, err := strconv.ParseInt(taskID, 10, 64)
+	if err != nil || id <= 0 {
+		return nil, &pgdb.NotFoundError{Message: "task not found"}
+	}
+	updated, err := m.pg.UpdateTaskEngagementPreStart(id, patch)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	task := m.tasks[taskID]
+	m.mu.RUnlock()
+	if task == nil {
+		return taskFromPG(updated, m.pg.Exploration(updated.ExplorationID), m.interceptor), nil
+	}
+	task.updateLifecycle(func(state *taskLifecycleState) {
+		state.EngagementMode = updated.EngagementMode
+		state.CampaignID = cloneInt64Ptr(updated.CampaignID)
+	})
+	return task, nil
+}
+
 // CreateTask creates a task + its exploration and makes it active.
 // timeoutSeconds is the task-level wall-clock budget (0 = 不限时).
 func (m *Manager) CreateTask(description, goal string, llmProfileID *int64, timeoutSeconds, planHeartbeatSeconds int) (*Task, error) {
