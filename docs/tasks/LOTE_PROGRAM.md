@@ -26,6 +26,6 @@
 - Não tocar Tailscale `:8443 -> 127.0.0.1:49374`; não remover `artex_pgdata`.
 
 ## Estado de execução
-- [ ] P0 — Fundação de campanha (P0a backend/API/engine/prompts + P0b UI) + deploy
-- [ ] P1 — Guard determinístico de RoE/escopo/rate limit + deploy
-- [ ] P2 — Memória de Programa + fingerprint/dedup + ledger de submissões + deploy
+- [x] P0 — Fundação de campanha (P0a backend/API/engine/prompts + P0b UI) + deploy — concluído em 2026-12-24 (tag `sha-754124a488a4`; ver `docs/tasks/p0-fundacao-campanha/SUMMARY.md`)
+- [ ] P1 — Guard determinístico de RoE/escopo/rate limit + deploy — não iniciado: `agy-run` atingiu quota dos modelos (RESOURCE_EXHAUSTED); retomar quando disponível
+- [ ] P2 — Memória de Programa + fingerprint/dedup + ledger de submissões + deploy — não iniciado (bloqueado atrás de P1/bloqueio operacional do agy-run)

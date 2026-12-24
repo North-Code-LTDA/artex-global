@@ -195,9 +195,11 @@
   time window, OPSEC, limpeza, relatório. Reaproveita P0–P3.
 
 ## Primeira tarefa
-- **Lote 1 aprovado para execução autônoma (2026-12-24):** P0 → P1 → P2 em sequência,
-  sem gate intermediário (detalhes/estado em `docs/tasks/LOTE_PROGRAM.md`). P0 iniciado
-  na branch `feat/p0-fundacao-campanha` com SPEC/PLAN v2 já aprovados e incorporados.
+- **Lote 1 em execução (2026-12-24):** P0 concluído, testado e deployado em `/opt/artex`
+  com a imagem `ghcr.io/north-code-ltda/artex-global:sha-754124a488a4` (commits
+  `59efa42`..`754124a`; ver `docs/tasks/p0-fundacao-campanha/SUMMARY.md`). P1/P2 ainda não
+  iniciados: `agy-run` retornou quota esgotada (RESOURCE_EXHAUSTED) nos modelos Gemini.
+  Programação/estado em `docs/tasks/LOTE_PROGRAM.md`.
   - Intake e mapa em `PROJECT_CONTEXT.md`; contexto em
     `docs/context/2026-12-24-handoff-bugbounty.md`.
   - Baseline em `docs/tasks/p0-fundacao-campanha/BASELINE.md`: Go build/vet/test sem DB

@@ -1,8 +1,9 @@
 # Plano técnico — p0-fundacao-campanha (v2)
 
 > Revisão v2 — 2026-12-24 — alinhada à SPEC v2 e aos ajustes do gate.
-> Status: **aprovada** (gate condicionado aos 9 ajustes, já incorporados). Execução
-> autônoma do Lote 1: P0 → P1 → P2 (`docs/tasks/LOTE_PROGRAM.md`).
+> Status: **aprovada e P0 concluído** em 2026-12-24 (T1–T13 executados; deploy em
+> `/opt/artex` tag `sha-754124a488a4`; ver `SUMMARY.md`). Lote 1 segue para P1 → P2
+> (`docs/tasks/LOTE_PROGRAM.md`).
 > Objetivo de conclusão: P0a (backend/API/engine/prompts) + P0b (UI mínima) + deploy
 > incremental validado em `/opt/artex`, com selfupdate/upstream neutralizados.
 
