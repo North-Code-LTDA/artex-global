@@ -180,7 +180,8 @@
       "tasks": "任务",
       "tools": "工具",
       "traffic": "流量",
-      "workspace": "工作空间"
+      "workspace": "工作空间",
+      "campaigns": "活动"
     }
   },
   "notFound": {
@@ -985,7 +986,10 @@
       "placeholder": "留空则使用内置默认提示词",
       "previewBtn": "预览渲染",
       "saveVersion": "保存为新版本",
-      "resetDefault": "恢复默认"
+      "resetDefault": "恢复默认",
+      "modeLabel": "提示词模式",
+      "modePentest": "渗透测试",
+      "modeBounty": "漏洞赏金"
     },
     "preview": {
       "title": "渲染预览",
@@ -2737,7 +2741,19 @@
       "validateRequired": "请填写描述与目标",
       "validateSourceLimit": "最多关联 {max} 个来源任务",
       "createdToast": "任务已创建",
-      "createFailed": "创建失败：{msg}"
+      "createFailed": "创建失败：{msg}",
+      "modeLabel": "参与模式",
+      "modePentest": "渗透测试(默认)",
+      "modeBounty": "漏洞赏金",
+      "modeRedTeam": "红队(实验 — 即将推出)",
+      "campaignLabel": "活动",
+      "campaignPlaceholder": "选择活动…",
+      "budgetTime": "任务时间上限(秒)",
+      "budgetTokens": "任务 Token 上限",
+      "budgetCost": "任务成本上限(USD)",
+      "stagnationEnabled": "启用停滞覆盖",
+      "stagnationWindow": "停滞窗口(秒)",
+      "campaignsUnavailable": "请在设置中启用活动功能。"
     }
   },
   "chatSendMode": {
@@ -3230,6 +3246,12 @@
       "title": "显示语言",
       "desc": "界面文字以及智能体撰写的报告、摘要和对话回复所使用的语言。选择后立即生效，无需另行保存。界面语言只保存在当前浏览器中，更换浏览器或清除网站数据后需要重新选择。智能体输出语言保存在服务器上，从任何浏览器访问都会生效。",
       "label": "语言"
+    },
+    "campaignEnabled": {
+      "title": "活动 / 漏洞赏金",
+      "desc": "启用项目、策略、活动和赏金模式。默认关闭。",
+      "on": "已开启",
+      "off": "已关闭"
     }
   },
   "llmPage": {
@@ -3854,5 +3876,55 @@
     "evidence": "证据",
     "rootCause": "根因分析",
     "remediation": "修复建议"
+  },
+  "campaignsPage": {
+    "title": "活动",
+    "subtitle": "项目、策略与持续漏洞赏金活动。",
+    "refresh": "刷新",
+    "disabledTitle": "活动功能已关闭",
+    "disabledDesc": "请在系统 → 设置中启用活动功能。",
+    "programs": "项目",
+    "programsDesc": "项目关联现有公司并复用其范围/资产。",
+    "policies": "策略",
+    "policiesDesc": "策略排除项与交战规则（P0 仅作指引）。",
+    "campaigns": "活动",
+    "campaignsDesc": "共享硬预算池、默认值与停滞停止。",
+    "companyPlaceholder": "选择公司…",
+    "programPlaceholder": "选择项目…",
+    "policyPlaceholder": "选择策略…",
+    "company": "公司",
+    "name": "名称",
+    "description": "描述",
+    "policyName": "策略名称",
+    "timezone": "时区(IANA)",
+    "exclusionsPlaceholder": "排除项(每行 type:value)",
+    "methodsPlaceholder": "允许的方法(逗号分隔)",
+    "knownPlaceholder": "已知问题(每行 title|disposition)",
+    "accountsPlaceholder": "测试账号(每行 label|identifier|role|notes)",
+    "createProgram": "创建项目",
+    "createPolicy": "创建策略",
+    "createCampaign": "创建活动",
+    "budgetTime": "活动时间预算(秒)",
+    "budgetTokens": "活动 Token 预算",
+    "budgetCost": "活动成本预算(USD)",
+    "priceInput": "输入 USD / 1M tokens",
+    "priceOutput": "输出 USD / 1M tokens",
+    "taskTime": "默认任务时间(秒)",
+    "taskTokens": "默认任务 Token",
+    "taskCost": "默认任务成本(USD)",
+    "stagnationEnabled": "启用停滞停止",
+    "stagnationWindow": "停滞窗口(秒)",
+    "archive": "归档",
+    "activate": "启用",
+    "required": "缺少必填项",
+    "saved": "已保存",
+    "deleted": "已删除",
+    "confirmDelete": "确认删除？",
+    "unnamed": "未命名",
+    "companyId": "公司",
+    "exclusionsCount": "{count} 个排除项",
+    "budgetSummary": "时间 {time}秒 · Token {tokens} · 成本 ${cost}",
+    "usageSummary": "已用 Token {tokensUsed} / 预留 {tokensReserved}",
+    "budgetRequired": "至少一个活动硬预算必须大于 0。"
   }
 }

@@ -180,7 +180,8 @@
       "tasks": "タスク",
       "tools": "ツール",
       "traffic": "トラフィック",
-      "workspace": "ワークスペース"
+      "workspace": "ワークスペース",
+      "campaigns": "キャンペーン"
     }
   },
   "notFound": {
@@ -985,7 +986,10 @@
       "placeholder": "空のままにすると、組み込みの既定プロンプトを使用します",
       "previewBtn": "レンダリングをプレビュー",
       "saveVersion": "新しいバージョンとして保存",
-      "resetDefault": "既定値に戻す"
+      "resetDefault": "既定値に戻す",
+      "modeLabel": "プロンプトモード",
+      "modePentest": "ペンテスト",
+      "modeBounty": "バグバウンティ"
     },
     "preview": {
       "title": "レンダリングのプレビュー",
@@ -2737,7 +2741,19 @@
       "validateRequired": "説明とターゲットを入力してください",
       "validateSourceLimit": "ソースタスクは最大 {max} 件まで関連付けできます",
       "createdToast": "タスクを作成しました",
-      "createFailed": "作成に失敗しました: {msg}"
+      "createFailed": "作成に失敗しました: {msg}",
+      "modeLabel": "エンゲージメントモード",
+      "modePentest": "ペンテスト(既定)",
+      "modeBounty": "バグバウンティ",
+      "modeRedTeam": "レッドチーム(実験 — 近日公開)",
+      "campaignLabel": "キャンペーン",
+      "campaignPlaceholder": "キャンペーンを選択…",
+      "budgetTime": "タスク時間上限(秒)",
+      "budgetTokens": "タスクトークン上限",
+      "budgetCost": "タスク費用上限(USD)",
+      "stagnationEnabled": "停滞上書きを有効化",
+      "stagnationWindow": "停滞ウィンドウ(秒)",
+      "campaignsUnavailable": "設定でキャンペーンを有効にしてください。"
     }
   },
   "chatSendMode": {
@@ -3230,6 +3246,12 @@
       "title": "表示言語",
       "desc": "画面の文言と、エージェントが書くレポート・要約・会話応答の言語です。選択すると即座に反映され、別途保存する必要はありません。画面の文言の言語はこのブラウザにのみ保存されるため、ブラウザを変更したりサイトデータを消去したりした場合は選び直す必要があります。エージェントの出力言語はサーバーに保存されるため、別のブラウザからアクセスしてもそのまま適用されます。",
       "label": "言語"
+    },
+    "campaignEnabled": {
+      "title": "キャンペーン / バグバウンティ",
+      "desc": "プログラム・ポリシー・キャンペーンとバウンティモードを有効化します。既定は無効。",
+      "on": "有効",
+      "off": "無効"
     }
   },
   "llmPage": {
@@ -3854,5 +3876,55 @@
     "evidence": "証拠",
     "rootCause": "根本原因分析",
     "remediation": "修正の推奨事項"
+  },
+  "campaignsPage": {
+    "title": "キャンペーン",
+    "subtitle": "プログラム、ポリシー、継続的なバグバウンティキャンペーン。",
+    "refresh": "更新",
+    "disabledTitle": "キャンペーンは無効です",
+    "disabledDesc": "システム → 設定でキャンペーン機能を有効にしてください。",
+    "programs": "プログラム",
+    "programsDesc": "プログラムは既存の企業に紐づき、範囲/資産を再利用します。",
+    "policies": "ポリシー",
+    "policiesDesc": "除外と交戦規則（P0 ではガイダンスのみ）。",
+    "campaigns": "キャンペーン",
+    "campaignsDesc": "共有ハード予算プール、既定値、停滞停止。",
+    "companyPlaceholder": "企業を選択…",
+    "programPlaceholder": "プログラムを選択…",
+    "policyPlaceholder": "ポリシーを選択…",
+    "company": "企業",
+    "name": "名前",
+    "description": "説明",
+    "policyName": "ポリシー名",
+    "timezone": "タイムゾーン(IANA)",
+    "exclusionsPlaceholder": "除外（1行に type:value）",
+    "methodsPlaceholder": "許可メソッド（カンマ区切り）",
+    "knownPlaceholder": "既知の問題（1行に title|disposition）",
+    "accountsPlaceholder": "テストアカウント（1行に label|identifier|role|notes）",
+    "createProgram": "プログラム作成",
+    "createPolicy": "ポリシー作成",
+    "createCampaign": "キャンペーン作成",
+    "budgetTime": "キャンペーン時間予算(秒)",
+    "budgetTokens": "キャンペーントークン予算",
+    "budgetCost": "キャンペーン費用予算(USD)",
+    "priceInput": "入力 USD / 1M tokens",
+    "priceOutput": "出力 USD / 1M tokens",
+    "taskTime": "既定のタスク時間(秒)",
+    "taskTokens": "既定のタスクトークン",
+    "taskCost": "既定のタスク費用(USD)",
+    "stagnationEnabled": "停滞停止を有効化",
+    "stagnationWindow": "停滞ウィンドウ(秒)",
+    "archive": "アーカイブ",
+    "activate": "有効化",
+    "required": "必須項目がありません",
+    "saved": "保存しました",
+    "deleted": "削除しました",
+    "confirmDelete": "削除しますか？",
+    "unnamed": "無名",
+    "companyId": "企業",
+    "exclusionsCount": "除外 {count} 件",
+    "budgetSummary": "時間 {time}秒 · トークン {tokens} · 費用 ${cost}",
+    "usageSummary": "使用トークン {tokensUsed} / 予約 {tokensReserved}",
+    "budgetRequired": "少なくとも1つのハード予算を0より大きくしてください。"
   }
 }

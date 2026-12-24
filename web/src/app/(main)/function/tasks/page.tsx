@@ -3163,6 +3163,15 @@ function CreateTaskSheet({
   const [seedFirstIntent, setSeedFirstIntent] = React.useState(false); // 创建时下发种子意图,worker 免等首轮 planner 直接开跑;默认关闭,走标准先规划再执行
   const [coverageEnabled, setCoverageEnabled] = React.useState(true); // 资产覆盖度功能;默认开。关闭=不计算/展示覆盖度、不累积范围、隐藏范围类工具(company 关联不受影响)
   const [interceptRules, setInterceptRules] = React.useState<AssetInterceptRuleInput[]>([]); // 任务级资产拦截规则(仅本任务生效,不进全局表)
+  const [campaignEnabled, setCampaignEnabled] = React.useState(false);
+  const [engagementMode, setEngagementMode] = React.useState<"pentest" | "bounty" | "redteam">("pentest");
+  const [campaigns, setCampaigns] = React.useState<{ id: number; name: string; program_id: number }[]>([]);
+  const [campaignID, setCampaignID] = React.useState("");
+  const [campaignBudgetTime, setCampaignBudgetTime] = React.useState("");
+  const [campaignBudgetTokens, setCampaignBudgetTokens] = React.useState("");
+  const [campaignBudgetCost, setCampaignBudgetCost] = React.useState("");
+  const [campaignStagEnabled, setCampaignStagEnabled] = React.useState(false);
+  const [campaignStagWindow, setCampaignStagWindow] = React.useState("1800");
   // 方式1 文件上传:建任务前把文件暂存到 drafts/<draftId>/uploads/,拿回绝对路径追加进描述。
   const [uploading, setUploading] = React.useState(false);
   const [uploadCount, setUploadCount] = React.useState(0);
@@ -3180,6 +3189,19 @@ function CreateTaskSheet({
       .companies()
       .then(setCompanies)
       .catch(() => setCompanies([]));
+    api
+      .settings()
+      .then((st) => {
+        const on = !!st.campaign_enabled;
+        setCampaignEnabled(on);
+        if (on) {
+          api
+            .campaigns()
+            .then((r) => setCampaigns(r.campaigns ?? []))
+            .catch(() => setCampaigns([]));
+        }
+      })
+      .catch(() => setCampaignEnabled(false));
   }, []);
 
   // pickFiles uploads the chosen files into this draft's staging dir and appends their
@@ -3217,6 +3239,15 @@ function CreateTaskSheet({
     try {
       const timeoutSec = Math.max(0, Math.floor(Number(timeoutMin) || 0)) * 60;
       const heartbeatSec = Math.max(10, Math.floor(Number(heartbeatMin) || 10)) * 60; // 下限 10min，与后端归一一致
+      if (engagementMode === "bounty" && !campaignID) {
+        toast.error(t("create.campaignsUnavailable"));
+        return;
+      }
+      const campaignTaskBudget: { time_seconds?: number; max_tokens?: number; max_cost_usd?: number } = {};
+      if (Number(campaignBudgetTime) > 0) campaignTaskBudget.time_seconds = Math.floor(Number(campaignBudgetTime));
+      if (Number(campaignBudgetTokens) > 0) campaignTaskBudget.max_tokens = Math.floor(Number(campaignBudgetTokens));
+      if (Number(campaignBudgetCost) > 0) campaignTaskBudget.max_cost_usd = Number(campaignBudgetCost);
+      const hasBudget = Object.keys(campaignTaskBudget).length > 0;
       await api.createTask({
         name: name.trim(),
         categoryId: categoryID,
@@ -3232,6 +3263,17 @@ function CreateTaskSheet({
         interceptRules: interceptRules
           .map((r) => ({ ...r, pattern: r.pattern.trim() }))
           .filter((r) => r.pattern !== ""),
+        engagementMode,
+        ...(engagementMode === "bounty" ? { campaignId: Number(campaignID) } : {}),
+        ...(engagementMode === "bounty" && hasBudget ? { campaignTaskBudget } : {}),
+        ...(engagementMode === "bounty"
+          ? {
+              campaignStagnation: {
+                enabled: campaignStagEnabled,
+                window_seconds: campaignStagEnabled ? Math.max(1, Math.floor(Number(campaignStagWindow) || 0)) : 0,
+              },
+            }
+          : {}),
       });
       toast.success(t("create.createdToast"));
       setName("");
@@ -3247,6 +3289,13 @@ function CreateTaskSheet({
       setSeedFirstIntent(false);
       setCoverageEnabled(true);
       setInterceptRules([]);
+      setEngagementMode("pentest");
+      setCampaignID("");
+      setCampaignBudgetTime("");
+      setCampaignBudgetTokens("");
+      setCampaignBudgetCost("");
+      setCampaignStagEnabled(false);
+      setCampaignStagWindow("1800");
       setUploadCount(0);
       draftIdRef.current = "";
       setOpen(false);
@@ -3394,6 +3443,85 @@ function CreateTaskSheet({
               />
               <FieldDescription>{t("create.llmHint")}</FieldDescription>
             </Field>
+
+            {campaignEnabled && (
+              <div className="grid gap-3 rounded-md border p-3">
+                <div className="grid gap-2">
+                  <Label htmlFor="engagement-mode">{t("create.modeLabel")}</Label>
+                  <select
+                    id="engagement-mode"
+                    className="border-input bg-background h-9 rounded-md border px-2 text-sm"
+                    value={engagementMode}
+                    onChange={(e) => setEngagementMode(e.target.value as "pentest" | "bounty" | "redteam")}
+                  >
+                    <option value="pentest">{t("create.modePentest")}</option>
+                    <option value="bounty">{t("create.modeBounty")}</option>
+                    <option value="redteam" disabled>
+                      {t("create.modeRedTeam")}
+                    </option>
+                  </select>
+                </div>
+                {engagementMode === "bounty" && (
+                  <>
+                    <div className="grid gap-2">
+                      <Label htmlFor="campaign-select">{t("create.campaignLabel")}</Label>
+                      <select
+                        id="campaign-select"
+                        className="border-input bg-background h-9 rounded-md border px-2 text-sm"
+                        value={campaignID}
+                        onChange={(e) => setCampaignID(e.target.value)}
+                      >
+                        <option value="">{t("create.campaignPlaceholder")}</option>
+                        {campaigns.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            #{c.id} {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="grid gap-2 md:grid-cols-3">
+                      <Input
+                        type="number"
+                        min={0}
+                        placeholder={t("create.budgetTime")}
+                        value={campaignBudgetTime}
+                        onChange={(e) => setCampaignBudgetTime(e.target.value)}
+                      />
+                      <Input
+                        type="number"
+                        min={0}
+                        placeholder={t("create.budgetTokens")}
+                        value={campaignBudgetTokens}
+                        onChange={(e) => setCampaignBudgetTokens(e.target.value)}
+                      />
+                      <Input
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        placeholder={t("create.budgetCost")}
+                        value={campaignBudgetCost}
+                        onChange={(e) => setCampaignBudgetCost(e.target.value)}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="flex items-center gap-2 text-sm">
+                        <Checkbox checked={campaignStagEnabled} onCheckedChange={(v) => setCampaignStagEnabled(!!v)} />
+                        {t("create.stagnationEnabled")}
+                      </label>
+                      <Input
+                        type="number"
+                        min={1}
+                        className="w-40"
+                        placeholder={t("create.stagnationWindow")}
+                        value={campaignStagWindow}
+                        disabled={!campaignStagEnabled}
+                        onChange={(e) => setCampaignStagWindow(e.target.value)}
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
 
             {/* 高级参数默认折叠:超时/心跳/首个意图,展开才占空间,常用路径保持清爽。 */}
             <Collapsible>

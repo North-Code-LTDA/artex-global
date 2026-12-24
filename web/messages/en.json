@@ -180,7 +180,8 @@
       "tasks": "Tasks",
       "tools": "Tools",
       "traffic": "Traffic",
-      "workspace": "Workspace"
+      "workspace": "Workspace",
+      "campaigns": "Campaigns"
     }
   },
   "notFound": {
@@ -985,7 +986,10 @@
       "placeholder": "Leave blank to use the built-in default prompt",
       "previewBtn": "Preview render",
       "saveVersion": "Save as new version",
-      "resetDefault": "Restore default"
+      "resetDefault": "Restore default",
+      "modeLabel": "Prompt mode",
+      "modePentest": "Pentest",
+      "modeBounty": "Bug Bounty"
     },
     "preview": {
       "title": "Preview render",
@@ -2737,7 +2741,19 @@
       "validateRequired": "Enter a description and goal",
       "validateSourceLimit": "You can link up to {max} source tasks",
       "createdToast": "Task created",
-      "createFailed": "Creation failed: {msg}"
+      "createFailed": "Creation failed: {msg}",
+      "modeLabel": "Engagement mode",
+      "modePentest": "Pentest (default)",
+      "modeBounty": "Bug Bounty",
+      "modeRedTeam": "Red Team (experimental — coming soon)",
+      "campaignLabel": "Campaign",
+      "campaignPlaceholder": "Select campaign…",
+      "budgetTime": "Task time cap (s)",
+      "budgetTokens": "Task token cap",
+      "budgetCost": "Task cost cap (USD)",
+      "stagnationEnabled": "Enable stagnation override",
+      "stagnationWindow": "Stagnation window (s)",
+      "campaignsUnavailable": "Enable campaigns in Settings to use Bug Bounty mode."
     }
   },
   "chatSendMode": {
@@ -3230,6 +3246,12 @@
       "title": "Display language",
       "desc": "The language of on-screen text and of the reports, summaries and chat replies the agents write. It takes effect immediately with no need to save. The on-screen language is stored in this browser only, so you will need to pick it again if you switch browsers or clear site data. The agent output language is stored on the server and applies from any browser.",
       "label": "Language"
+    },
+    "campaignEnabled": {
+      "title": "Campaigns / Bug bounty",
+      "desc": "Enables programs, policies, campaigns and bounty engagement mode. Default: off.",
+      "on": "Enabled",
+      "off": "Disabled"
     }
   },
   "llmPage": {
@@ -3854,5 +3876,55 @@
     "evidence": "Evidence",
     "rootCause": "Root Cause Analysis",
     "remediation": "Remediation"
+  },
+  "campaignsPage": {
+    "title": "Campaigns",
+    "subtitle": "Programs, policies and continuous bug-bounty campaigns.",
+    "refresh": "Refresh",
+    "disabledTitle": "Campaigns disabled",
+    "disabledDesc": "Enable campaign features in System → Settings to manage programs, policies and campaigns.",
+    "programs": "Programs",
+    "programsDesc": "Programs are linked to an existing Company and reuse its scope/assets.",
+    "policies": "Policies",
+    "policiesDesc": "Policy exclusions and rules of engagement (guidance only in P0).",
+    "campaigns": "Campaigns",
+    "campaignsDesc": "Shared hard budget pool, defaults and stagnation for bounty tasks.",
+    "companyPlaceholder": "Select company…",
+    "programPlaceholder": "Select program…",
+    "policyPlaceholder": "Select policy…",
+    "company": "Company",
+    "name": "Name",
+    "description": "Description",
+    "policyName": "Policy name",
+    "timezone": "Timezone (IANA)",
+    "exclusionsPlaceholder": "Exclusions (one per line: type:value)",
+    "methodsPlaceholder": "Allowed methods (comma-separated)",
+    "knownPlaceholder": "Known issues (one per line: title|disposition)",
+    "accountsPlaceholder": "Test accounts (one per line: label|identifier|role|notes)",
+    "createProgram": "Create program",
+    "createPolicy": "Create policy",
+    "createCampaign": "Create campaign",
+    "budgetTime": "Campaign time budget (seconds)",
+    "budgetTokens": "Campaign token budget",
+    "budgetCost": "Campaign cost budget (USD)",
+    "priceInput": "Input USD / 1M tokens",
+    "priceOutput": "Output USD / 1M tokens",
+    "taskTime": "Default task time (s)",
+    "taskTokens": "Default task tokens",
+    "taskCost": "Default task cost (USD)",
+    "stagnationEnabled": "Enable stagnation stop",
+    "stagnationWindow": "Stagnation window (seconds)",
+    "archive": "Archive",
+    "activate": "Activate",
+    "required": "Required fields are missing",
+    "saved": "Saved",
+    "deleted": "Deleted",
+    "confirmDelete": "Delete this item?",
+    "unnamed": "Unnamed",
+    "companyId": "Company",
+    "exclusionsCount": "{count} exclusions",
+    "budgetSummary": "time {time}s · tokens {tokens} · cost ${cost}",
+    "usageSummary": "tokens used {tokensUsed} / reserved {tokensReserved}",
+    "budgetRequired": "At least one campaign hard budget must be greater than zero (time, tokens or cost)."
   }
 }

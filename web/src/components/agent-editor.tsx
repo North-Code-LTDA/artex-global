@@ -72,6 +72,8 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   const [diffVer, setDiffVer] = React.useState<PromptVersion | null>(null);
 
   const [prompt, setPrompt] = React.useState("");
+  const [promptMode, setPromptMode] = React.useState<"pentest" | "bounty">("pentest");
+  const hasBountyPrompt = agentKey === "goals" || agentKey === "planner" || agentKey === "worker";
   const [mcpVisible, setMcpVisible] = React.useState<number[]>([]);
   const [skillVisible, setSkillVisible] = React.useState<string[]>([]);
   const [preview, setPreview] = React.useState("");
@@ -132,6 +134,15 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
         setPrompt(d.prompt ?? "");
         setVariables(d.variables ?? []);
         setVersions(d.versions ?? []);
+        if (promptMode === "bounty" && (agentKey === "goals" || agentKey === "planner" || agentKey === "worker")) {
+          api
+            .agentPromptVersions(agentKey, "bounty")
+            .then((vs) => {
+              setVersions(vs);
+              setPrompt(vs[0]?.template_text ?? "");
+            })
+            .catch(() => undefined);
+        }
         setMcpVisible(d.visibility?.mcp ?? []);
         setSkillVisible(d.visibility?.skill ?? []);
         setMaxTurns(String(d.agent?.max_turns ?? 0));
@@ -152,14 +163,14 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       })
       .catch(() => setDetail(null))
       .finally(() => setLoaded(true));
-  }, [agentKey]);
+  }, [agentKey, promptMode]);
   React.useEffect(() => {
     reload();
   }, [reload]);
 
   async function doPreview() {
     try {
-      const r = await api.previewAgentPrompt(agentKey, prompt);
+      const r = await api.previewAgentPrompt(agentKey, prompt, undefined, promptMode);
       setPreview(r.error ? tr("preview.renderError", { error: r.error }) : r.rendered);
     } catch (e) {
       setPreview(tr("preview.failed", { error: (e as Error).message }));
@@ -167,7 +178,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   }
   async function savePrompt() {
     try {
-      const r = await api.saveAgentPrompt(agentKey, prompt);
+      const r = await api.saveAgentPrompt(agentKey, prompt, "", promptMode);
       toast.success(tr("toast.savedVersion", { version: r.version }));
       reload();
       onSaved?.();
@@ -177,7 +188,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   }
   async function resetPrompt() {
     try {
-      const r = await api.resetAgentPrompt(agentKey);
+      const r = await api.resetAgentPrompt(agentKey, promptMode);
       toast.success(tr("toast.resetToDefaultVersion", { version: r.version }));
       reload();
     } catch (e) {
@@ -454,6 +465,23 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
               {variables.length === 0 && <span className="text-muted-foreground text-xs">{tr("prompt.noVars")}</span>}
             </div>
           </div>
+
+          {hasBountyPrompt && (
+            <div className="grid gap-1.5">
+              <Label htmlFor="prompt-mode" className="text-xs">
+                {tr("prompt.modeLabel")}
+              </Label>
+              <select
+                id="prompt-mode"
+                className="border-input bg-background h-8 w-56 rounded-md border px-2 text-sm"
+                value={promptMode}
+                onChange={(e) => setPromptMode(e.target.value as "pentest" | "bounty")}
+              >
+                <option value="pentest">{tr("prompt.modePentest")}</option>
+                <option value="bounty">{tr("prompt.modeBounty")}</option>
+              </select>
+            </div>
+          )}
 
           <Textarea
             className="font-mono text-xs"

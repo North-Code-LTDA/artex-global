@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 )
@@ -16,7 +17,20 @@ import (
 // Autumn-27/artex 已不可达（GitHub 返回 404），自更新链路因此一直是坏的。
 // 本仓库自身的发行版发布在 jiwoochris/artex-global，与 docker-compose.yml 里
 // 的镜像源一致；这里改为指向它。
-const Repo = "jiwoochris/artex-global"
+const Repo = "North-Code-LTDA/artex-global"
+
+// Disabled reports whether self-update was explicitly disabled for this
+// deployment (default for fork production images via
+// ARTEX_SELFUPDATE_DISABLED=1). Fork images must never pull upstream releases.
+func Disabled() bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_SELFUPDATE_DISABLED")))
+	switch v {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
 
 // latestURL 是 GitHub 的"最新正式版"接口。它会自动跳过 prerelease 和 draft。
 const latestURL = "https://api.github.com/repos/" + Repo + "/releases/latest"

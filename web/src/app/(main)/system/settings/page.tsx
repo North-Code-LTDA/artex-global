@@ -36,6 +36,7 @@ export default function SystemSettingsPage() {
     code: (chunks: React.ReactNode) => <span className="font-mono">{chunks}</span>,
   };
   const [trafficCapture, setTrafficCapture] = React.useState(false);
+  const [campaignEnabled, setCampaignEnabled] = React.useState(false);
   const [agentTrafficBinding, setAgentTrafficBinding] = React.useState(false);
   const [webSearch, setWebSearch] = React.useState(false);
   const [backend, setBackend] = React.useState("ddgs");
@@ -68,6 +69,7 @@ export default function SystemSettingsPage() {
 
   const apply = React.useCallback((s: Settings) => {
     setTrafficCapture(!!s.traffic_capture);
+    setCampaignEnabled(!!s.campaign_enabled);
     setAgentTrafficBinding(!!s.agent_traffic_binding);
     setWebSearch(!!s.web_search_enabled);
     setBackend(s.web_search_backend || "ddgs");
@@ -145,6 +147,16 @@ export default function SystemSettingsPage() {
       .setSettings({ traffic_capture: v })
       .then(apply)
       .catch(() => setTrafficCapture(!v)) // revert on failure
+      .finally(() => setSaving(false));
+  };
+
+  const toggleCampaignEnabled = (v: boolean) => {
+    setCampaignEnabled(v);
+    setSaving(true);
+    api
+      .setSettings({ campaign_enabled: v })
+      .then(apply)
+      .catch(() => setCampaignEnabled(!v))
       .finally(() => setSaving(false));
   };
 
@@ -298,6 +310,24 @@ export default function SystemSettingsPage() {
           column-gap 只管列间距，行间距要由子元素自己给。 */}
       <div className="columns-1 gap-4 md:gap-6 lg:columns-2">
         <UpdateCard />
+
+        <Card className="mb-4 break-inside-avoid md:mb-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">{t("campaignEnabled.title")}</CardTitle>
+            <CardDescription>{t("campaignEnabled.desc")}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex items-center justify-between gap-4">
+            <Label htmlFor="campaign-enabled" className="text-sm font-normal text-muted-foreground">
+              {campaignEnabled ? t("campaignEnabled.on") : t("campaignEnabled.off")}
+            </Label>
+            <Switch
+              id="campaign-enabled"
+              checked={campaignEnabled}
+              disabled={!loaded || saving}
+              onCheckedChange={toggleCampaignEnabled}
+            />
+          </CardContent>
+        </Card>
 
         <Card className="mb-4 break-inside-avoid md:mb-6">
           <CardHeader>

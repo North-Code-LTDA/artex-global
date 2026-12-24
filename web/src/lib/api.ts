@@ -278,6 +278,10 @@ export const api = {
     planHeartbeatSeconds?: number;
     coverageEnabled?: boolean;
     interceptRules?: AssetInterceptRuleInput[];
+    engagementMode?: "pentest" | "bounty" | "redteam";
+    campaignId?: number | null;
+    campaignTaskBudget?: { time_seconds?: number; max_tokens?: number; max_cost_usd?: number };
+    campaignStagnation?: { enabled?: boolean; window_seconds?: number };
   }) =>
     post<Task>("/tasks", {
       name: input.name ?? "",
@@ -292,6 +296,10 @@ export const api = {
       plan_heartbeat_seconds: input.planHeartbeatSeconds ?? 0, // 0 = 后端归一到默认 600(10min)
       coverage_enabled: input.coverageEnabled ?? true, // 默认开;false=关闭资产覆盖度功能
       intercept_rules: input.interceptRules ?? [], // 任务级资产拦截规则
+      engagement_mode: input.engagementMode ?? "pentest",
+      ...(input.campaignId != null ? { campaign_id: input.campaignId } : {}),
+      ...(input.campaignTaskBudget ? { campaign_task_budget: input.campaignTaskBudget } : {}),
+      ...(input.campaignStagnation ? { campaign_stagnation: input.campaignStagnation } : {}),
     }),
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
@@ -1052,9 +1060,10 @@ export const api = {
   sendConversationMessage: (id: number, message: string, attachments?: ChatAttachment[]) =>
     post<{ status: string }>(`/conversations/${id}/messages`, { message, attachments }),
   stopConversation: (id: number) => post<{ status: string }>(`/conversations/${id}/stop`, {}),
-  saveAgentPrompt: (key: string, template: string, note = "") =>
-    put<{ version: number }>(`/agents/${key}/prompt`, { template, note }),
-  resetAgentPrompt: (key: string) => post<{ version: number }>(`/agents/${key}/prompt/reset`, {}),
+  saveAgentPrompt: (key: string, template: string, note = "", engagementMode = "pentest") =>
+    put<{ version: number }>(`/agents/${key}/prompt`, { template, note, engagement_mode: engagementMode }),
+  resetAgentPrompt: (key: string, engagementMode = "pentest") =>
+    post<{ version: number }>(`/agents/${key}/prompt/reset`, { engagement_mode: engagementMode }),
   // 收尾提示词(超时/步数耗尽的 settlement 提示);prompt 空串=清除覆盖、用内置默认;
   // max_turns 省略则不动、传 0=用内置默认轮数
   saveAgentWrapup: (key: string, prompt: string, maxTurns?: number) =>
@@ -1090,12 +1099,18 @@ export const api = {
       trigger_max_parallel?: number;
     },
   ) => put<{ ok: boolean }>(`/agents/${key}/config`, patch),
-  agentPromptVersions: (key: string) =>
-    get<{ versions: PromptVersion[] }>(`/agents/${key}/prompts`).then((r) => arr(r.versions)),
+  agentPromptVersions: (key: string, engagementMode = "pentest") =>
+    get<{ versions: PromptVersion[] }>(
+      `/agents/${key}/prompts?engagement_mode=${encodeURIComponent(engagementMode)}`,
+    ).then((r) => arr(r.versions)),
   agentVariables: (key: string) =>
     get<{ variables: PromptVar[] }>(`/agents/${key}/variables`).then((r) => arr(r.variables)),
-  previewAgentPrompt: (key: string, template: string, sample?: Record<string, string>) =>
-    post<{ rendered: string; error?: string }>(`/agents/${key}/prompt/preview`, { template, sample }),
+  previewAgentPrompt: (key: string, template: string, sample?: Record<string, string>, engagementMode = "pentest") =>
+    post<{ rendered: string; error?: string }>(`/agents/${key}/prompt/preview`, {
+      template,
+      sample,
+      engagement_mode: engagementMode,
+    }),
   getAgentVisibility: (key: string) => get<{ mcp: number[]; skill: string[] }>(`/agents/${key}/visibility`),
   setAgentVisibility: (key: string, mcp: number[], skill: string[]) =>
     put<{ ok: boolean }>(`/agents/${key}/visibility`, { mcp, skill }),
@@ -1330,4 +1345,45 @@ export const api = {
   // 202 即返回，实际下载在后台跑，进度走 /api/update/stream。
   applyUpdate: () => post<{ ok: boolean; target: string }>(`/update/apply`),
   rollbackUpdate: () => post<{ ok: boolean }>(`/update/rollback`),
+
+  // ---- campaigns / programs / policies (P0) ----
+  programs: (query?: { company_id?: number; status?: string }) => {
+    const q = new URLSearchParams();
+    if (query?.company_id) q.set("company_id", String(query.company_id));
+    if (query?.status) q.set("status", query.status);
+    const suffix = q.toString() ? `?${q.toString()}` : "";
+    return get<{ programs: import("./types").Program[]; total: number }>(`/programs${suffix}`);
+  },
+  createProgram: (input: { company_id: number; name: string; description?: string }) =>
+    post<import("./types").Program>("/programs", input),
+  updateProgram: (id: number, body: { name?: string; description?: string; status?: string }) =>
+    patch<import("./types").Program>(`/programs/${id}`, body),
+  deleteProgram: (id: number) => del<{ ok: boolean }>(`/programs/${id}`),
+  programPolicies: (programId: number) =>
+    get<{ policies: import("./types").Policy[]; total: number }>(`/programs/${programId}/policies`),
+  createPolicy: (programId: number, input: Record<string, unknown>) =>
+    post<import("./types").Policy>(`/programs/${programId}/policies`, input),
+  updatePolicy: (id: number, body: Record<string, unknown>) => patch<import("./types").Policy>(`/policies/${id}`, body),
+  deletePolicy: (id: number) => del<{ ok: boolean }>(`/policies/${id}`),
+  campaigns: (query?: { program_id?: number; status?: string }) => {
+    const q = new URLSearchParams();
+    if (query?.program_id) q.set("program_id", String(query.program_id));
+    if (query?.status) q.set("status", query.status);
+    const suffix = q.toString() ? `?${q.toString()}` : "";
+    return get<{ campaigns: import("./types").Campaign[]; total: number }>(`/campaigns${suffix}`);
+  },
+  createCampaign: (input: Record<string, unknown>) => post<import("./types").Campaign>("/campaigns", input),
+  updateCampaign: (id: number, body: Record<string, unknown>) =>
+    patch<import("./types").Campaign>(`/campaigns/${id}`, body),
+  deleteCampaign: (id: number) => del<{ ok: boolean }>(`/campaigns/${id}`),
+  campaignUsage: (id: number) => get<Record<string, unknown>>(`/campaigns/${id}/usage`),
+  taskCampaignState: (taskId: string) =>
+    get<Record<string, unknown>>(`/tasks/${encodeURIComponent(taskId)}/campaign-state`),
+  updateTaskCampaign: (taskId: string, patch: Record<string, unknown>) =>
+    put<Task>(`/tasks/${encodeURIComponent(taskId)}/campaign`, patch),
+  resumeTaskCampaign: (taskId: string, input: Record<string, unknown>) =>
+    post<{ task: Task; campaign_state: Record<string, unknown> }>(
+      `/tasks/${encodeURIComponent(taskId)}/campaign/resume`,
+      input,
+    ),
 };

@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# Deploy incremental do fork ARTEX em /opt/artex (produção na VPS).
+# Uso:
+#   scripts/deploy-prod.sh build [--tag sha-<12>]   # builda imagem local imutável a partir do checkout atual
+#   scripts/deploy-prod.sh deploy <tag>             # backup + troca tag + up -d artex + smoke
+#   scripts/deploy-prod.sh rollback <backup_dir>    # restaura tag anterior e sobe só o artex
+# Requer: docker, docker compose, git, go, node/npm (para build local), acesso a /opt/artex.
+# Nunca imprime segredos (.env) e nunca remove volumes/artex_pgdata.
+set -euo pipefail
+
+PROD_DIR="${ARTEX_PROD_DIR:-/opt/artex}"
+REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+IMAGE_REPO="ghcr.io/north-code-ltda/artex-global"
+COMPOSE_FILE="$PROD_DIR/docker-compose.yml"
+OVERRIDE_FILE="$PROD_DIR/docker-compose.override.yml"
+ENV_FILE="$PROD_DIR/.env"
+
+die() { echo "[deploy] erro: $*" >&2; exit 1; }
+info() { echo "[deploy] $*"; }
+
+short_sha() {
+  git -C "$REPO_DIR" rev-parse --short=12 HEAD
+}
+
+build_image() {
+  local tag="${1:-}"
+  if [ -z "$tag" ]; then
+    tag="sha-$(short_sha)"
+  fi
+  case "$tag" in
+    sha-*) ;;
+    *) die "tag deve ser imutável sha-<12> (recebido: $tag)" ;;
+  esac
+  if [ -n "$(git -C "$REPO_DIR" status --porcelain)" ]; then
+    die "árvore de trabalho suja em $REPO_DIR; faça commit antes do build"
+  fi
+  info "build local da imagem ${IMAGE_REPO}:${tag}"
+  (
+    cd "$REPO_DIR/web"
+    if [ ! -d node_modules ]; then npm ci --no-audit --no-fund; fi
+    npm run build:static
+  )
+  rm -rf "$REPO_DIR/server/webui/dist"
+  mkdir -p "$REPO_DIR/server/webui/dist" "$REPO_DIR/dist/amd64"
+  cp -a "$REPO_DIR/web/out/." "$REPO_DIR/server/webui/dist/"
+  (
+    cd "$REPO_DIR"
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui \
+      -ldflags "-s -w -X main.version=${tag}" \
+      -o dist/amd64/artex ./cmd/artex
+    docker build --platform linux/amd64 --build-arg TARGETARCH=amd64 \
+      -t "${IMAGE_REPO}:${tag}" .
+  )
+  info "imagem local pronta: ${IMAGE_REPO}:${tag}"
+}
+
+ensure_override() {
+  local tag="$1"
+  if [ ! -f "$OVERRIDE_FILE" ]; then
+    cat > "$OVERRIDE_FILE" <<EOF
+services:
+  artex:
+    image: ${IMAGE_REPO}:\${ARTEX_TAG:-${tag}}
+EOF
+  fi
+}
+
+set_env_tag() {
+  local tag="$1"
+  [ -f "$ENV_FILE" ] || die "não encontrado: $ENV_FILE"
+  local tmp
+  tmp="$(mktemp)"
+  chmod 600 "$tmp"
+  python3 - "$ENV_FILE" "$tmp" "$tag" <<'PY'
+import sys, re
+src, dst, tag = sys.argv[1], sys.argv[2], sys.argv[3]
+out = []
+found = False
+for line in open(src, encoding="utf-8"):
+    if re.match(r"^ARTEX_TAG=", line):
+        out.append(f"ARTEX_TAG={tag}\n"); found = True
+    else:
+        out.append(line)
+if not found:
+    out.append(f"ARTEX_TAG={tag}\n")
+open(dst, "w", encoding="utf-8").writelines(out)
+PY
+  mv "$tmp" "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
+}
+
+ensure_selfupdate_disabled() {
+  [ -f "$ENV_FILE" ] || die "não encontrado: $ENV_FILE"
+  if ! grep -q '^ARTEX_SELFUPDATE_DISABLED=' "$ENV_FILE"; then
+    printf '\nARTEX_SELFUPDATE_DISABLED=1\n' >> "$ENV_FILE"
+  else
+    sed -i 's/^ARTEX_SELFUPDATE_DISABLED=.*/ARTEX_SELFUPDATE_DISABLED=1/' "$ENV_FILE"
+  fi
+}
+
+backup_prod() {
+  local old_image="$1"
+  umask 077
+  local ts bk
+  ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  bk="$PROD_DIR/backups/$ts"
+  mkdir -p "$PROD_DIR/backups"
+  install -d -m 700 "$bk"
+  info "backup em $bk"
+  docker exec artex-postgres-1 sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$bk/artex.dump"
+  if [ -d "$PROD_DIR/data" ]; then tar -C "$PROD_DIR" -czf "$bk/data.tar.gz" data; fi
+  if [ -d "$PROD_DIR/skills" ]; then tar -C "$PROD_DIR" -czf "$bk/skills.tar.gz" skills; fi
+  cp -a "$COMPOSE_FILE" "$bk/docker-compose.yml"
+  [ -f "$OVERRIDE_FILE" ] && cp -a "$OVERRIDE_FILE" "$bk/docker-compose.override.yml" || true
+  install -m 600 "$ENV_FILE" "$bk/.env"
+  printf '%s\n' "$old_image" > "$bk/previous-image.txt"
+  (cd "$bk" && sha256sum artex.dump data.tar.gz skills.tar.gz > SHA256SUMS 2>/dev/null || true)
+  echo "$bk"
+}
+
+smoke() {
+  local expect_tag="$1"
+  local tries=30
+  while [ $tries -gt 0 ]; do
+    if body="$(curl -fsS -m 3 http://127.0.0.1:8787/api/health 2>/dev/null)"; then
+      echo "$body"
+      case "$body" in
+        *"$expect_tag"*) ;;
+        *) echo "[deploy] aviso: versão em /api/health não corresponde a $expect_tag" >&2 ;;
+      esac
+      break
+    fi
+    tries=$((tries-1)); sleep 1
+  done
+  if [ $tries -eq 0 ]; then die "smoke: /api/health não respondeu"; fi
+  docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" ps 2>/dev/null || docker compose -f "$COMPOSE_FILE" ps
+  docker logs --since 5m artex-artex-1 2>&1 | grep -Ei 'panic|fatal|migration failed' && die "smoke: erro nos logs recentes" || true
+}
+
+deploy_tag() {
+  local tag="$1"
+  case "$tag" in sha-*) ;; *) die "tag deve ser imutável sha-<12>" ;; esac
+  [ -f "$COMPOSE_FILE" ] || die "não encontrado: $COMPOSE_FILE"
+  if ! docker image inspect "${IMAGE_REPO}:${tag}" >/dev/null 2>&1; then
+    die "imagem ${IMAGE_REPO}:${tag} não existe localmente; rode build ou docker pull"
+  fi
+  local old_image
+  old_image="$(docker inspect -f '{{.Config.Image}}' artex-artex-1 2>/dev/null || true)"
+  local bk
+  bk="$(backup_prod "$old_image")"
+  ensure_override "$tag"
+  set_env_tag "$tag"
+  ensure_selfupdate_disabled
+  info "subindo artex com ${IMAGE_REPO}:${tag} (backup: $bk)"
+  docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" up -d --no-deps artex
+  smoke "$tag"
+  info "deploy concluído: tag=${tag} backup=${bk}"
+}
+
+rollback() {
+  local bk="$1"
+  [ -d "$bk" ] || die "backup dir inválido: $bk"
+  local old_image
+  old_image="$(cat "$bk/previous-image.txt" 2>/dev/null || true)"
+  [ -n "$old_image" ] || die "previous-image.txt vazio"
+  local old_tag="${old_image##*:}"
+  info "rollback para ${old_image}"
+  set_env_tag "$old_tag"
+  ensure_selfupdate_disabled
+  docker compose -f "$COMPOSE_FILE" ${OVERRIDE_FILE:+-f "$OVERRIDE_FILE"} up -d --no-deps artex
+  smoke "$old_tag"
+  info "rollback concluído para ${old_tag}"
+}
+
+case "${1:-}" in
+  build)
+    shift
+    tag=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --tag) shift; tag="${1:-}" ;;
+        *) die "arg inválido: $1" ;;
+      esac
+      shift || true
+    done
+    build_image "$tag"
+    ;;
+  deploy)
+    [ -n "${2:-}" ] || die "uso: deploy <tag>"
+    deploy_tag "$2"
+    ;;
+  rollback)
+    [ -n "${2:-}" ] || die "uso: rollback <backup_dir>"
+    rollback "$2"
+    ;;
+  *)
+    die "uso: $0 {build [--tag sha-<12>]|deploy <tag>|rollback <backup_dir>}"
+    ;;
+esac

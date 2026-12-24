@@ -1,0 +1,56 @@
+name: fork-image
+
+# Build a production image for the North-Code fork with an immutable per-commit tag.
+# Never publishes "latest" and never targets the upstream image namespace.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build static frontend
+        working-directory: web
+        run: npm ci && npm run build:static
+      - name: Prepare embedded UI directory
+        run: |
+          rm -rf server/webui/dist
+          mkdir -p server/webui/dist
+          cp -a web/out/. server/webui/dist/
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      - name: Build Linux amd64 binary with embedded UI
+        run: |
+          SHORT="${GITHUB_SHA::12}"
+          mkdir -p dist/amd64
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui \
+            -ldflags "-s -w -X main.version=sha-${SHORT}" \
+            -o dist/amd64/artex ./cmd/artex
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push immutable image
+        run: |
+          SHORT="${GITHUB_SHA::12}"
+          IMAGE="ghcr.io/north-code-ltda/artex-global:sha-${SHORT}"
+          docker buildx build --platform linux/amd64 \
+            --build-arg TARGETARCH=amd64 \
+            -t "${IMAGE}" --push .
+          echo "Published ${IMAGE}"

@@ -89,6 +89,121 @@ function StatCard({
   );
 }
 
+function CampaignPanel({ task }: { task: Task | null }) {
+  const [state, setState] = React.useState<Record<string, any> | null>(null);
+  const [hint, setHint] = React.useState("");
+  const [addTime, setAddTime] = React.useState("");
+  const [addTokens, setAddTokens] = React.useState("");
+  const [addCost, setAddCost] = React.useState("");
+  const [resetStag, setResetStag] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState("");
+  const taskId = task?.id;
+
+  const load = React.useCallback(() => {
+    if (!taskId) return;
+    api
+      .taskCampaignState(taskId)
+      .then((st) => setState(st))
+      .catch(() => setState(null));
+  }, [taskId]);
+
+  React.useEffect(() => {
+    load();
+  }, [load]);
+
+  if (!taskId || !state || state.applicable === false) return null;
+  const taskUsage = state.usage?.task ?? {};
+  const campUsage = state.usage?.campaign ?? {};
+  const stopped = !!state.stop_reason;
+
+  async function resume() {
+    if (!taskId) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const payload: Record<string, unknown> = {};
+      const tb: Record<string, number> = {};
+      if (Number(addTime) > 0) tb.time_seconds = Math.floor(Number(addTime));
+      if (Number(addTokens) > 0) tb.max_tokens = Math.floor(Number(addTokens));
+      if (Number(addCost) > 0) tb.max_cost_usd = Number(addCost);
+      if (Object.keys(tb).length) payload.additional_task_budget = tb;
+      if (hint.trim()) payload.hint = hint.trim();
+      if (resetStag) payload.reset_stagnation = true;
+      await api.resumeTaskCampaign(taskId, payload);
+      window.location.reload();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Campaign {stopped ? "— stopped" : "— active"}</CardTitle>
+      </CardHeader>
+      <CardContent className="grid gap-2 text-sm">
+        <div className="text-muted-foreground text-xs">
+          Campaign #{String(state.campaign_id ?? "—")} · Program #{String(state.program_id ?? "—")} ·{" "}
+          {stopped ? `stop_reason: ${String(state.stop_reason)}` : "running"}
+        </div>
+        <div className="grid grid-cols-2 gap-2 text-xs md:grid-cols-4">
+          <div>Task tokens: {String(taskUsage.tokens_used ?? state.tokens_consumed ?? 0)}</div>
+          <div>Task reserved: {String(taskUsage.tokens_reserved ?? state.tokens_reserved ?? 0)}</div>
+          <div>Campaign tokens: {String(campUsage.tokens_consumed ?? 0)}</div>
+          <div>Campaign remaining: {String(campUsage.tokens_remaining ?? "∞")}</div>
+        </div>
+        {stopped && (
+          <div className="grid gap-2 border-t pt-2">
+            <div className="font-medium">Resume task</div>
+            <Input
+              placeholder="Hint (optional for stagnation)"
+              value={hint}
+              onChange={(e) => setHint(e.target.value)}
+            />
+            <div className="grid gap-2 md:grid-cols-3">
+              <Input
+                type="number"
+                min={0}
+                placeholder="+ task time (s)"
+                value={addTime}
+                onChange={(e) => setAddTime(e.target.value)}
+              />
+              <Input
+                type="number"
+                min={0}
+                placeholder="+ task tokens"
+                value={addTokens}
+                onChange={(e) => setAddTokens(e.target.value)}
+              />
+              <Input
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="+ task cost USD"
+                value={addCost}
+                onChange={(e) => setAddCost(e.target.value)}
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={resetStag} onChange={(e) => setResetStag(e.target.checked)} />
+              Reset stagnation window
+            </label>
+            {err && <div className="text-xs text-red-500">{err}</div>}
+            <div>
+              <Button size="sm" onClick={() => void resume()} disabled={busy}>
+                Resume
+              </Button>
+            </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export function OverviewTab({ taskId }: { taskId: string }) {
   const t = useTranslations("taskDetail.overviewTab");
   const [task, setTask] = React.useState<Task | null>(null);
@@ -437,6 +552,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           </div>
         </CardContent>
       </Card>
+      <CampaignPanel task={task} />
       {/* 목표 관리: 현재 작업의 탐색 목표를 조회·추가·수정·삭제한다. 추가와 수정은 플래너에
           알리고 작업을 재개하며, 삭제는 플래너에만 알린다(재개 없음). 목표 = 최종 산출·검증
           가능한 결과이며, 공격 단계나 정찰 동작이 아니다. */}

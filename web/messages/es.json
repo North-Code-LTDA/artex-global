@@ -180,7 +180,8 @@
       "tasks": "Tareas",
       "tools": "Herramientas",
       "traffic": "Tráfico",
-      "workspace": "Espacio de trabajo"
+      "workspace": "Espacio de trabajo",
+      "campaigns": "Campañas"
     }
   },
   "notFound": {
@@ -985,7 +986,10 @@
       "placeholder": "Déjelo en blanco para usar el prompt predeterminado integrado",
       "previewBtn": "Vista previa del render",
       "saveVersion": "Guardar como nueva versión",
-      "resetDefault": "Restaurar predeterminado"
+      "resetDefault": "Restaurar predeterminado",
+      "modeLabel": "Modo de prompt",
+      "modePentest": "Pentest",
+      "modeBounty": "Bug Bounty"
     },
     "preview": {
       "title": "Vista previa del render",
@@ -2737,7 +2741,19 @@
       "validateRequired": "Introduzca una descripción y un objetivo",
       "validateSourceLimit": "Puede vincular hasta {max} tareas de origen",
       "createdToast": "Tarea creada",
-      "createFailed": "Error al crear: {msg}"
+      "createFailed": "Error al crear: {msg}",
+      "modeLabel": "Modo de participación",
+      "modePentest": "Pentest (predeterminado)",
+      "modeBounty": "Bug Bounty",
+      "modeRedTeam": "Red Team (experimental — próximamente)",
+      "campaignLabel": "Campaña",
+      "campaignPlaceholder": "Seleccionar campaña…",
+      "budgetTime": "Límite de tiempo (s)",
+      "budgetTokens": "Límite de tokens",
+      "budgetCost": "Límite de costo (USD)",
+      "stagnationEnabled": "Activar anulación de estancamiento",
+      "stagnationWindow": "Ventana de estancamiento (s)",
+      "campaignsUnavailable": "Activa las campañas en Configuración."
     }
   },
   "chatSendMode": {
@@ -3230,6 +3246,12 @@
       "title": "Idioma de la interfaz",
       "desc": "El idioma del texto en pantalla y de los informes, resúmenes y respuestas de chat que escriben los agentes. Se aplica de inmediato, sin necesidad de guardar. El idioma de la pantalla se guarda solo en este navegador, por lo que deberá elegirlo de nuevo si cambia de navegador o borra los datos del sitio. El idioma de salida de los agentes se guarda en el servidor y se aplica desde cualquier navegador.",
       "label": "Idioma"
+    },
+    "campaignEnabled": {
+      "title": "Campañas / Bug bounty",
+      "desc": "Habilita programas, políticas, campañas y modo bug bounty. Por defecto: desactivado.",
+      "on": "Activado",
+      "off": "Desactivado"
     }
   },
   "llmPage": {
@@ -3854,5 +3876,55 @@
     "evidence": "Evidencias",
     "rootCause": "Análisis de causa raíz",
     "remediation": "Recomendaciones de corrección"
+  },
+  "campaignsPage": {
+    "title": "Campañas",
+    "subtitle": "Programas, políticas y campañas continuas de bug bounty.",
+    "refresh": "Actualizar",
+    "disabledTitle": "Campañas deshabilitadas",
+    "disabledDesc": "Activa las campañas en Sistema → Configuración.",
+    "programs": "Programas",
+    "programsDesc": "Los programas se vinculan a una empresa existente y reutilizan su alcance/activos.",
+    "policies": "Políticas",
+    "policiesDesc": "Exclusiones y reglas de enfrentamiento (solo guía en P0).",
+    "campaigns": "Campañas",
+    "campaignsDesc": "Fondo de presupuesto duro compartido, valores por defecto y estancamiento.",
+    "companyPlaceholder": "Seleccionar empresa…",
+    "programPlaceholder": "Seleccionar programa…",
+    "policyPlaceholder": "Seleccionar política…",
+    "company": "Empresa",
+    "name": "Nombre",
+    "description": "Descripción",
+    "policyName": "Nombre de política",
+    "timezone": "Zona horaria (IANA)",
+    "exclusionsPlaceholder": "Exclusiones (una por línea: tipo:valor)",
+    "methodsPlaceholder": "Métodos permitidos (separados por coma)",
+    "knownPlaceholder": "Problemas conocidos (línea: título|disposición)",
+    "accountsPlaceholder": "Cuentas de prueba (línea: etiqueta|identificador|rol|notas)",
+    "createProgram": "Crear programa",
+    "createPolicy": "Crear política",
+    "createCampaign": "Crear campaña",
+    "budgetTime": "Presupuesto de tiempo (s)",
+    "budgetTokens": "Presupuesto de tokens",
+    "budgetCost": "Presupuesto de costo (USD)",
+    "priceInput": "Entrada USD / 1M tokens",
+    "priceOutput": "Salida USD / 1M tokens",
+    "taskTime": "Tiempo por tarea (s)",
+    "taskTokens": "Tokens por tarea",
+    "taskCost": "Costo por tarea (USD)",
+    "stagnationEnabled": "Activar parada por estancamiento",
+    "stagnationWindow": "Ventana de estancamiento (s)",
+    "archive": "Archivar",
+    "activate": "Activar",
+    "required": "Faltan campos obligatorios",
+    "saved": "Guardado",
+    "deleted": "Eliminado",
+    "confirmDelete": "¿Eliminar este elemento?",
+    "unnamed": "Sin nombre",
+    "companyId": "Empresa",
+    "exclusionsCount": "{count} exclusiones",
+    "budgetSummary": "tiempo {time}s · tokens {tokens} · costo ${cost}",
+    "usageSummary": "tokens usados {tokensUsed} / reservados {tokensReserved}",
+    "budgetRequired": "Al menos un presupuesto duro debe ser mayor que cero."
   }
 }
