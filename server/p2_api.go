@@ -659,8 +659,12 @@ func prepareExportDir(root, dir string) (string, string, error) {
 			info, lerr := os.Lstat(next)
 			switch {
 			case os.IsNotExist(lerr):
-				if err := os.Mkdir(next, 0o700); err != nil {
+				if err := os.Mkdir(next, 0o700); err != nil && !os.IsExist(err) {
 					return "", "", err
+				}
+				info2, lerr2 := os.Lstat(next)
+				if lerr2 != nil || info2.Mode()&os.ModeSymlink != 0 || !info2.IsDir() {
+					return "", "", fmt.Errorf("export path component is not a safe directory")
 				}
 			case lerr != nil:
 				return "", "", lerr

@@ -41,6 +41,10 @@ func TestSanitizeMemoryTextAndFingerprint(t *testing.T) {
 		{"url token userinfo", "https://token123@example.com/path", "token123"},
 		{"url user pass", "https://admin:hunter2@example.com/path", "hunter2"},
 	}
+	// An @ in a query string is not userinfo and must not be mangled.
+	if got := SanitizeMemoryText("https://api.example.com?email=user@example.com", 200); !strings.Contains(got, "?email=user@example.com") {
+		t.Fatalf("query @ over-redacted: %s", got)
+	}
 	for _, tc := range secretCases {
 		got := SanitizeMemoryText(tc.input, 500)
 		if strings.Contains(got, tc.leak) {
@@ -149,12 +153,17 @@ func TestProgramMemoryIsolationAndSubmissions(t *testing.T) {
 		t.Fatal("credential_ref accepted secret-shaped key")
 	}
 	cred, err := d.UpsertProgramMemory(ctx, &ProgramMemoryEntry{
-		ProgramID: f.program.ID, Kind: "credential_ref", Key: "qa-sandbox-account", Summary: "test account reference (metadata only)", Confidence: "observed",
+		ProgramID: f.program.ID, Kind: "credential_ref", Key: "qa-sandbox-account", Summary: "test account reference (metadata only) ref:backup", Confidence: "observed",
 	})
 	if err != nil {
 		t.Fatalf("valid credential_ref rejected: %v", err)
 	}
 	_ = d.DeleteProgramMemory(ctx, cred.ID)
+	if _, err := d.UpsertProgramMemory(ctx, &ProgramMemoryEntry{
+		ProgramID: f.program.ID, Kind: "credential_ref", Key: "vault-ref", Summary: "stored at https://vault.example/refs/1", Confidence: "observed",
+	}); err != nil {
+		t.Fatalf("URL reference credential_ref rejected: %v", err)
+	}
 
 	assetID := insertP2TestAsset(t, d, f, fmt.Sprintf("mem-%d.example", time.Now().UnixNano()))
 	tx1 := mustTx(t, d)

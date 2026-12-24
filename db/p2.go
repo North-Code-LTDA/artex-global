@@ -24,10 +24,13 @@ const (
 
 var (
 	rePEMPrivateKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
-	reURLUserinfo   = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@`)
+	reURLUserinfo   = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/?#\s@]+@`)
 	reHeaderValue   = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|api-key)\s*:\s*[^\n]+`)
 	reSecretKV      = regexp.MustCompile(`(?i)(["']?[a-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|authorization|cookie|session(?:_id)?|csrf(?:_token)?|credential|private[_-]?key|client[_-]?secret)[a-z0-9_.-]*["']?(?:\s*[:=]\s*|\s+(?:is|was)\s*[:=]?\s*))(?:"[^"]*"|'[^']*'|[^\n,;&]+)`)
-	reRefSecretLike = regexp.MustCompile(`(?i)(\S+:\S+|\b[A-Za-z0-9_.-]+\s*=\s*\S+|-----BEGIN|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.)`)
+	reRefDanger     = regexp.MustCompile(`(?i)(\b[A-Za-z0-9_.-]+\s*=\s*\S+|-----BEGIN|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.)`)
+	reRefAllowed    = regexp.MustCompile(`(?i)\bref:[A-Za-z0-9_.\-/]+`)
+	reRefPlainURL   = regexp.MustCompile(`(?i)\bhttps?://[^\s"'<>]+`)
+	reRefColonPair  = regexp.MustCompile(`\S+:\S+`)
 	reBearer        = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
 	reJWT           = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
 	reAWSAccessKey  = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
@@ -381,7 +384,10 @@ func validateProgramMemory(m *ProgramMemoryEntry) error {
 	if m.Kind == "credential_ref" {
 		// Credentials are references/metadata only. Reject obvious secret material
 		// (user:pass, assignments, cloud tokens/PEM) rather than storing it.
-		if reRefSecretLike.MatchString(m.Key + " " + m.Summary + " " + m.Detail) {
+		refText := m.Key + " " + m.Summary + " " + m.Detail
+		refCleaned := reRefPlainURL.ReplaceAllString(refText, " ")
+		refCleaned = reRefAllowed.ReplaceAllString(refCleaned, " ")
+		if reRefDanger.MatchString(refText) || reRefColonPair.MatchString(refCleaned) {
 			return validationErr("credential entries must contain references/metadata only, not secret values")
 		}
 		if m.Key == "" {
