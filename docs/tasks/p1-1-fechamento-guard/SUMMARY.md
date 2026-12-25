@@ -62,7 +62,9 @@ dura para campanhas reais.**
 - Teste de orçamento de 1s agora usa budget 60s + relógio avançado deterministicamente
   sob `-race` (sem janela wall-clock).
 - Limitações adicionais documentadas na SPEC (token em env mesma conta, sem cap de
-  conexões por tarefa, `global_proxy` não usado, sem streaming/HTTP2, TTL 24h).
+  conexões por tarefa, `global_proxy` não usado, sem streaming/HTTP2, TTL 24h; rate/
+  concorrência em camada única só para HTTP(S) via proxy; comandos diretos não-HTTP em
+  shell ficam só com validação pré-tool de política).
 
 ## Pendências
 - QA independente focada no delta P1.1 + reviewer; deploy incremental (backup/smoke/

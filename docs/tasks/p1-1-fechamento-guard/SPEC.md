@@ -42,6 +42,11 @@ Status: em execução no Lote 2 (fallback manual autorizado). Depende de P0/P1/P
 - QA independente + reviewer; deploy incremental com backup/smoke/rollback em `/opt/artex`.
 
 ## Limitações registradas
+- Rate limit/concorrência em camada única: para ferramentas shell/WebFetch cobertas
+  pelo proxy, o preflight valida política (escopo/exclusões/IPs proibidos/método/janela)
+  mas **não** aplica rate/concorrência; o proxy aplica por requisição HTTP(S) real.
+  Consequência: comandos diretos não-HTTP (ssh/nc/socat/script com socket) dentro de
+  shell não têm rate/concorrência do proxy, apenas a validação pré-tool de política.
 - Ferramentas que abrem sockets diretos sem respeitar `HTTP_PROXY/HTTPS_PROXY`
   (ex.: Python `socket` raw/scripts próprios, MCP/browser fora do proxy da tarefa) não são
   pinadas pelo proxy; continuam cobertas pelo parser determinístico pré-tool (bloqueio de

@@ -781,10 +781,10 @@ func (m *Manager) ProxyAddr() string {
 }
 
 // ProxyCACert returns the CA cert path agents must trust to verify HTTPS through
-// the egress proxy. Non-empty ONLY when traffic capture is on (the MITM re-signs
-// certs): the global proxy used directly (capture off) is a plain forwarder that
-// preserves real target certs, so no custom CA is needed there. Its emptiness is
-// also the worker's "recording off" signal (see workerSystem).
+// the recording egress proxy. Non-empty only when traffic capture is on (the MITM
+// re-signs certs). Workers in guarded bounty tasks use the dedicated P1.1 proxy's
+// own CA path instead; the "traffic recording" prompt/tool note is decoupled from
+// CA presence via Worker.SetTrafficRecordingEnabled.
 func (m *Manager) ProxyCACert() string {
 	if m.traffic == nil || !m.TrafficEnabled() {
 		return ""
