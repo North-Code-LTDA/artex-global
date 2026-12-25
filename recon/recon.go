@@ -207,7 +207,7 @@ func ValidateFilename(raw string) (string, error) {
 		return "", ErrBadFilename
 	}
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return "", ErrBadFilename
 		}
 	}
@@ -270,14 +270,19 @@ func parseBase(raw string) *url.URL {
 }
 
 type parser struct {
-	opts InputOptions
-	lim  Limits
-	res  *Result
-	base *url.URL
-	seen map[string]bool
+	opts    InputOptions
+	lim     Limits
+	res     *Result
+	base    *url.URL
+	seen    map[string]bool
+	entries int
 }
 
 func (p *parser) addItem(it ParsedItem) error {
+	p.entries++
+	if p.entries > p.lim.MaxEntries {
+		return ErrTooMany
+	}
 	if it.DedupKey == "" {
 		return fmt.Errorf("missing dedup key")
 	}
@@ -288,27 +293,28 @@ func (p *parser) addItem(it ParsedItem) error {
 		p.res.WithinDuplicates++
 		return nil
 	}
-	if len(p.seen) >= p.lim.MaxEntries {
-		return ErrTooMany
-	}
 	p.seen[it.DedupKey] = true
 	p.res.Items = append(p.res.Items, it)
 	return nil
 }
 
 func (p *parser) addInvalid(raw, reason, ref string) {
+	p.entries++
+	if p.entries > p.lim.MaxEntries {
+		return
+	}
 	if len(p.res.Invalid) >= p.lim.MaxEntries {
 		return
 	}
 	p.res.Invalid = append(p.res.Invalid, InvalidItem{
-		Value:  truncateRunes(strings.TrimSpace(sanitizeControl(raw)), 240),
+		Value:  sanitizeInvalidSnippet(raw),
 		Reason: truncateRunes(reason, 160),
 		Source: ref,
 	})
 }
 
 func (p *parser) finalize() error {
-	if len(p.res.Items)+len(p.res.Invalid) > p.lim.MaxEntries {
+	if p.entries > p.lim.MaxEntries || len(p.res.Items)+len(p.res.Invalid) > p.lim.MaxEntries {
 		return ErrTooMany
 	}
 	return nil
@@ -499,7 +505,22 @@ var (
 	sensitiveKey = regexp.MustCompile(`(?i)(token|secret|passw|passwd|pwd|api[_-]?key|access[_-]?key|auth|session|sid|cookie|jwt|credential|signature|^sig$|^key$|^code$)`)
 	emailLike    = regexp.MustCompile(`(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b`)
 	paramNameRe  = regexp.MustCompile(`^[A-Za-z0-9_.\[\]\-]{1,64}$`)
+	// PII patterns applied only to URL query values / path segments (never hostnames).
+	cpfLike   = regexp.MustCompile(`\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b`)
+	cardLike  = regexp.MustCompile(`\b(?:\d[ -]?){14,18}\d\b`)
+	phoneLike = regexp.MustCompile(`(?:\+?55\s?)?(?:\(?[1-9]{2}\)?\s?)?(?:9\d{8}|[2-5]\d{7}|\d{4}[-\s]\d{4})\b`)
+	// Redacts key=value secrets in free-form invalid snippets (e.g. malformed query lines).
+	snippetSecretKV = regexp.MustCompile(`(?i)(token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|auth|session|sig|signature)=([^&\s;]+)`)
 )
+
+func sanitizeInvalidSnippet(raw string) string {
+	s := strings.TrimSpace(sanitizeControl(raw))
+	s = snippetSecretKV.ReplaceAllString(s, "$1=[REDACTED]")
+	if cleaned, changed := redactPIIValue(s); changed {
+		s = cleaned
+	}
+	return truncateRunes(s, 240)
+}
 
 func (p *parser) parseJS(content string) error {
 	matches := 0
@@ -1069,36 +1090,51 @@ func NormalizeURLAsset(raw, method, ref string) (ParsedItem, error) {
 
 	params := []string{}
 	redacted := false
-	query := u.Query()
+	query, qerr := url.ParseQuery(u.RawQuery)
+	if qerr != nil {
+		return ParsedItem{}, errors.New("malformed query string")
+	}
+	out := url.Values{}
 	if len(query) > 0 {
 		keys := make([]string, 0, len(query))
 		for k := range query {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
-		out := url.Values{}
 		for _, k := range keys {
-			vals := query[k]
 			if n, ok := sanitizeParamName(k); ok && len(params) < MaxParams {
 				params = append(params, n)
 			}
+			vals := append([]string(nil), query[k]...)
+			cleanVals := make([]string, 0, len(vals))
 			for _, v := range vals {
-				if sensitiveKey.MatchString(k) || emailLike.MatchString(v) || looksSecretValue(v) {
-					v = "[REDACTED]"
+				cv := v
+				if sensitiveKey.MatchString(k) || looksSecretValue(cv) {
+					cv = "[REDACTED]"
 					redacted = true
 				}
+				if r, changed := redactPIIValue(cv); changed {
+					cv = r
+					redacted = true
+				}
+				cleanVals = append(cleanVals, cv)
+			}
+			// Canonical repeated-value ordering so ?a=1&a=2 and ?a=2&a=1 dedup.
+			sort.Strings(cleanVals)
+			for _, v := range cleanVals {
 				out.Add(k, v)
 			}
 		}
-		u.RawQuery = out.Encode()
 	}
+	// Always rebuild: malformed/empty queries never fall back to raw values.
+	u.RawQuery = out.Encode()
 	u.Fragment = ""
-	path := u.EscapedPath()
-	if emailLike.MatchString(path) {
-		// Redact email-like PII embedded in URL paths while preserving the host.
-		path = emailLike.ReplaceAllString(path, "%5BREDACTED_EMAIL%5D")
+	pipePath, pathRedacted := redactURLPath(u.Path)
+	if pathRedacted {
 		redacted = true
 	}
+	u.Path = pipePath
+	path := u.EscapedPath()
 	if path == "/" {
 		path = ""
 	}
@@ -1146,6 +1182,71 @@ func NormalizeURLAsset(raw, method, ref string) (ParsedItem, error) {
 		}
 	}
 	return it, nil
+}
+
+// redactPIIValue redacts email/CPF/card/phone-like values while preserving
+// surrounding structural text. Applied to query values and path segments only.
+func redactPIIValue(s string) (string, bool) {
+	orig := s
+	s = emailLike.ReplaceAllString(s, "[REDACTED_EMAIL]")
+	s = cpfLike.ReplaceAllString(s, "[REDACTED_CPF]")
+	s = cardLike.ReplaceAllString(s, "[REDACTED_CARD]")
+	s = phoneLike.ReplaceAllString(s, "[REDACTED_PHONE]")
+	return s, s != orig
+}
+
+var sensitivePathWords = map[string]bool{
+	"token": true, "tokens": true, "invite": true, "invites": true, "key": true, "keys": true,
+	"api_key": true, "apikey": true, "api-key": true, "secret": true, "secrets": true,
+	"password": true, "passwd": true, "pwd": true, "reset": true, "session": true,
+	"sessions": true, "auth": true, "authorization": true, "signature": true, "sig": true,
+	"code": true, "jwt": true, "credential": true, "credentials": true, "activate": true,
+	"activation": true, "verify": true, "verification": true, "unsubscribe": true,
+}
+
+// redactURLPath redacts PII and secret-like tokens in decoded path segments
+// (e.g. /users/alice@example.com, /invite/<token>, /api/key/<key>) while
+// preserving the URL structure. Hostnames are never passed through this.
+func redactURLPath(decodedPath string) (string, bool) {
+	if decodedPath == "" || decodedPath == "/" {
+		return decodedPath, false
+	}
+	changed := false
+	parts := strings.Split(decodedPath, "/")
+	redactNext := false
+	for i := 1; i < len(parts); i++ {
+		seg := parts[i]
+		if seg == "" {
+			continue
+		}
+		lower := strings.ToLower(seg)
+		if redactNext {
+			parts[i] = "[REDACTED]"
+			changed = true
+			redactNext = false
+			continue
+		}
+		if sensitivePathWords[lower] {
+			redactNext = true
+			continue
+		}
+		// key=<value> or token:value inside a single segment.
+		if idx := strings.IndexAny(lower, "=:"); idx > 0 && sensitivePathWords[lower[:idx]] {
+			parts[i] = seg[:idx+1] + "[REDACTED]"
+			changed = true
+			continue
+		}
+		if looksSecretValue(seg) {
+			parts[i] = "[REDACTED]"
+			changed = true
+			continue
+		}
+		if cleaned, ok := redactPIIValue(seg); ok {
+			parts[i] = cleaned
+			changed = true
+		}
+	}
+	return strings.Join(parts, "/"), changed
 }
 
 func looksSecretValue(v string) bool {

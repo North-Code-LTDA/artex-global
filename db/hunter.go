@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -65,7 +66,7 @@ func (d *DB) SaveHunterState(ctx context.Context, explorationID, intentID int64,
 	var scratchAny any
 	scratchSet := false
 	if scratchpad != nil {
-		scratchAny = SanitizeVerificationMultiline(*scratchpad, HunterMaxScratchpadRunes)
+		scratchAny = SanitizeVerificationMultiline(stripHunterFormatChars(*scratchpad), HunterMaxScratchpadRunes)
 		scratchSet = true
 	}
 	todosJSON := []byte("[]")
@@ -121,7 +122,25 @@ RETURNING intent_id, exploration_id, scratchpad, subtodos, steps`,
 
 // SanitizeHunterStepNote returns a bounded, redacted note for trace activities.
 func SanitizeHunterStepNote(note string) string {
-	return SanitizeVerificationText(note, HunterMaxStepNoteRunes)
+	return SanitizeVerificationText(stripHunterFormatChars(note), HunterMaxStepNoteRunes)
+}
+
+// stripHunterFormatChars removes bidi/zero-width/format and control characters
+// (except newline/tab) before secret/PII redaction.
+func stripHunterFormatChars(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == '\n' || r == '\t':
+			b.WriteRune(r)
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r):
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func sanitizeHunterTodos(in []HunterTodo) []HunterTodo {
@@ -130,7 +149,7 @@ func sanitizeHunterTodos(in []HunterTodo) []HunterTodo {
 		if len(out) >= HunterMaxTodos {
 			break
 		}
-		content := SanitizeVerificationText(it.Content, HunterMaxTodoRunes)
+		content := SanitizeVerificationText(stripHunterFormatChars(it.Content), HunterMaxTodoRunes)
 		if content == "" {
 			continue
 		}

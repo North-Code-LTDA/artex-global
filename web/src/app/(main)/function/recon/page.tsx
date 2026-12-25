@@ -169,10 +169,18 @@ export default function ReconPage() {
       return;
     }
     try {
-      setContent(await file.text());
+      // Decode strictly so invalid UTF-8 is rejected client-side too (the server
+      // enforces the same rule); never let TextDecoder silently replace bytes.
+      const buf = await file.arrayBuffer();
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+      setContent(text);
       setFilename(file.name);
     } catch (e) {
-      toast.error((e as Error).message);
+      if (e instanceof TypeError) {
+        toast.error(t("toast.invalidUtf8"));
+      } else {
+        toast.error((e as Error).message);
+      }
     }
   };
 

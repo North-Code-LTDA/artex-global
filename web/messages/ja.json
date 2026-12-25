@@ -4211,7 +4211,8 @@
       "queueFailed": "キューエラー: {error}",
       "statusSaved": "キュー状態を更新しました",
       "taskRequired": "先にタスクを選択してください",
-      "contentRequired": "偵察内容を入力してください"
+      "contentRequired": "偵察内容を入力してください",
+      "invalidUtf8": "ファイルが有効な UTF-8 ではありません"
     },
     "sourceTypes": {
       "text": "テキスト / 自動",

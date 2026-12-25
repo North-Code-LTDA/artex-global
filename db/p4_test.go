@@ -147,3 +147,79 @@ func TestReconCommitImportDedupScopeAndQueue(t *testing.T) {
 		t.Fatalf("imports list: %+v err=%v", imports, err)
 	}
 }
+
+func TestCommitReconImportWithAssetsRollsBackOrphans(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+	ctx := context.Background()
+	suffix := time.Now().UnixNano()
+	task, err := d.CreateTask(fmt.Sprintf("recon atomic %d", suffix), "atomic test", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.DeleteTask(task.ID) })
+	domain := fmt.Sprintf("atomic-%d.example", suffix)
+	items := []ReconCommitItem{
+		{Candidate: &ReconCommitCandidate{Kind: "subdomain", DedupKey: "atomic-sub-1", Value: domain, Priority: 40, SourceType: "text"}},
+		{Candidate: &ReconCommitCandidate{Kind: "subdomain", DedupKey: "atomic-sub-2", Value: "two." + domain, Priority: 40, SourceType: "text"}},
+	}
+	calls := 0
+	_, err = d.CommitReconImportWithAssets(ctx, ReconCommitHeader{TaskID: task.ID, SourceType: "text", Filename: "atomic.txt"}, items,
+		func(as *AssetStore, c *ReconCommitCandidate) (int64, error) {
+			calls++
+			id, uerr := as.UpsertSubdomain(UpsertSubdomainReq{Domain: c.Value, TaskID: task.ID})
+			if uerr != nil {
+				return 0, uerr
+			}
+			if err := as.SetTaskAssetSource(task.ID, id, "recon", "atomic test", nil); err != nil {
+				return 0, err
+			}
+			if calls == 2 {
+				return 0, fmt.Errorf("forced failure after first asset")
+			}
+			return id, nil
+		})
+	if err == nil || calls != 2 {
+		t.Fatalf("expected forced rollback after 2nd upsert, err=%v calls=%d", err, calls)
+	}
+	var assets, imports, targets, links int
+	_ = d.QueryRow(`SELECT count(*) FROM assets WHERE domain=$1 OR domain=$2`, domain, "two."+domain).Scan(&assets)
+	_ = d.QueryRow(`SELECT count(*) FROM recon_imports WHERE task_id=$1`, task.ID).Scan(&imports)
+	_ = d.QueryRow(`SELECT count(*) FROM recon_targets WHERE task_id=$1`, task.ID).Scan(&targets)
+	_ = d.QueryRow(`SELECT count(*) FROM task_asset_links WHERE task_id=$1`, task.ID).Scan(&links)
+	if assets != 0 || imports != 0 || targets != 0 || links != 0 {
+		t.Fatalf("rollback left orphans: assets=%d imports=%d targets=%d links=%d", assets, imports, targets, links)
+	}
+}
+
+func TestHunterStateStripsBidiFormatChars(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+	expID, err := d.CreateExploration("hunter bidi test", "goal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = d.Exec(`DELETE FROM explorations WHERE id=$1`, expID) })
+	ts := d.Exploration(expID)
+	intentID, err := ts.AddIntent(map[string]any{"summary": "bidi"}, 5, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch := "safe\u202etext\u200b"
+	todos := []HunterTodo{{Content: "todo\u2066bidi", Status: "pending"}}
+	st, err := ts.SaveHunterState(context.Background(), intentID, &scratch, &todos, true, "note\u202e")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"\u202e", "\u200b", "\u2066"} {
+		if strings.ContainsRune(st.Scratchpad, []rune(bad)[0]) || strings.ContainsRune(st.Subtodos[0].Content, []rune(bad)[0]) {
+			t.Fatalf("format char %q persisted: %+v", bad, st)
+		}
+	}
+}

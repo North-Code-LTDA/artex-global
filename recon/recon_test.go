@@ -242,3 +242,74 @@ func TestNormalizeAssetStructured(t *testing.T) {
 		t.Fatal("expected invalid IP rejection")
 	}
 }
+
+func TestRedactsPIIAndSecretsInQueryAndPath(t *testing.T) {
+	raw := "https://example.com/u/123.456.789-09?cpf=123.456.789-09&phone=11999998888&card=4111-1111-1111-1111&email=a%40b.com&token=SECRET"
+	it, err := NormalizeURLAsset(raw, "GET", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leaked := range []string{"123.456.789-09", "12345678909", "11999998888", "4111", "a@b.com", "a%40b.com", "SECRET"} {
+		if strings.Contains(it.Value, leaked) || strings.Contains(it.URL, leaked) {
+			t.Fatalf("sensitive value leaked (%s): %s", leaked, it.Value)
+		}
+	}
+	if !strings.HasPrefix(it.Value, "https://example.com/u/") || !strings.Contains(it.Value, "REDACTED") {
+		t.Fatalf("host/structure not preserved or redaction missing: %s", it.Value)
+	}
+	if it.Domain != "example.com" {
+		t.Fatalf("host changed: %q", it.Domain)
+	}
+
+	// Percent-encoded email and token-like segments in decoded path are redacted.
+	it, err = NormalizeURLAsset("https://example.com/users/alice%40example.com/invite/9f8e7d6c5b4a39281706f5e4d3c2b1a0", "GET", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(it.Value, "alice") || strings.Contains(strings.ToLower(it.Value), "9f8e7d6c5b4a39281706f5e4d3c2b1a0") {
+		t.Fatalf("path PII/token leaked: %s", it.Value)
+	}
+	if !strings.Contains(it.Value, "REDACTED") || it.Domain != "example.com" {
+		t.Fatalf("path redaction/structure wrong: %s", it.Value)
+	}
+	it, err = NormalizeURLAsset("https://example.com/api/key/mykey123", "GET", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(it.Value, "mykey123") {
+		t.Fatalf("segment after sensitive path keyword leaked: %s", it.Value)
+	}
+}
+
+func TestMalformedQueryRejectedAndRepeatedValuesCanonicalized(t *testing.T) {
+	res, err := Parse(InputOptions{SourceType: "urls"}, []byte("https://example.com/?a;token=SECRET\nhttps://example.com/ok\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Invalid) != 1 || !strings.Contains(res.Invalid[0].Reason, "malformed query") {
+		t.Fatalf("malformed query should be rejected as invalid: %+v", res.Invalid)
+	}
+	all, _ := json.Marshal(res)
+	if strings.Contains(string(all), "SECRET") {
+		t.Fatalf("malformed query secret persisted: %s", all)
+	}
+	res = parse(t, "urls", "https://example.com/x?a=1&a=2\nhttps://example.com/x?a=2&a=1\n", "")
+	if len(res.Items) != 1 || res.WithinDuplicates != 1 {
+		t.Fatalf("repeated query values should canonicalize/dedupe: items=%+v dup=%d", res.Items, res.WithinDuplicates)
+	}
+}
+
+func TestDuplicateEntriesCountTowardLimit(t *testing.T) {
+	_, err := Parse(InputOptions{SourceType: "subdomains", Limits: Limits{MaxEntries: 2}}, []byte("a.example.com\na.example.com\na.example.com\n"))
+	if !errors.Is(err, ErrTooMany) {
+		t.Fatalf("duplicate lines beyond entry limit should fail with ErrTooMany, got %v", err)
+	}
+}
+
+func TestFilenameRejectsBidiAndFormatChars(t *testing.T) {
+	for _, name := range []string{"bad\u202e.txt", "zero\u200bwidth.txt", "ctrl\x07.txt"} {
+		if _, err := Parse(InputOptions{Filename: name}, []byte("a.example.com")); !errors.Is(err, ErrBadFilename) {
+			t.Fatalf("filename %q should be rejected, got %v", name, err)
+		}
+	}
+}

@@ -198,6 +198,17 @@ func TestP4SettingsFlagsDefaultOffAndPassiveDatasources(t *testing.T) {
 	if token1 != token2 {
 		t.Fatal("tool token must be stable")
 	}
+	tokA, err := f.s.toolTokenFor(f.taskID, 0)
+	if err != nil || !f.s.validateToolToken(tokA, f.taskID, 0) {
+		t.Fatalf("scoped token invalid: %q %v", tokA, err)
+	}
+	if f.s.validateToolToken(tokA, f.taskID+1, 0) || f.s.validateToolToken(tokA, f.taskID, 5) {
+		t.Fatal("scoped token accepted for another task/intent")
+	}
+	tokB, _ := f.s.toolTokenFor(f.taskID, 5)
+	if tokA == tokB || !f.s.validateToolToken(tokB, f.taskID, 5) {
+		t.Fatal("tokens must be bound per intent")
+	}
 	if _, leaked := payload[settingToolAPIToken]; leaked {
 		t.Fatal("raw token leaked")
 	}
@@ -454,13 +465,24 @@ func TestP4ReconNoPolicyFailsClosed(t *testing.T) {
 func TestP4ToolchainAuthorizeIngestRawBypassAndNoAutoFindings(t *testing.T) {
 	f := newP4Fixture(t)
 	_ = f.pg.SetBool(settingBountyToolchainEnabled, true)
-	token, err := f.s.toolAPIToken()
+	token, err := f.s.toolTokenFor(f.taskID, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Wrong/missing token rejected.
-	if status, _ := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{}, "wrong"); status != http.StatusUnauthorized {
-		t.Fatalf("wrong token should 401, got %d", status)
+	// Wrong/missing/global-secret tokens are rejected; per-run tokens are bound to task/intent.
+	secretOnly, _ := f.s.toolAPIToken()
+	for _, bad := range []string{"wrong", secretOnly} {
+		if status, _ := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "subfinder", "target": f.host}, bad); status != http.StatusUnauthorized {
+			t.Fatalf("invalid token should 401, got %d", status)
+		}
+	}
+	otherTaskTok, _ := f.s.toolTokenFor(f.taskID+999, 0)
+	if status, _ := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "subfinder", "target": f.host}, otherTaskTok); status != http.StatusUnauthorized {
+		t.Fatalf("cross-task token should 401, got %d", status)
+	}
+	otherIntentTok, _ := f.s.toolTokenFor(f.taskID, 77)
+	if status, _ := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "intent_id": 78, "tool": "subfinder", "target": f.host}, otherIntentTok); status != http.StatusUnauthorized {
+		t.Fatalf("mismatched intent token should 401, got %d", status)
 	}
 	// Passive denied until a datasource is explicitly configured.
 	status, out := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "subfinder", "target": f.host}, token)
@@ -482,8 +504,8 @@ func TestP4ToolchainAuthorizeIngestRawBypassAndNoAutoFindings(t *testing.T) {
 	}
 	// HTTP wrapper allowed in scope, denied outside scope / excluding host.
 	_, out = f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://" + f.host + "/login"}, token)
-	if out["allowed"] != true || out["action"] != "http" || out["proxy_required"] != true {
-		t.Fatalf("httpx in-scope authorize: %v", out)
+	if out["allowed"] != true || out["action"] != "http" || out["proxy_required"] != true || out["proxy_url"] == "" || !strings.HasPrefix(out["proxy_url"].(string), "http://task:") {
+		t.Fatalf("httpx in-scope authorize/proxy: %v", out)
 	}
 	_, out = f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://excluded." + f.host + "/x"}, token)
 	if out["allowed"] != false {
@@ -510,9 +532,28 @@ func TestP4ToolchainAuthorizeIngestRawBypassAndNoAutoFindings(t *testing.T) {
 		t.Fatalf("kill switch must deny: %v", out)
 	}
 	_ = f.pg.SetBool(settingEgressKillSwitch, false)
+	// Toolchain requires campaign_enabled even if the toolchain flag is persisted true.
+	if err := f.s.setCampaignEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.s.setCampaignEnabled(true) })
+	_, out = f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://" + f.host}, token)
+	if out["allowed"] != false {
+		t.Fatalf("toolchain authorize must deny when campaign_enabled=false: %v", out)
+	}
+	if status, _ := f.toolRequest(t, f.s.toolchainIngest, map[string]any{"task_id": f.taskID, "tool": "httpx", "assets": []any{}, "facts": []any{}}, token); status != http.StatusForbidden {
+		t.Fatalf("toolchain ingest must deny (403) when campaign_enabled=false, got %d", status)
+	}
+	if err := f.s.setCampaignEnabled(true); err != nil {
+		t.Fatal(err)
+	}
 
 	// Ingest re-validates scope, redacts, records facts and never creates findings.
 	intentID, err := f.task.Store.AddIntent(map[string]any{"summary": "hypothesis"}, 5, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intentToken, err := f.s.toolTokenFor(f.taskID, intentID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,13 +569,13 @@ func TestP4ToolchainAuthorizeIngestRawBypassAndNoAutoFindings(t *testing.T) {
 		},
 		"facts": []any{
 			map[string]any{
-				"summary":  "httpx found alice@example.com token=SUPERSECRET",
-				"detail":   "observation with secret=SUPERSECRET and alice@example.com",
+				"summary":  "httpx found alice@example.com token=SUPERSECRET <script>alert(1)</script>",
+				"detail":   "observation with secret=SUPERSECRET and alice@example.com\u202e <b>x</b>",
 				"evidence": "GET https://" + f.host + "/api -> 200 token=SUPERSECRET",
 			},
 		},
 	}
-	status, out = f.toolRequest(t, f.s.toolchainIngest, ingestBody, token)
+	status, out = f.toolRequest(t, f.s.toolchainIngest, ingestBody, intentToken)
 	if status != 200 || out["assets_accepted"] != float64(2) || out["assets_out_of_scope"] != float64(1) || out["assets_invalid"] != float64(1) || out["facts_recorded"] != float64(1) {
 		t.Fatalf("ingest response unexpected: %d %v", status, out)
 	}
@@ -562,6 +603,14 @@ func TestP4ToolchainAuthorizeIngestRawBypassAndNoAutoFindings(t *testing.T) {
 			if !strings.Contains(p, "REDACTED") {
 				t.Fatalf("toolchain fact missing redaction: %s", p)
 			}
+			for _, bad := range []string{"<script", "<b>", "\u202e", "```"} {
+				if strings.Contains(p, bad) {
+					t.Fatalf("toolchain fact kept untrusted markup %q: %s", bad, p)
+				}
+			}
+			if !strings.Contains(p, `"untrusted": true`) || !strings.Contains(p, `"trust": "tool_output"`) {
+				t.Fatalf("toolchain fact missing untrusted marker: %s", p)
+			}
 		}
 	}
 	if !foundFact {
@@ -580,6 +629,33 @@ func TestP4ToolchainAuthorizeIngestRawBypassAndNoAutoFindings(t *testing.T) {
 	if findingsAfter != findingsBefore {
 		t.Fatal("toolchain ingest must never auto-create findings")
 	}
+	// Out-of-scope target rejects the whole ingest (even with facts only).
+	badTarget := map[string]any{
+		"task_id": f.taskID, "intent_id": intentID, "tool": "nuclei", "target": "https://evil.other-domain.example/",
+		"assets": []any{}, "facts": []any{map[string]any{"summary": "candidate", "detail": "x"}},
+	}
+	if status, _ := f.toolRequest(t, f.s.toolchainIngest, badTarget, intentToken); status != http.StatusForbidden {
+		t.Fatalf("out-of-scope target ingest should 403, got %d", status)
+	}
+	// Facts without in-scope target and without accepted assets are rejected.
+	noAnchor := map[string]any{"task_id": f.taskID, "tool": "nuclei", "assets": []any{}, "facts": []any{map[string]any{"summary": "orphan fact"}}}
+	if status, _ := f.toolRequest(t, f.s.toolchainIngest, noAnchor, token); status != http.StatusForbidden {
+		t.Fatalf("unanchored facts ingest should 403, got %d", status)
+	}
+	// >20 facts is rejected instead of silently truncated.
+	manyFacts := make([]any, 21)
+	for i := range manyFacts {
+		manyFacts[i] = map[string]any{"summary": fmt.Sprintf("fact %d", i)}
+	}
+	tooManyFacts := map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://" + f.host, "assets": []any{}, "facts": manyFacts}
+	if status, _ := f.toolRequest(t, f.s.toolchainIngest, tooManyFacts, token); status != http.StatusBadRequest {
+		t.Fatalf(">20 facts should 400, got %d", status)
+	}
+	// Facts-only (nuclei-style) is allowed when target is in scope.
+	factsOnly := map[string]any{"task_id": f.taskID, "tool": "nuclei", "target": "https://" + f.host + "/", "assets": []any{}, "facts": []any{map[string]any{"summary": "nuclei lead", "detail": "check manually"}}}
+	if status, out := f.toolRequest(t, f.s.toolchainIngest, factsOnly, token); status != 200 || out["facts_recorded"] != float64(1) {
+		t.Fatalf("in-scope facts-only ingest: %d %v", status, out)
+	}
 
 	// Raw recon binaries are blocked in bounty Bash; wrapper name is not matched.
 	ctx := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: f.taskID, EngagementMode: db.EngagementModeBounty})
@@ -590,20 +666,46 @@ func TestP4ToolchainAuthorizeIngestRawBypassAndNoAutoFindings(t *testing.T) {
 	if name, blocked := bountyDirectToolchainInvocation("Bash", json.RawMessage(`{"command":"artex-bounty-tool httpx --target https://x"}`)); blocked {
 		t.Fatalf("wrapper invocation must not match raw block: %s", name)
 	}
-	table := []struct {
-		cmd  string
+	scannerTable := []struct {
+		name string
+		tool string
+		in   map[string]string
 		want bool
 	}{
-		{"FOO=1 /usr/local/bin/nuclei -u https://x", true},
-		{"echo ok && sqlmap -u https://x", true},
-		{"echo ok; subfinder -d x", true},
-		{"curl https://x | grep nuclei", false},
-		{"python3 -c 'print(1)'", false},
+		{"env-prefix", "Bash", map[string]string{"command": "FOO=1 /usr/local/bin/nuclei -u https://x"}, true},
+		{"and-chain", "Bash", map[string]string{"command": "echo ok && sqlmap -u https://x"}, true},
+		{"semicolon", "Bash", map[string]string{"command": "echo ok; subfinder -d x"}, true},
+		{"bash-c", "Bash", map[string]string{"command": `bash -c "nuclei -u https://x"`}, true},
+		{"sh-c-single", "Bash", map[string]string{"command": "sh -c 'subfinder -d x'"}, true},
+		{"timeout", "Bash", map[string]string{"command": "timeout 60 nuclei -u https://x"}, true},
+		{"nice", "Bash", map[string]string{"command": "nice -n 5 ffuf -u https://x/FUZZ -w common.txt"}, true},
+		{"env-i", "Bash", map[string]string{"command": "env -i PATH=/opt/artex-tools/bin subfinder -d x"}, true},
+		{"stdbuf", "Bash", map[string]string{"command": "stdbuf -o0 nuclei -u https://x"}, true},
+		{"exec", "Bash", map[string]string{"command": "exec subfinder -d x"}, true},
+		{"var-indirect", "Bash", map[string]string{"command": "c=subfinder; $c -d x"}, true},
+		{"if-prefix", "Bash", map[string]string{"command": "if subfinder -d x; then echo yes; fi"}, true},
+		{"sudo", "Bash", map[string]string{"command": "sudo -u root nuclei -u https://x"}, true},
+		{"xargs", "Bash", map[string]string{"command": "xargs -n1 subfinder"}, true},
+		{"pipe-xargs", "Bash", map[string]string{"command": "echo subfinder | xargs"}, true},
+		{"python-inline", "Bash", map[string]string{"command": `python3 -c "import os; os.system('nuclei -u https://x')"`}, true},
+		{"absolute-path", "Bash", map[string]string{"command": "/opt/artex-tools/bin/subfinder -d x"}, true},
+		{"token-env", "Bash", map[string]string{"command": "echo $ARTEX_TOOL_TOKEN"}, true},
+		{"shell-send", "shell_send", map[string]string{"text": "timeout 30 nuclei -u https://x"}, true},
+		{"double-quoted-subst", "Bash", map[string]string{"command": `echo "$(nuclei -u https://x)"`}, true},
+		{"double-quoted-backtick", "Bash", map[string]string{"command": "echo \"`subfinder -d x`\""}, true},
+		{"shell-open", "shell_open", map[string]string{"command": "env -i subfinder -d x"}, true},
+		{"wrapper-httpx", "Bash", map[string]string{"command": "artex-bounty-tool httpx --target https://x"}, false},
+		{"wrapper-nuclei", "Bash", map[string]string{"command": "artex-bounty-tool nuclei --target https://x"}, false},
+		{"curl-grep", "Bash", map[string]string{"command": "curl https://x | grep nuclei"}, false},
+		{"echo", "Bash", map[string]string{"command": "echo ok"}, false},
+		{"python-benign", "Bash", map[string]string{"command": `python3 -c 'print(1)'`}, false},
+		{"bash-c-benign", "Bash", map[string]string{"command": `bash -c "echo ok"`}, false},
+		{"grep-arg", "Bash", map[string]string{"command": "grep nuclei notes.txt"}, false},
 	}
-	for _, tc := range table {
-		raw, _ := json.Marshal(map[string]string{"command": tc.cmd})
-		if _, got := bountyDirectToolchainInvocation("Bash", raw); got != tc.want {
-			t.Fatalf("raw tool detection(%q)=%v want %v", tc.cmd, got, tc.want)
+	for _, tc := range scannerTable {
+		raw, _ := json.Marshal(tc.in)
+		if got, bad := bountyDirectToolchainInvocation(tc.tool, raw); bad != tc.want {
+			t.Fatalf("raw tool detection %s(%v)=%q,%v want blocked=%v", tc.name, tc.in, got, bad, tc.want)
 		}
 	}
 }
@@ -674,4 +776,44 @@ func TestP4DeepDiveClaimLimitAndVerifiedFindingPipeline(t *testing.T) {
 	if intentNode == nil || !intentRequestsDeepDive(intentNode) {
 		t.Fatalf("deep-dive intent payload missing marker: %+v", intentNode)
 	}
+	// Detached/chat resume path must also enforce the single-active deep-dive limit.
+	e.deepDiveMu.Lock()
+	e.deepDiveActive[f.task.ID] = dd1
+	e.deepDiveMu.Unlock()
+	pausedNode := &db.Node{ID: dd2, Kind: db.KindIntent, Payload: json.RawMessage(`{"summary":"dd two","deep_dive":true}`)}
+	if _, err := e.reserveDetachedDeepDive(f.task.ID, pausedNode); err == nil {
+		t.Fatal("detached resume must be rejected while another deep-dive is active")
+	}
+	e.releaseDeepDiveClaim(f.task.ID, dd1)
+	reserved, err := e.reserveDetachedDeepDive(f.task.ID, pausedNode)
+	if err != nil || !reserved {
+		t.Fatalf("detached resume reservation after release failed: reserved=%v err=%v", reserved, err)
+	}
+	e.releaseDeepDiveClaim(f.task.ID, dd2)
+	if reserved2, err := e.reserveDetachedDeepDive(f.task.ID, &db.Node{ID: dd2, Kind: db.KindIntent, Payload: json.RawMessage(`{"summary":"normal"}`)}); err != nil || reserved2 {
+		t.Fatalf("non-deep-dive intent must not reserve: reserved=%v err=%v", reserved2, err)
+	}
+	// Exercise the actual chat-resume path: with another deep dive active it must
+	// reject before CAS/run and leave the paused intent untouched.
+	pausedID, err := f.task.Store.AddIntent(map[string]any{"summary": "paused dd", "deep_dive": true}, 4, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pg.Exec(`UPDATE exploration_nodes SET state='paused' WHERE id=$1`, pausedID); err != nil {
+		t.Fatal(err)
+	}
+	e.SetAuthoritativeAgentResolver(func(_ *Task) (*agent.Planner, *agent.Worker) {
+		return nil, agent.NewWorker(nil, "mock", t.TempDir(), nil, 0, 0)
+	})
+	e.deepDiveMu.Lock()
+	e.deepDiveActive[f.task.ID] = dd1
+	e.deepDiveMu.Unlock()
+	err = e.runDetachedIntent(context.Background(), f.task, pausedID, "req-1", "continue", "continue")
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "deep-dive") {
+		t.Fatalf("runDetachedIntent should reject while deep-dive active, got %v", err)
+	}
+	if n, _ := f.task.Store.GetNode(pausedID); n == nil || n.State != "paused" {
+		t.Fatalf("rejected detached deep-dive must remain paused, got %+v", n)
+	}
+	e.releaseDeepDiveClaim(f.task.ID, dd1)
 }

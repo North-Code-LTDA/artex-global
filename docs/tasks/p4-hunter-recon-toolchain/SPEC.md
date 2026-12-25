@@ -61,14 +61,20 @@ Aumentar a capacidade de caça do ARTEX mantendo os gates de segurança existent
 ## Settings/feature flags (default OFF)
 - `deep_dive_enabled` (default false).
 - `recon_ingest_enabled` (default false; exige `campaign_enabled`).
-- `bounty_toolchain_enabled` (default false; exige `campaign_enabled`).
+- `bounty_toolchain_enabled` (default false; exige `campaign_enabled` — verificado também no
+  servidor em authorize/ingest/prompt/env).
 - `bounty_active_tools_enabled` (default false; exige toolchain; libera `ffuf`/`nuclei`/`sqlmap`).
 - `bounty_passive_datasources` (default vazio; lista explícita normalizada/validada de
   datasources permitidos: `crtsh`, `hackertarget`, `alienvault`, `certspotter`, `github`,
   `wayback`, `commoncrawl`, `otx`, `urlscan`, `virustotal`, `threatbook`, `fofa`, `shodan`,
   `quake`, `passivedns`, `bufferover`, `dnsdumpster`, `riddler`).
-- Token interno `tool_api_token` (gerado aleatoriamente 32 bytes, persistido em settings,
-  nunca exposto em `/api/settings`/logs); usado pelos wrappers em `X-ARTEX-Tool-Token`.
+- Segredo interno `tool_api_token` (32 bytes aleatórios, persistido em settings, nunca exposto
+  em `/api/settings`/logs) usado apenas como chave HMAC. Cada execução de worker recebe um
+  token curto derivado `v1.<task>.<intent>.<exp>.<hmac>` (validade 12h, vinculado a
+  task_id+intent_id do corpo) enviado em `X-ARTEX-Tool-Token`; token de outra tarefa/intenção
+  ou o segredo bruto são rejeitados (401). O wrapper remove `ARTEX_*` do ambiente dos
+  binários filhos; comandos Bash que referenciam explicitamente `ARTEX_TOOL_TOKEN` são
+  bloqueados em bounty.
 
 ## APIs
 ### Recon (JWT; exigem `campaign_enabled` + `recon_ingest_enabled`)
@@ -82,14 +88,18 @@ Aumentar a capacidade de caça do ARTEX mantendo os gates de segurança existent
 - `GET /api/tasks/{id}/recon/imports?limit=` → histórico de lotes.
 - `PATCH /api/tasks/{id}/recon/queue/{itemID}` `{status}` → atualiza fila.
 ### Toolchain (token interno `X-ARTEX-Tool-Token`; não usa JWT)
-- `POST /api/toolchain/authorize` `{task_id, tool, target, datasource?}` → `{allowed, reason?,
-  action, datasources?, rate_limit?, proxy_required?}`. Exige `bounty_toolchain_enabled`,
-  kill switch desligado, tarefa bounty, política/escopo; ativos exigem
-  `bounty_active_tools_enabled`; passivos exigem datasource configurado e compatível.
+- `POST /api/toolchain/authorize` `{task_id, intent_id?, tool, target, datasource?}` →
+  `{allowed, reason?, action, datasources?, rate_limit?, proxy_required?, proxy_url?}`.
+  Exige token vinculado, `campaign_enabled`+`bounty_toolchain_enabled`, kill switch
+  desligado, tarefa bounty, política/escopo; ativos exigem `bounty_active_tools_enabled`;
+  passivos exigem datasource configurado e compatível; HTTP/ativos retornam o `proxy_url`
+  canônico do proxy pinado (wrapper usa esse valor e falha se o env divergir).
 - `POST /api/toolchain/ingest` `{task_id, intent_id?, tool, target?, assets:[...], facts:[...]}`
-  (máx. 2 MiB, 2000 ativos, 20 fatos) → revalida escopo, sanitiza/redige, upsert de ativos
-  com proveniência `toolchain`, registra fatos no grafo de exploração (âncora no intent
-  quando válido, com elo `yields`; `RememberExplorationFactTx`/P2) e **nunca** cria findings.
+  (máx. 2 MiB, 2000 ativos, 20 fatos; >20 → 400) → valida escopo do `target` e dos ativos,
+  exige target em escopo ou ativo aceito para registrar fatos, sanitiza/redige markup/bidi/
+  PII/segredos e marca fatos como não confiáveis (`untrusted=true`), upsert de ativos com
+  proveniência `toolchain`, registra fatos no grafo de exploração (âncora no intent quando
+  válido, com elo `yields`; `RememberExplorationFactTx`/P2) e **nunca** cria findings.
   Retorna contagens `{assets_accepted, assets_out_of_scope, assets_invalid, facts_recorded}`.
 
 ## Requisitos de UI mínima

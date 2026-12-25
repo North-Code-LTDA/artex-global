@@ -4211,7 +4211,8 @@
       "queueFailed": "Error de cola: {error}",
       "statusSaved": "Estado de cola actualizado",
       "taskRequired": "Selecciona una tarea primero",
-      "contentRequired": "Proporciona contenido de recon"
+      "contentRequired": "Proporciona contenido de recon",
+      "invalidUtf8": "El archivo no es UTF-8 válido"
     },
     "sourceTypes": {
       "text": "Texto / auto",

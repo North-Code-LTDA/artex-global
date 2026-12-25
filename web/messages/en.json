@@ -4211,7 +4211,8 @@
       "queueFailed": "Queue error: {error}",
       "statusSaved": "Queue status updated",
       "taskRequired": "Select a task first",
-      "contentRequired": "Provide recon content"
+      "contentRequired": "Provide recon content",
+      "invalidUtf8": "File is not valid UTF-8"
     },
     "sourceTypes": {
       "text": "Text / auto",

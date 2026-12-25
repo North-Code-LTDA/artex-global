@@ -2,7 +2,6 @@ package server
 
 import (
 	"fmt"
-	"os"
 	"strings"
 )
 
@@ -38,16 +37,11 @@ func (s *Server) toolchainEnv(taskID, intentID int64, mode string) []string {
 	if mode != "bounty" || !s.bountyToolchainEnabledBool() || taskID <= 0 {
 		return nil
 	}
-	token, err := s.toolAPIToken()
+	token, err := s.toolTokenFor(taskID, intentID)
 	if err != nil || token == "" {
 		return nil
 	}
-	base := strings.TrimSpace(os.Getenv("ARTEX_TOOL_API_URL"))
-	if base == "" {
-		base = "http://127.0.0.1:8787"
-	}
 	env := []string{
-		"ARTEX_API_URL=" + strings.TrimRight(base, "/"),
 		"ARTEX_TOOL_TOKEN=" + token,
 		fmt.Sprintf("ARTEX_TASK_ID=%d", taskID),
 		"ARTEX_ENGAGEMENT_MODE=" + mode,

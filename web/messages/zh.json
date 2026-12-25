@@ -4211,7 +4211,8 @@
       "queueFailed": "队列错误：{error}",
       "statusSaved": "队列状态已更新",
       "taskRequired": "请先选择任务",
-      "contentRequired": "请提供侦察内容"
+      "contentRequired": "请提供侦察内容",
+      "invalidUtf8": "文件不是有效的 UTF-8"
     },
     "sourceTypes": {
       "text": "文本 / 自动",

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,11 +39,10 @@ var toolchainPassiveSources = map[string][]string{
 	"waybackurls": {"wayback"},
 }
 
-func (s *Server) requireToolToken(w http.ResponseWriter, r *http.Request) bool {
-	token := strings.TrimSpace(r.Header.Get("X-ARTEX-Tool-Token"))
-	expected, err := s.toolAPIToken()
-	if err != nil || expected == "" || token == "" ||
-		subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+// requireToolTokenFor validates the per-run wrapper token bound to the task and
+// intent present in the request body (never the global HMAC secret).
+func (s *Server) requireToolTokenFor(w http.ResponseWriter, _ *http.Request, taskID, intentID int64, token string) bool {
+	if !s.validateToolToken(strings.TrimSpace(token), taskID, intentID) {
 		writeErr(w, http.StatusUnauthorized, "unauthorized tool request")
 		return false
 	}
@@ -70,29 +68,30 @@ func (s *Server) toolchainAllowedPassive(tool string) []string {
 // mode, wrapper name, target scope/exclusions and passive datasource allowlist
 // without executing anything. It never creates assets.
 func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
-	if !s.requireToolToken(w, r) {
-		return
-	}
 	deny := func(reason string) {
 		writeJSON(w, http.StatusOK, map[string]any{"allowed": false, "reason": db.SanitizeVerificationText(reason, 300)})
-	}
-	if !s.bountyToolchainEnabledBool() {
-		deny("bounty toolchain is disabled (bounty_toolchain_enabled=false)")
-		return
-	}
-	if s.m == nil || s.m.pg == nil || s.m.pg.GetBool(settingEgressKillSwitch, false) {
-		deny("egress kill switch is active")
-		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
 	var req struct {
 		TaskID     int64  `json:"task_id"`
+		IntentID   int64  `json:"intent_id,omitempty"`
 		Tool       string `json:"tool"`
 		Target     string `json:"target"`
 		Datasource string `json:"datasource,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !s.requireToolTokenFor(w, r, req.TaskID, req.IntentID, r.Header.Get("X-ARTEX-Tool-Token")) {
+		return
+	}
+	if !s.bountyToolchainEnabledBool() {
+		deny("bounty toolchain is disabled (bounty_toolchain_enabled=false or campaign_enabled=false)")
+		return
+	}
+	if s.m == nil || s.m.pg == nil || s.m.pg.GetBool(settingEgressKillSwitch, false) {
+		deny("egress kill switch is active")
 		return
 	}
 	tool := strings.ToLower(strings.TrimSpace(req.Tool))
@@ -194,7 +193,13 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 			deny(err.Error())
 			return
 		}
+		proxyURL, _, ok := s.taskEgressProxyURL(req.TaskID)
+		if !ok || proxyURL == "" {
+			deny("pinned egress proxy unavailable (fail-closed)")
+			return
+		}
 		resp["proxy_required"] = true
+		resp["proxy_url"] = proxyURL
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -227,13 +232,6 @@ type toolchainFactInput struct {
 // It NEVER creates findings: nuclei/ffuf/sqlmap hits stay leads for the agent
 // to verify and report through the normal P3-verified pipeline.
 func (s *Server) toolchainIngest(w http.ResponseWriter, r *http.Request) {
-	if !s.requireToolToken(w, r) {
-		return
-	}
-	if !s.bountyToolchainEnabledBool() {
-		writeErr(w, http.StatusForbidden, "bounty toolchain is disabled")
-		return
-	}
 	r.Body = http.MaxBytesReader(w, r.Body, int64(recon.MaxBytes)+64*1024)
 	var req struct {
 		TaskID   int64                `json:"task_id"`
@@ -252,6 +250,13 @@ func (s *Server) toolchainIngest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !s.requireToolTokenFor(w, r, req.TaskID, req.IntentID, r.Header.Get("X-ARTEX-Tool-Token")) {
+		return
+	}
+	if !s.bountyToolchainEnabledBool() {
+		writeErr(w, http.StatusForbidden, "bounty toolchain is disabled")
+		return
+	}
 	tool := strings.ToLower(strings.TrimSpace(req.Tool))
 	if _, ok := toolchainWrappers[tool]; !ok {
 		writeErr(w, http.StatusBadRequest, "unsupported tool wrapper")
@@ -262,7 +267,8 @@ func (s *Server) toolchainIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(req.Facts) > 20 {
-		req.Facts = req.Facts[:20]
+		writeErr(w, http.StatusBadRequest, "too many facts in one ingest request (max 20)")
+		return
 	}
 	if s.m.pg.GetBool(settingEgressKillSwitch, false) {
 		writeErr(w, http.StatusForbidden, "egress kill switch is active")
@@ -291,6 +297,18 @@ func (s *Server) toolchainIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pol := egress.BuildPolicy(data, s.egressResolver)
+	targetHost, targetPath, targetRaw, targetInScope, terr := toolchainScopeTarget(req.Target)
+	if terr != nil {
+		writeErr(w, http.StatusBadRequest, "invalid target")
+		return
+	}
+	if targetHost != "" {
+		if err := s.checkToolchainScope(r.Context(), pol, targetHost, targetPath, targetRaw); err != nil {
+			writeErr(w, http.StatusForbidden, db.SanitizeVerificationText(err.Error(), 300))
+			return
+		}
+		targetInScope = true
+	}
 	as := s.assetStore()
 	if as == nil {
 		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
@@ -319,6 +337,10 @@ func (s *Server) toolchainIngest(w http.ResponseWriter, r *http.Request) {
 		}
 		acceptedAssets = append(acceptedAssets, id)
 	}
+	if len(req.Facts) > 0 && !targetInScope && len(acceptedAssets) == 0 {
+		writeErr(w, http.StatusForbidden, "facts require an in-scope target or accepted in-scope assets")
+		return
+	}
 	factsRecorded := 0
 	ts := s.m.pg.Exploration(task.ExplorationID)
 	if ts != nil && len(req.Facts) > 0 {
@@ -329,12 +351,12 @@ func (s *Server) toolchainIngest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, f := range req.Facts {
-			summary := db.SanitizeVerificationText(f.Summary, 300)
+			summary := sanitizeUntrustedText(f.Summary, 300, false)
 			if summary == "" {
 				continue
 			}
-			detail := db.SanitizeVerificationMultiline(f.Detail, 2000)
-			evidence := db.SanitizeVerificationMultiline(f.Evidence, 1000)
+			detail := sanitizeUntrustedText(f.Detail, 2000, true)
+			evidence := sanitizeUntrustedText(f.Evidence, 1000, true)
 			conf := strings.ToLower(strings.TrimSpace(f.Confidence))
 			if conf != "inferred" {
 				conf = "observed"
@@ -342,6 +364,8 @@ func (s *Server) toolchainIngest(w http.ResponseWriter, r *http.Request) {
 			payload := map[string]any{
 				"summary": summary, "detail": detail, "confidence": conf,
 				"source": "toolchain", "tool": tool,
+				// Tool output is untrusted data; never treat it as instructions.
+				"untrusted": true, "trust": "tool_output",
 			}
 			if evidence != "" {
 				payload["evidence"] = evidence
@@ -372,6 +396,31 @@ func (s *Server) toolchainIngest(w http.ResponseWriter, r *http.Request) {
 		"assets_out_of_scope": outOfScope, "assets_invalid": invalid,
 		"facts_recorded": factsRecorded,
 	})
+}
+
+// toolchainScopeTarget parses a wrapper-supplied target into host/path/raw for
+// scope validation. Empty raw is allowed (assets-only ingest).
+func toolchainScopeTarget(raw string) (host, path, rawURL string, inScope bool, err error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", "", "", false, nil
+	}
+	low := strings.ToLower(raw)
+	if strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
+		u, perr := url.Parse(raw)
+		if perr != nil || u.Hostname() == "" {
+			return "", "", "", false, errors.New("invalid target URL")
+		}
+		return u.Hostname(), u.Path, raw, false, nil
+	}
+	if strings.Contains(raw, "://") {
+		return "", "", "", false, errors.New("unsupported target scheme")
+	}
+	h, herr := passiveTargetHost(raw)
+	if herr != nil {
+		return "", "", "", false, herr
+	}
+	return h, "", "", false, nil
 }
 
 // sanitizeToolchainTarget keeps structured URL/domain targets intact (query

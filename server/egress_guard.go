@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
@@ -119,56 +118,4 @@ func (s *Server) checkEgress(ctx context.Context, tool string, input json.RawMes
 		release = releaseAll
 	}
 	return true, "", release
-}
-
-// bountyDirectToolchainInvocation detects an agent Bash command that directly
-// executes one of the bundled recon binaries instead of the authorized wrapper.
-// The binaries ignore HTTP(S)_PROXY (or need wrapper-enforced proxy/datasource/
-// scope flags), so raw invocation is denied in bounty mode as defense in depth.
-func bountyDirectToolchainInvocation(tool string, input json.RawMessage) (string, bool) {
-	lt := strings.ToLower(strings.TrimSpace(tool))
-	if lt != "bash" && !strings.Contains(lt, "shell") {
-		return "", false
-	}
-	var payload struct {
-		Command string `json:"command"`
-	}
-	if err := json.Unmarshal(input, &payload); err != nil || strings.TrimSpace(payload.Command) == "" {
-		return "", false
-	}
-	banned := map[string]bool{
-		"subfinder": true, "httpx": true, "katana": true, "gau": true,
-		"waybackurls": true, "dnsx": true, "ffuf": true, "nuclei": true, "sqlmap": true,
-	}
-	// Split shell command into rough segments; inspect the first executable
-	// token of each segment (skipping env assignments / env / sudo / xargs).
-	repl := strings.NewReplacer(";", "\n", "&&", "\n", "||", "\n", "|", "\n", "`", "\n", "$(", "\n")
-	for _, seg := range strings.Split(repl.Replace(payload.Command), "\n") {
-		fields := strings.Fields(strings.TrimSpace(seg))
-		for i := 0; i < len(fields); i++ {
-			f := strings.Trim(fields[i], "\"'(){}")
-			if f == "" {
-				continue
-			}
-			if strings.Contains(f, "=") && !strings.HasPrefix(f, "/") && !strings.HasPrefix(f, ".") {
-				continue // env assignment
-			}
-			base := pathBase(f)
-			if base == "env" || base == "sudo" || base == "command" || base == "nohup" || base == "time" || base == "xargs" {
-				continue
-			}
-			if banned[base] {
-				return base, true
-			}
-			break
-		}
-	}
-	return "", false
-}
-
-func pathBase(p string) string {
-	if i := strings.LastIndexAny(p, "/\\"); i >= 0 {
-		return strings.ToLower(p[i+1:])
-	}
-	return strings.ToLower(p)
 }

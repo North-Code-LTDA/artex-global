@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/egress"
@@ -207,11 +208,11 @@ func sanitizeReconMetadata(meta map[string]any) map[string]any {
 func sanitizeReconValue(v any) any {
 	switch t := v.(type) {
 	case string:
-		return db.SanitizeVerificationText(t, 500)
+		return sanitizeUntrustedText(t, 500, false)
 	case []string:
 		out := make([]string, 0, len(t))
 		for _, s := range t {
-			out = append(out, db.SanitizeVerificationText(s, 200))
+			out = append(out, sanitizeUntrustedText(s, 200, false))
 		}
 		return out
 	case []any:
@@ -260,8 +261,8 @@ func (s *Server) prepareReconPlan(ctx context.Context, taskID int64, req *reconI
 		Result: res, SourceType: res.SourceType, Filename: db.SanitizeVerificationText(res.Filename, 120), Bytes: res.Bytes,
 	}
 	for _, inv := range res.Invalid {
-		inv.Value = db.SanitizeVerificationText(inv.Value, 240)
-		inv.Reason = db.SanitizeVerificationText(inv.Reason, 160)
+		inv.Value = sanitizeUntrustedText(inv.Value, 240, false)
+		inv.Reason = sanitizeUntrustedText(inv.Reason, 160, false)
 		plan.Invalid = append(plan.Invalid, inv)
 	}
 	data, err := s.m.pg.LoadTaskEgressPolicy(taskID)
@@ -275,7 +276,15 @@ func (s *Server) prepareReconPlan(ctx context.Context, taskID int64, req *reconI
 	}
 	var keys []string
 	resolveCache := map[string][]net.IP{}
-	resolveBudget := 128
+	resolveBudget := 64
+	resolveCtx := ctx
+	cancelResolve := func() {}
+	if plan.Policy != nil && plan.Policy.HasIPExclusions() {
+		// Bound the whole best-effort DNS pass for the batch (not per-host) so a
+		// hostile import cannot multiply resolver timeouts.
+		resolveCtx, cancelResolve = context.WithTimeout(ctx, 5*time.Second)
+	}
+	defer cancelResolve()
 	checkScope := func(it recon.ParsedItem) error {
 		host := it.TargetHost()
 		path, rawURL := it.TargetPathURL()
@@ -283,9 +292,9 @@ func (s *Server) prepareReconPlan(ctx context.Context, taskID int64, req *reconI
 			return plan.Policy.CheckTargetScope(host, path, rawURL, nil)
 		}
 		ips, ok := resolveCache[host]
-		if !ok && resolveBudget > 0 {
+		if !ok && resolveBudget > 0 && resolveCtx.Err() == nil {
 			resolveBudget--
-			if resolved, err := egress.ResolveHost(ctx, s.egressResolver, host); err == nil {
+			if resolved, err := egress.ResolveHost(resolveCtx, s.egressResolver, host); err == nil {
 				ips = resolved
 			}
 			resolveCache[host] = ips
@@ -370,7 +379,7 @@ func (s *Server) previewReconImport(w http.ResponseWriter, r *http.Request, task
 		reason := ""
 		switch {
 		case !it.InScope:
-			key, reason = "out_of_scope", db.SanitizeVerificationText(it.ScopeReason, 240)
+			key, reason = "out_of_scope", sanitizeUntrustedText(it.ScopeReason, 240, false)
 		case it.Existing:
 			key = "duplicate"
 		}
@@ -399,13 +408,12 @@ func (s *Server) previewReconImport(w http.ResponseWriter, r *http.Request, task
 }
 
 func (s *Server) commitReconImport(w http.ResponseWriter, r *http.Request, taskID int64, req *reconImportRequest) {
-	plan, status, err := s.prepareReconPlan(r.Context(), taskID, req, true)
+	plan, status, err := s.prepareReconPlan(r.Context(), taskID, req, false)
 	if err != nil {
 		writeErr(w, status, db.SanitizeVerificationText(err.Error(), 400))
 		return
 	}
-	as := s.assetStore()
-	if as == nil {
+	if s.assetStore() == nil {
 		writeErr(w, http.StatusServiceUnavailable, "database unavailable")
 		return
 	}
@@ -422,26 +430,14 @@ func (s *Server) commitReconImport(w http.ResponseWriter, r *http.Request, taskI
 		sourceSummary = string([]rune(sourceSummary)[:200])
 	}
 	var items []db.ReconCommitItem
+	parsedByCandidate := map[*db.ReconCommitCandidate]recon.ParsedItem{}
 	for _, it := range plan.Items {
 		if !it.InScope {
 			items = append(items, db.ReconCommitItem{NonTarget: &db.ReconCommitNonTarget{
 				Kind: it.Sanitized.Kind, Value: it.Sanitized.Value, Status: "out_of_scope",
-				Reason: db.SanitizeVerificationText(it.ScopeReason, 240), Priority: it.Sanitized.Priority,
+				Reason: sanitizeUntrustedText(it.ScopeReason, 240, false), Priority: it.Sanitized.Priority,
 			}})
 			continue
-		}
-		var assetID *int64
-		if !it.Existing {
-			id, aerr := s.upsertReconAsset(as, taskID, it.Sanitized, sourceSummary, "recon")
-			if aerr != nil {
-				log.Printf("[recon] task %d asset upsert failed for %s: %v", taskID, it.Sanitized.Kind, aerr)
-				items = append(items, db.ReconCommitItem{NonTarget: &db.ReconCommitNonTarget{
-					Kind: it.Sanitized.Kind, Value: it.Sanitized.Value, Status: "rejected",
-					Reason: db.SanitizeVerificationText(aerr.Error(), 240), Priority: it.Sanitized.Priority,
-				}})
-				continue
-			}
-			assetID = &id
 		}
 		prov := map[string]any{
 			"source_type": plan.SourceType,
@@ -451,10 +447,14 @@ func (s *Server) commitReconImport(w http.ResponseWriter, r *http.Request, taskI
 		if it.Sanitized.Metadata != nil {
 			prov["metadata"] = it.Sanitized.Metadata
 		}
-		items = append(items, db.ReconCommitItem{Candidate: &db.ReconCommitCandidate{
+		// Asset creation + provenance happen INSIDE the import transaction via
+		// the callback, so any failure rolls back batch/target/assets together.
+		cand := &db.ReconCommitCandidate{
 			Kind: it.Sanitized.Kind, DedupKey: it.Item.DedupKey, Value: it.Sanitized.Value,
-			Priority: it.Sanitized.Priority, AssetID: assetID, SourceType: plan.SourceType, Provenance: prov,
-		}})
+			Priority: it.Sanitized.Priority, SourceType: plan.SourceType, Provenance: prov,
+		}
+		parsedByCandidate[cand] = it.Sanitized
+		items = append(items, db.ReconCommitItem{Candidate: cand})
 	}
 	for _, inv := range plan.Invalid {
 		items = append(items, db.ReconCommitItem{NonTarget: &db.ReconCommitNonTarget{
@@ -462,13 +462,20 @@ func (s *Server) commitReconImport(w http.ResponseWriter, r *http.Request, taskI
 		}})
 	}
 	actor := "user"
-	imported, err := s.m.pg.CommitReconImport(r.Context(), db.ReconCommitHeader{
+	upsert := func(as *db.AssetStore, c *db.ReconCommitCandidate) (int64, error) {
+		parsed, ok := parsedByCandidate[c]
+		if !ok {
+			return 0, fmt.Errorf("internal recon candidate mapping missing")
+		}
+		return s.upsertReconAsset(as, taskID, parsed, sourceSummary, "recon")
+	}
+	imported, err := s.m.pg.CommitReconImportWithAssets(r.Context(), db.ReconCommitHeader{
 		TaskID: taskID, ProgramID: programID, CampaignID: campaignID,
 		SourceType: plan.SourceType, Filename: plan.Filename, Bytes: plan.Bytes,
 		Actor: actor, WithinDuplicates: plan.Result.WithinDuplicates,
-	}, items)
+	}, items, upsert)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusInternalServerError, db.SanitizeVerificationText(err.Error(), 300))
 		return
 	}
 	counts, _ := s.m.pg.ReconQueueCounts(r.Context(), taskID)

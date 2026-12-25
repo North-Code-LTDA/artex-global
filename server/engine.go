@@ -312,6 +312,9 @@ func (e *Engine) StopTask(taskID string) {
 	e.stamped.Delete(taskID)
 	e.inflight.Delete(taskID)
 	e.coordStarted.Delete(taskID)
+	e.deepDiveMu.Lock()
+	delete(e.deepDiveActive, taskID)
+	e.deepDiveMu.Unlock()
 	e.deleteMu.Lock()
 	e.deleting.Delete(taskID)
 	e.deleteMu.Unlock()
@@ -1375,11 +1378,23 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 	if node == nil || node.Kind != db.KindIntent {
 		return fmt.Errorf("intent not found")
 	}
-	changed, err := t.Store.CompareAndSetIntentState(intentID, "paused", "running")
+	// A deep-dive resumed via chat must obey the same at-most-one-active-deep-dive
+	// invariant as the worker pool. Reserve before the CAS; release if CAS fails.
+	reservedDeepDive, err := e.reserveDetachedDeepDive(t.ID, node)
 	if err != nil {
 		return err
 	}
+	changed, err := t.Store.CompareAndSetIntentState(intentID, "paused", "running")
+	if err != nil {
+		if reservedDeepDive {
+			e.releaseDeepDiveClaim(t.ID, intentID)
+		}
+		return err
+	}
 	if !changed {
+		if reservedDeepDive {
+			e.releaseDeepDiveClaim(t.ID, intentID)
+		}
 		// 재개 CAS 충돌: controlIntent·sendWorkerMessage 의 재개 경로와 의미가 같으므로
 		// task_control.go 의 errIntentCtrlStateConflictFmt 를 재사용해 단일 출처를 유지한다.
 		return fmt.Errorf(errIntentCtrlStateConflictFmt, db.ErrIntentStateConflict)
@@ -1394,6 +1409,9 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 	release = false // ownership of the admission passes to the goroutine
 	go func() {
 		defer e.decInflight(t.ID)
+		if reservedDeepDive {
+			defer e.releaseDeepDiveClaim(t.ID, intentID)
+		}
 		e.runIntent(ctx, t, "chat", worker, node, requestID, agentMessage)
 	}()
 	return nil
@@ -1422,10 +1440,29 @@ func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
 	}
 }
 
+func (e *Engine) deepDiveFlagOn() bool {
+	return e != nil && e.m != nil && e.m.pg != nil && e.m.pg.GetBool(settingDeepDiveEnabled, false)
+}
+
+// reserveDetachedDeepDive enforces the one-active-deep-dive-per-task limit for
+// intents resumed outside the worker pool (human message path).
+func (e *Engine) reserveDetachedDeepDive(taskID string, node *db.Node) (bool, error) {
+	if node == nil || !e.deepDiveFlagOn() || !intentRequestsDeepDive(node) {
+		return false, nil
+	}
+	e.deepDiveMu.Lock()
+	defer e.deepDiveMu.Unlock()
+	if active := e.deepDiveActive[taskID]; active != 0 && active != node.ID {
+		return false, fmt.Errorf("%w: deep-dive intent %d is already active for this task", errWorkControlConflict, active)
+	}
+	e.deepDiveActive[taskID] = node.ID
+	return true, nil
+}
+
 func (e *Engine) claimNext(t *Task, name string) *db.Node {
 	e.deepDiveMu.Lock()
 	defer e.deepDiveMu.Unlock()
-	deepDiveFlag := e.m != nil && e.m.pg != nil && e.m.pg.GetBool(settingDeepDiveEnabled, false)
+	deepDiveFlag := e.deepDiveFlagOn()
 	fr, _ := t.Store.Frontier(20)
 	for _, in := range fr {
 		wantsDeepDive := deepDiveFlag && intentRequestsDeepDive(in)

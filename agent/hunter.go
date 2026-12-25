@@ -208,12 +208,7 @@ func (t *ToolSet) hunterStateTool() actool.CoreTool {
 				}
 				if t.emitActivity != nil && (a.AddStep || note != "") {
 					stJSON, _ := json.Marshal(state)
-					detail := ""
-					if len(stJSON) > 4000 {
-						detail = string(stJSON[:4000]) + "…"
-					} else {
-						detail = string(stJSON)
-					}
+					detail := truncateHunterRunes(string(stJSON), 4000)
 					t.emitActivity(db.Activity{Kind: "hunter_step", Tool: "hunter_state", Summary: firstLine(note, 200), Detail: detail})
 				}
 				return jsonResult(map[string]any{"saved": true, "state": state})
@@ -229,4 +224,13 @@ func (t *ToolSet) hunterStateTool() actool.CoreTool {
 			}
 			return jsonResult(map[string]any{"saved": false, "state": state})
 		})
+}
+
+// truncateHunterRunes truncates by runes (never splits a UTF-8 sequence).
+func truncateHunterRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
 }

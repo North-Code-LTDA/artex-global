@@ -425,10 +425,29 @@ type ReconCommitHeader struct {
 	WithinDuplicates int
 }
 
-// CommitReconImport atomically creates the import batch, upserts in-scope queue
-// targets (new vs duplicate determined inside the transaction), and records
-// every item status. Out-of-scope/invalid entries never create targets/assets.
+// ReconAssetUpserter creates/updates the asset graph row for one in-scope
+// recon candidate inside the CommitReconImportWithAssets transaction.
+type ReconAssetUpserter func(as *AssetStore, c *ReconCommitCandidate) (int64, error)
+
+// CommitReconImport commits an import batch where candidates already carry
+// asset ids (used by tests/low-level callers). See CommitReconImportWithAssets
+// for the transactional asset-creation variant used by the API.
 func (d *DB) CommitReconImport(ctx context.Context, header ReconCommitHeader, items []ReconCommitItem) (*ReconImport, error) {
+	return d.commitReconImport(ctx, header, items, nil)
+}
+
+// CommitReconImportWithAssets atomically creates the import batch, queue
+// targets, asset graph rows + provenance links via upsert, and item audit rows
+// in ONE transaction. Any error (including an asset upsert failure) rolls back
+// everything, so no orphan assets/links are left behind.
+func (d *DB) CommitReconImportWithAssets(ctx context.Context, header ReconCommitHeader, items []ReconCommitItem, upsert ReconAssetUpserter) (*ReconImport, error) {
+	if upsert == nil {
+		return nil, fmt.Errorf("recon asset upserter is required")
+	}
+	return d.commitReconImport(ctx, header, items, upsert)
+}
+
+func (d *DB) commitReconImport(ctx context.Context, header ReconCommitHeader, items []ReconCommitItem, upsert ReconAssetUpserter) (*ReconImport, error) {
 	if header.TaskID <= 0 {
 		return nil, fmt.Errorf("task_id is required")
 	}
@@ -437,6 +456,10 @@ func (d *DB) CommitReconImport(ctx context.Context, header ReconCommitHeader, it
 		return nil, err
 	}
 	defer tx.Rollback() //nolint:errcheck
+	if err := lockCompanyScopeMutation(tx); err != nil {
+		return nil, err
+	}
+	as := &AssetStore{db: d, company: d.Companies(), tx: tx}
 	out := &ReconImport{
 		TaskID: header.TaskID, ProgramID: header.ProgramID, CampaignID: header.CampaignID,
 		SourceType: header.SourceType, Filename: header.Filename, Bytes: header.Bytes,
@@ -500,9 +523,18 @@ RETURNING id, (xmax = 0), asset_id`,
 			if existingAsset.Valid {
 				v := existingAsset.Int64
 				assetID = &v
-			} else if assetID != nil {
-				if _, err := tx.ExecContext(ctx, `UPDATE recon_targets SET asset_id=$2, updated_at=now() WHERE id=$1`, targetID, *assetID); err != nil {
-					return nil, err
+			} else {
+				if assetID == nil && upsert != nil {
+					id, uerr := upsert(as, c)
+					if uerr != nil {
+						return nil, uerr
+					}
+					assetID = &id
+				}
+				if assetID != nil {
+					if _, err := tx.ExecContext(ctx, `UPDATE recon_targets SET asset_id=$2, updated_at=now() WHERE id=$1`, targetID, *assetID); err != nil {
+						return nil, err
+					}
 				}
 			}
 			status := "duplicate"

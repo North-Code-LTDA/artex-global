@@ -76,4 +76,5 @@ deploy incremental em `/opt/artex`.
 - **Nuclei templates:** não embutidos (repo grande); wrapper exige
   `/opt/nuclei-templates` montado e falha claramente sem ele.
 - **Orçamento deep-dive:** caps duros (turns ≤64, duração ≤30m; default 48/20m), nunca
-  aumentam além do cap nem reduzem budget existente; deadline da tarefa continua clampando.
+  aumentam além do cap nem reduzem budget finito existente; base ilimitada (0) passa a ser
+  limitada pelos caps default do deep-dive; deadline da tarefa continua clampando.

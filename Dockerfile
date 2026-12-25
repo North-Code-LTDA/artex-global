@@ -26,14 +26,6 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH:-amd64}" GOBIN=/out \
 
 FROM python:3.12-slim-bookworm
 ARG TARGETARCH
-# P4C: bounded offline wordlist + wrapper + pinned binaries.
-COPY --from=bounty-tools /out/subfinder /out/httpx /out/katana /out/dnsx /out/nuclei /out/ffuf /out/gau /usr/local/bin/
-COPY --from=bounty-tools /opt/sqlmap /opt/sqlmap
-COPY --from=wayback-builder /out/waybackurls /usr/local/bin/waybackurls
-COPY scripts/toolchain/artex-bounty-tool /usr/local/bin/artex-bounty-tool
-COPY scripts/toolchain/wordlists/ /usr/share/artex/wordlists/
-RUN ln -sf /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap \
-    && chmod 0755 /usr/local/bin/artex-bounty-tool /usr/local/bin/waybackurls /usr/local/bin/sqlmap /opt/sqlmap/sqlmap.py
 # 상용 도구: ripgrep / curl / vim 에 더해 recon 에 자주 쓰는 도구 묶음(필요에 따라 추가·삭제).
 # Node 는 NodeSource 에서 20.x 를 설치한다: bookworm 기본 apt nodejs 는 18 이고, Playwright 는 >=20 을 요구한다.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -51,6 +43,17 @@ RUN npm install -g @playwright/mcp@latest @playwright/cli@latest playwright@late
     && playwright-cli --help \
     && playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/*
+# P4C: bounded offline wordlist + wrapper + pinned binaries. The raw binaries live
+# outside PATH (/opt/artex-tools/bin) and are only meant to be invoked by the
+# wrapper; the server also blocks direct invocation in bounty Bash.
+RUN mkdir -p /opt/artex-tools/bin
+COPY --from=bounty-tools /out/subfinder /out/httpx /out/katana /out/dnsx /out/nuclei /out/ffuf /out/gau /opt/artex-tools/bin/
+COPY --from=bounty-tools /opt/sqlmap /opt/sqlmap
+COPY --from=wayback-builder /out/waybackurls /opt/artex-tools/bin/waybackurls
+COPY scripts/toolchain/artex-bounty-tool /usr/local/bin/artex-bounty-tool
+COPY scripts/toolchain/wordlists/ /usr/share/artex/wordlists/
+RUN ln -sf /opt/sqlmap/sqlmap.py /opt/artex-tools/bin/sqlmap \
+    && chmod 0755 /usr/local/bin/artex-bounty-tool /opt/artex-tools/bin/* /opt/sqlmap/sqlmap.py
 WORKDIR /app
 # 미리 컴파일한 해당 아키텍처 바이너리(dist/amd64/artex 또는 dist/arm64/artex)
 COPY dist/${TARGETARCH}/artex /app/artex

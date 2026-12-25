@@ -4211,7 +4211,8 @@
       "queueFailed": "대기열 오류: {error}",
       "statusSaved": "대기열 상태 저장됨",
       "taskRequired": "먼저 작업을 선택하세요",
-      "contentRequired": "정찰 내용을 입력하세요"
+      "contentRequired": "정찰 내용을 입력하세요",
+      "invalidUtf8": "파일이 올바른 UTF-8이 아닙니다"
     },
     "sourceTypes": {
       "text": "텍스트 / 자동",

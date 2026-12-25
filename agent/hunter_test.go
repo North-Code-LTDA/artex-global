@@ -161,8 +161,8 @@ func TestAddIntentDeepDiveRequiresFlag(t *testing.T) {
 	tsx.SetDeepDiveEnabled(func() bool { return false })
 	raw, _ := json.Marshal(map[string]any{"summary": "deep test", "deep_dive": true})
 	res, _ := tsx.addIntent().Call(context.Background(), raw, nil)
-	if !res.IsError && !strings.Contains(strings.ToLower(res.Flatten()), "deep_dive") {
-		t.Fatalf("expected deep_dive rejection with flag off, got %+v text=%s", res, res.Flatten())
+	if !res.IsError || !strings.Contains(strings.ToLower(res.Flatten()), "deep_dive") {
+		t.Fatalf("expected deep_dive flag-off rejection, got IsError=%v text=%s", res.IsError, res.Flatten())
 	}
 	if fr, _ := ts.Frontier(10); len(fr) != 0 {
 		t.Fatalf("rejected intent must not be created: %+v", fr)

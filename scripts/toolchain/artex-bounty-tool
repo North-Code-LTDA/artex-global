@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 
 PROXY_KEYS = (
@@ -40,6 +41,10 @@ PASSIVE_TOOLS = {"subfinder", "gau", "waybackurls"}
 HTTP_TOOLS = {"httpx", "katana", "ffuf", "nuclei", "sqlmap"}
 MAX_ASSETS = 2000
 MAX_FACTS = 20
+PROD_API_URL = "http://127.0.0.1:8787"
+PROD_BIN_DIR = "/opt/artex-tools/bin"
+PROD_WORDLIST_DIR = "/usr/share/artex/wordlists"
+PROD_NUCLEI_TEMPLATES_DIR = "/opt/nuclei-templates"
 
 
 def emit(obj: dict, code: int = 0) -> None:
@@ -62,8 +67,75 @@ def env_required(name: str) -> str:
     return v
 
 
+def testing_mode() -> bool:
+    return os.environ.get("ARTEX_TOOL_TESTING") == "1"
+
+
+def api_base_url() -> str:
+    """Production fixes the local API URL; test mode may override with a loopback URL only."""
+    raw = PROD_API_URL
+    if testing_mode():
+        override = os.environ.get("ARTEX_API_URL", "").strip()
+        if override:
+            raw = override
+    try:
+        u = urllib.parse.urlsplit(raw)
+    except ValueError:
+        fail("invalid ARTEX API URL", 2)
+    if u.scheme not in ("http", "https") or u.username is not None or u.password is not None:
+        fail("invalid ARTEX API URL", 2)
+    if u.hostname not in ("127.0.0.1", "localhost", "::1"):
+        fail("ARTEX API URL must point to loopback", 3)
+    if u.query or u.fragment or u.path not in ("", "/"):
+        fail("invalid ARTEX API URL", 2)
+    return f"{u.scheme}://{u.netloc}"
+
+
+def artifact_dir(env_name: str, default: str) -> str:
+    """Production uses fixed paths; only explicit test mode may override."""
+    if testing_mode():
+        v = os.environ.get(env_name, "").strip()
+        if v:
+            return v
+    return default
+
+
+def safe_out(value, limit: int = 200) -> str:
+    s = str(value or "")
+    out = []
+    for ch in s:
+        code = ord(ch)
+        if code < 32 or code == 127 or 0x202A <= code <= 0x202E or 0x2066 <= code <= 0x2069 or code in (0x200B, 0x200C, 0x200D, 0xFEFF):
+            continue
+        out.append(ch)
+    s = " ".join("".join(out).split())
+    return s if len(s) <= limit else s[: limit - 1] + "…"
+
+
+def sanitize_sample_asset(asset: dict) -> dict:
+    out = {}
+    for key in ("type", "method", "domain", "url", "ip", "record_type", "status_code", "page_title"):
+        if key in asset:
+            val = asset[key]
+            out[key] = val if isinstance(val, int) else safe_out(val, 160)
+    if isinstance(asset.get("params"), list):
+        out["params"] = [safe_out(x, 64) for x in asset["params"][:20]]
+    if isinstance(asset.get("technologies"), list):
+        out["technologies"] = [safe_out(x, 60) for x in asset["technologies"][:12]]
+    return out
+
+
+def parse_timeout() -> int:
+    raw = os.environ.get("ARTEX_TOOL_TIMEOUT", "120").strip()
+    try:
+        n = int(raw)
+    except (TypeError, ValueError):
+        fail("ARTEX_TOOL_TIMEOUT must be an integer", 2)
+    return max(5, min(n, 300))
+
+
 def api_post(path: str, payload: dict) -> dict:
-    base = env_required("ARTEX_API_URL").rstrip("/")
+    base = api_base_url()
     token = env_required("ARTEX_TOOL_TOKEN")
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
@@ -99,24 +171,40 @@ def authorize(tool: str, target: str) -> dict:
         task_num = int(task_id)
     except ValueError:
         fail("ARTEX_TASK_ID must be numeric", 2)
-    resp = api_post("/api/toolchain/authorize", {"task_id": task_num, "tool": tool, "target": target})
+    intent_raw = os.environ.get("ARTEX_INTENT_ID", "").strip()
+    intent_num = int(intent_raw) if intent_raw.isdigit() else 0
+    resp = api_post("/api/toolchain/authorize", {
+        "task_id": task_num, "intent_id": intent_num, "tool": tool, "target": target,
+    })
     if not resp.get("allowed"):
         fail(resp.get("reason") or "denied by server policy", 3, allowed=False)
     return resp
 
 
-def pinned_proxy() -> str:
-    proxy = (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
-             or os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy") or "").strip()
+def pinned_proxy_from_auth(auth: dict) -> str:
+    """Use the server-provided canonical pinned proxy; reject env tampering."""
+    proxy = str(auth.get("proxy_url") or "").strip()
     if not proxy:
-        fail("pinned proxy env (HTTP(S)_PROXY) is required for HTTP/active tools", 3)
-    if "127.0.0.1:1" in proxy:
-        fail("pinned proxy is unavailable (fail-closed placeholder)", 3)
+        fail("server did not provide a pinned proxy (fail-closed)", 3)
+    try:
+        u = urllib.parse.urlsplit(proxy)
+    except ValueError:
+        fail("invalid pinned proxy URL from server", 3)
+    if u.scheme not in ("http", "https") or not u.hostname or any(ord(c) < 33 for c in proxy):
+        fail("invalid pinned proxy URL from server", 3)
+    env_proxy = (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+                 or os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy") or "").strip()
+    if env_proxy and env_proxy.rstrip("/") != proxy.rstrip("/"):
+        fail("pinned proxy mismatch (environment proxy differs from server-authorized proxy)", 3)
     return proxy
 
 
 def tool_env_for(proxy: str, mode: str) -> dict:
     env = dict(os.environ)
+    # Never pass wrapper credentials or ARTEX_* controls to child tools.
+    for k in list(env):
+        if k.startswith("ARTEX_"):
+            env.pop(k, None)
     if mode in ("passive", "dns"):
         # Explicitly allowed passive datasources/DNS do not go through the
         # Company-scoped pinned proxy: remove proxy + proxy-CA overrides so the
@@ -134,15 +222,11 @@ def tool_env_for(proxy: str, mode: str) -> dict:
 
 
 def tool_path(tool: str) -> str:
-    bindir = os.environ.get("ARTEX_TOOL_BIN_DIR", "").strip()
-    if bindir:
-        p = os.path.join(bindir, tool)
-        if os.path.isfile(p) and os.access(p, os.X_OK):
-            return p
-        fail(f"tool binary not found in ARTEX_TOOL_BIN_DIR: {tool}", 4)
-    p = shutil.which(tool)
-    if not p:
-        fail(f"tool binary not found in PATH: {tool}", 4)
+    bindir = artifact_dir("ARTEX_TOOL_BIN_DIR", PROD_BIN_DIR)
+    p = os.path.join(bindir, tool)
+    if os.path.isfile(p) and os.access(p, os.X_OK):
+        return p
+    fail(f"tool binary not found in toolchain bin dir: {tool}", 4)
     return p
 
 
@@ -425,13 +509,14 @@ def main() -> None:
     target = (args.target or "").strip()
     if not target or len(target) > 2048 or any(ord(c) < 32 for c in target):
         fail("invalid --target", 2)
+    if tool == "ffuf" and "FUZZ" not in target:
+        target = target.rstrip("/") + "/FUZZ"
 
     auth = authorize(tool, target)
     action = auth.get("action") or ("passive" if tool in PASSIVE_TOOLS else ("dns" if tool == "dnsx" else ("http" if tool in ("httpx", "katana") else "active")))
-    env = tool_env_for(pinned_proxy() if tool in HTTP_TOOLS else "", action)
-
-    timeout = int(os.environ.get("ARTEX_TOOL_TIMEOUT", "120"))
-    timeout = max(5, min(timeout, 300))
+    proxy = pinned_proxy_from_auth(auth) if tool in HTTP_TOOLS else ""
+    env = tool_env_for(proxy, action)
+    timeout = parse_timeout()
 
     if tool == "subfinder":
         sources = [s for s in auth.get("datasources", []) if re.match(r"^[a-z0-9_-]+$", s)]
@@ -441,12 +526,10 @@ def main() -> None:
         out = run_cmd(cmd, env, timeout)
         assets, facts = parse_subfinder(out, target)
     elif tool == "httpx":
-        proxy = env["HTTPS_PROXY"]
         cmd = [tool_path(tool), "-u", target, "-json", "-silent", "-nc", "-proxy", proxy]
         out = run_cmd(cmd, env, timeout)
         assets, facts = parse_httpx(out, target)
     elif tool == "katana":
-        proxy = env["HTTPS_PROXY"]
         depth = max(1, min(int(args.depth), 3))
         cmd = [tool_path(tool), "-u", target, "-jsonl", "-silent", "-proxy", proxy, "-d", str(depth)]
         out = run_cmd(cmd, env, timeout)
@@ -478,12 +561,14 @@ def main() -> None:
         out = run_cmd(cmd, env, timeout, stdin_text=target + "\n")
         assets, facts = parse_dnsx(out, target)
     elif tool == "ffuf":
-        proxy = env["HTTPS_PROXY"]
-        wl_dir = os.environ.get("ARTEX_WORDLIST_DIR", "/usr/share/artex/wordlists")
+        wl_dir = artifact_dir("ARTEX_WORDLIST_DIR", PROD_WORDLIST_DIR)
         wl_name = (args.wordlist or "").strip()
         if not re.match(r"^[A-Za-z0-9._-]+$", wl_name) or ".." in wl_name:
             fail("invalid wordlist name (basename only)", 2)
-        wl_path = os.path.join(wl_dir, wl_name)
+        base_real = os.path.realpath(wl_dir)
+        wl_path = os.path.realpath(os.path.join(base_real, wl_name))
+        if not (wl_path == base_real or wl_path.startswith(base_real + os.sep)):
+            fail("wordlist escapes allowed directory", 2)
         if not os.path.isfile(wl_path):
             fail(f"wordlist not found: {wl_name}", 4)
         fd, outfile = tempfile.mkstemp(prefix="artex-ffuf-", suffix=".json")
@@ -499,15 +584,13 @@ def main() -> None:
             except OSError:
                 pass
     elif tool == "nuclei":
-        proxy = env["HTTPS_PROXY"]
-        templates = os.environ.get("ARTEX_NUCLEI_TEMPLATES_DIR", "/opt/nuclei-templates")
+        templates = artifact_dir("ARTEX_NUCLEI_TEMPLATES_DIR", PROD_NUCLEI_TEMPLATES_DIR)
         if not os.path.isdir(templates):
             fail("nuclei templates directory not installed (mount /opt/nuclei-templates)", 4)
         cmd = [tool_path(tool), "-u", target, "-jsonl", "-silent", "-nc", "-duc", "-proxy", proxy, "-t", templates]
         out = run_cmd(cmd, env, timeout)
         assets, facts = parse_nuclei(out, target)
     elif tool == "sqlmap":
-        proxy = env["HTTPS_PROXY"]
         tmpdir = tempfile.mkdtemp(prefix="artex-sqlmap-")
         try:
             cmd = [tool_path(tool), "-u", target, "--batch", "--proxy", proxy, "--output-dir", tmpdir,
@@ -526,16 +609,20 @@ def main() -> None:
         assets = assets[:MAX_ASSETS]
     if len(facts) > MAX_FACTS:
         facts = facts[:MAX_FACTS]
-    ingest_payload = {"task_id": int(env_required("ARTEX_TASK_ID")), "tool": tool, "target": target,
-                      "assets": assets, "facts": facts}
     intent_id = os.environ.get("ARTEX_INTENT_ID", "").strip()
-    if intent_id.isdigit() and int(intent_id) > 0:
-        ingest_payload["intent_id"] = int(intent_id)
+    intent_num = int(intent_id) if intent_id.isdigit() else 0
+    ingest_payload = {"task_id": int(env_required("ARTEX_TASK_ID")), "intent_id": intent_num,
+                      "tool": tool, "target": target, "assets": assets, "facts": facts}
     resp = api_post("/api/toolchain/ingest", ingest_payload)
+    safe_ingest = {}
+    if isinstance(resp, dict):
+        for key in ("ok", "tool", "assets_accepted", "assets_out_of_scope", "assets_invalid", "facts_recorded"):
+            if key in resp:
+                safe_ingest[key] = resp[key]
     emit({
-        "ok": True, "tool": tool, "target": target, "action": action,
-        "assets": len(assets), "facts": len(facts), "ingest": resp,
-        "sample_assets": assets[:5],
+        "ok": True, "tool": tool, "target": safe_out(target, 300), "action": action,
+        "assets": len(assets), "facts": len(facts), "ingest": safe_ingest,
+        "sample_assets": [sanitize_sample_asset(a) for a in assets[:5]],
     })
 
 

@@ -1,11 +1,16 @@
 package server
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // P4 feature flags. All default OFF: existing installations keep exactly the
@@ -39,7 +44,10 @@ func (s *Server) reconIngestEnabledBool() bool {
 }
 
 func (s *Server) bountyToolchainEnabledBool() bool {
-	return s != nil && s.m != nil && s.m.pg != nil && s.m.pg.GetBool(settingBountyToolchainEnabled, false)
+	// The toolchain is a campaign/bounty capability: campaign_enabled is a hard
+	// prerequisite (same contract as the UI), fail-closed.
+	return s != nil && s.campaignEnabled() && s.m != nil && s.m.pg != nil &&
+		s.m.pg.GetBool(settingBountyToolchainEnabled, false)
 }
 
 func (s *Server) bountyActiveToolsEnabledBool() bool {
@@ -113,4 +121,62 @@ func (s *Server) toolAPIToken() (string, error) {
 		return token, nil
 	}
 	return strings.TrimSpace(v), nil
+}
+
+const toolTokenTTL = 12 * time.Hour
+
+// toolTokenFor derives a short-lived tool-wrapper token bound to one task and
+// intent. The global secret in settings is only an HMAC key and is never sent
+// to agents/wrappers. Leaking a per-run token cannot authorize another task or
+// intent, and it expires.
+func (s *Server) toolTokenFor(taskID, intentID int64) (string, error) {
+	if taskID <= 0 {
+		return "", fmt.Errorf("task_id is required for tool token")
+	}
+	secret, err := s.toolAPIToken()
+	if err != nil {
+		return "", err
+	}
+	exp := time.Now().Add(toolTokenTTL).Unix()
+	payload := fmt.Sprintf("v1.%d.%d.%d", taskID, intentID, exp)
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte("artex-tool-wrapper|" + payload))
+	return payload + "." + hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+// validateToolToken verifies a per-run wrapper token against the task/intent
+// in the request body. Constant-time signature comparison; fail-closed.
+func (s *Server) validateToolToken(token string, taskID, intentID int64) bool {
+	if taskID <= 0 || strings.TrimSpace(token) == "" {
+		return false
+	}
+	parts := strings.Split(strings.TrimSpace(token), ".")
+	if len(parts) != 5 || parts[0] != "v1" {
+		return false
+	}
+	tokTask, err1 := strconv.ParseInt(parts[1], 10, 64)
+	tokIntent, err2 := strconv.ParseInt(parts[2], 10, 64)
+	exp, err3 := strconv.ParseInt(parts[3], 10, 64)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return false
+	}
+	if tokTask != taskID || tokIntent != intentID {
+		return false
+	}
+	now := time.Now().Unix()
+	if exp < now || exp > now+int64((toolTokenTTL+5*time.Minute)/time.Second) {
+		return false
+	}
+	secret, err := s.toolAPIToken()
+	if err != nil || secret == "" {
+		return false
+	}
+	payload := fmt.Sprintf("v1.%d.%d.%d", tokTask, tokIntent, exp)
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte("artex-tool-wrapper|" + payload))
+	expected := hex.EncodeToString(mac.Sum(nil))
+	if len(parts[4]) != len(expected) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(parts[4]), []byte(expected)) == 1
 }
