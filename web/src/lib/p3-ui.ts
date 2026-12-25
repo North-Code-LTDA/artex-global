@@ -66,3 +66,15 @@ export function verificationUsageSummary(usage: FindingVerification["usage"]): {
     durationMs: usage.duration_ms ?? 0,
   };
 }
+
+export function shouldShowVerificationPanel(
+  campaignEnabled: boolean,
+  verificationEnabled: boolean,
+  programId?: number | null,
+): boolean {
+  return campaignEnabled && verificationEnabled && typeof programId === "number" && programId > 0;
+}
+
+export function isVerificationDraftVisible(showVerification: boolean, report?: string, reportFinal?: boolean): boolean {
+  return showVerification && !!report && !reportFinal;
+}

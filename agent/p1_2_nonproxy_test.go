@@ -2,9 +2,13 @@ package agent
 
 import (
 	"context"
+	"iter"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -69,5 +73,73 @@ func TestBountyNonProxyToolsDisabledByDefault(t *testing.T) {
 	// Verify the filter helper leaves structural names intact.
 	if got := filterNonProxyNames([]string{"Bash", "mcp__x", "web_search"}); len(got) != 1 || got[0] != "Bash" {
 		t.Fatalf("filterNonProxyNames=%v", got)
+	}
+}
+
+type captureToolsProvider struct {
+	lastTools []string
+}
+
+func (p *captureToolsProvider) Stream(_ context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	p.lastTools = p.lastTools[:0]
+	for _, td := range req.Tools {
+		p.lastTools = append(p.lastTools, td.Name)
+	}
+	return func(yield func(llm.StreamEvent, error) bool) {
+		if !yield(llm.StreamEvent{Type: llm.SETextDelta, Text: "ok"}, nil) {
+			return
+		}
+		yield(llm.StreamEvent{Type: llm.SEMessageDelta, StopReason: "end_turn"}, nil)
+	}
+}
+
+func (p *captureToolsProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	p.lastTools = p.lastTools[:0]
+	for _, td := range req.Tools {
+		p.lastTools = append(p.lastTools, td.Name)
+	}
+	return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{llm.TextBlock("ok")}}, "end_turn", llm.Usage{}, nil
+}
+
+func TestBountyChatAgentOmitsWebSearchTool(t *testing.T) {
+	oldAllow, oldAugment, oldResolve, oldPrompt, oldMode := BountyAllowNonProxyTools, ToolAugment, ToolResolve, PromptOverride, PromptModeOverride
+	t.Cleanup(func() {
+		BountyAllowNonProxyTools, ToolAugment, ToolResolve, PromptOverride, PromptModeOverride = oldAllow, oldAugment, oldResolve, oldPrompt, oldMode
+	})
+	BountyAllowNonProxyTools = nil
+	ToolAugment = nil
+	ToolResolve = nil
+	PromptOverride = func(string) (string, bool) { return "", false }
+	PromptModeOverride = func(string, string) (string, bool) { return "", false }
+
+	if !bountyNonProxyToolsDisabled(db.EngagementModeBounty) || bountyNonProxyToolsDisabled(db.EngagementModePentest) {
+		t.Fatal("bountyNonProxyToolsDisabled mode handling wrong")
+	}
+	prov := &captureToolsProvider{}
+	ca := NewChatAgent(prov, "test", t.TempDir(), nil, 10000)
+	ca.SetWebSearch(WebSearchOpts{Enabled: true, Backend: "ddgs"})
+
+	bountyCtx := WithRunInfo(context.Background(), RunInfo{EngagementMode: db.EngagementModeBounty})
+	if _, err := ca.Chat(bountyCtx, "reporter", "s-bounty", "hi", 1, 5*time.Second, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range prov.lastTools {
+		if name == "web_search" || strings.HasPrefix(name, "mcp__") {
+			t.Fatalf("bounty run exposed non-proxy tool %q in %v", name, prov.lastTools)
+		}
+	}
+
+	pentestCtx := WithRunInfo(context.Background(), RunInfo{EngagementMode: db.EngagementModePentest})
+	if _, err := ca.Chat(pentestCtx, "reporter", "s-pentest", "hi", 1, 5*time.Second, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, name := range prov.lastTools {
+		if name == "web_search" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("pentest run should keep web_search: %v", prov.lastTools)
 	}
 }

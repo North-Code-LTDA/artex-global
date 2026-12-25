@@ -636,6 +636,7 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 		verifFinalReason string
 		verifExploration int64
 		verifCtx         context.Context
+		verifCalls       = &verificationCallCounter{}
 	)
 	if isVerifier {
 		defer func() {
@@ -670,6 +671,7 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 			usage := verifAcc.snapshot()
 			usage.DurationMS = time.Since(verifStarted).Milliseconds()
 			usage.BudgetAccounted = verifBudgetGuard
+			usage.LLMCalls = verifCalls.Load()
 			if err := s.m.pg.FinishFindingVerification(context.Background(), verifJobID, status, reason, usage); err != nil {
 				log.Printf("[verifier %d] finish: %v", verifJobID, err)
 			} else if status == db.VerificationJobCompleted {
@@ -753,6 +755,10 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 				defer s.engine.EndLLMCall(sid)
 			}
 			if baseProv := ca.Provider(); baseProv != nil {
+				if isVerifier {
+					baseProv = wrapVerificationCountingProvider(baseProv, verifCalls)
+					ca = ca.WithProvider(baseProv)
+				}
 				defaultMax := 0
 				if eff := s.effectiveProfileForAgent(c.AgentKey, c.LLMProfileID); eff != nil {
 					if cfg, ok := s.loadProfileConfig(*eff); ok {

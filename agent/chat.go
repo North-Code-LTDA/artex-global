@@ -162,6 +162,10 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	if !webSearch {
 		ws.Enabled = false
 	}
+	if bountyNonProxyToolsDisabled(RunInfoFrom(ctx).EngagementMode) {
+		ws.Enabled = false
+		webSearch = false
+	}
 
 	// Per-session working directory: <workDir>/sessions/<sessionID>/
 	// Isolates file writes across conversations, mirroring how workers use i<intentID>/.

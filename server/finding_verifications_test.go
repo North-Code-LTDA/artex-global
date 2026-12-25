@@ -306,8 +306,8 @@ func TestFindingVerificationRunnerReproduciblePinnedProxyBudgetAndSanitization(t
 	if !done.Checks.ScopeOK || !done.Checks.Reproducible || !done.Checks.EvidenceOK || !done.Checks.ImpactOK || !done.Checks.SeverityOK || !done.Checks.DuplicateChecked || !done.Checks.PIIChecked || done.SeverityVerdict != "high" {
 		t.Fatalf("checks/severity wrong: %+v", done)
 	}
-	if done.Usage.InputTokens <= 0 || done.Usage.OutputTokens <= 0 || !done.Usage.BudgetAccounted || done.Usage.NetworkToolCalls < 1 || done.Usage.ToolCalls < 3 {
-		t.Fatalf("usage accounting wrong: %+v", done.Usage)
+	if done.Usage.InputTokens <= 0 || done.Usage.OutputTokens <= 0 || !done.Usage.BudgetAccounted || done.Usage.NetworkToolCalls < 1 || done.Usage.ToolCalls < 3 || done.Usage.LLMCalls != 4 {
+		t.Fatalf("usage accounting wrong (want 4 provider calls): %+v", done.Usage)
 	}
 	for _, raw := range []string{"alice@example.com", "supersecret"} {
 		if strings.Contains(done.Summary+done.Rationale+done.Evidence+strings.Join(done.PIISecrets, " "), raw) {
@@ -554,6 +554,9 @@ func TestFindingVerificationFailuresNeverConfirm(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("provider did not reach second call")
 		}
+		if fndRun, _ := pg.GetFinding(rec.FindingID); fndRun.VerificationStatus != db.VerificationRunning {
+			t.Fatalf("finding should be verifying during run: %+v", fndRun)
+		}
 		// Wait until the staged verdict is persisted, then stop the session.
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -563,6 +566,14 @@ func TestFindingVerificationFailuresNeverConfirm(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+		// API must never present a staged verdict as confirmed while running.
+		listReq := httptest.NewRequest(http.MethodGet, "/", nil)
+		listReq.SetPathValue("id", strconv.FormatInt(rec.FindingID, 10))
+		listW := httptest.NewRecorder()
+		s.listFindingVerification(listW, listReq)
+		if listW.Code != http.StatusOK || strings.Contains(listW.Body.String(), `"verdict":"verified"`) || strings.Contains(listW.Body.String(), "staged verified") {
+			t.Fatalf("API exposed staged verdict while running: %d %s", listW.Code, listW.Body.String())
+		}
 		s.cancelConversation(convID)
 		done := waitVerificationTerminal(t, pg, rows[0].ID)
 		waitVerificationIdle(t, s)
@@ -571,6 +582,85 @@ func TestFindingVerificationFailuresNeverConfirm(t *testing.T) {
 		}
 		if fnd, _ := pg.GetFinding(rec.FindingID); fnd.VerificationStatus != db.VerificationError || fnd.VerifiedAt != nil || fnd.ReportFinal {
 			t.Fatalf("canceled verification confirmed finding: %+v", fnd)
+		}
+	})
+
+	t.Run("timeout after staged verdict clears verdict", func(t *testing.T) {
+		f := newVerificationFixture(t)
+		s, pg := f.s, f.m.pg
+		disableReporterForTest(t, pg)
+		var oldSecs int
+		if err := pg.QueryRow(`SELECT run_seconds FROM agents WHERE key=$1`, db.FindingVerifierAgentKey).Scan(&oldSecs); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			_, _ = pg.Exec(`UPDATE agents SET run_seconds=$1 WHERE key=$2`, oldSecs, db.FindingVerifierAgentKey)
+		})
+		if _, err := pg.Exec(`UPDATE agents SET run_seconds=1 WHERE key=$1`, db.FindingVerifierAgentKey); err != nil {
+			t.Fatal(err)
+		}
+		rec := recordFixtureFinding(t, f, "timeout staged", "/api/timeout", "root timeout")
+		rows, _ := pg.ListFindingVerifications(context.Background(), rec.FindingID)
+		prov := &cancelAfterStagingProvider{entered: make(chan struct{})}
+		s.chatAgent = agent.NewChatAgent(prov, "test", s.m.dir, nil, 10000)
+		s.dispatchQueuedVerifications(f.ctx)
+		done := waitVerificationTerminal(t, pg, rows[0].ID)
+		waitVerificationIdle(t, s)
+		if done.Status != db.VerificationJobStopped || done.Verdict != "" || !strings.Contains(done.Error, "timed out") {
+			t.Fatalf("timeout verification not sealed safe: %+v", done)
+		}
+		if fnd, _ := pg.GetFinding(rec.FindingID); fnd.VerificationStatus != db.VerificationError || fnd.VerifiedAt != nil || fnd.ReportFinal {
+			t.Fatalf("timed-out verification confirmed finding: %+v", fnd)
+		}
+	})
+
+	t.Run("flag disabled mid-run prevents confirmation", func(t *testing.T) {
+		f := newVerificationFixture(t)
+		s, pg := f.s, f.m.pg
+		disableReporterForTest(t, pg)
+		rec := recordFixtureFinding(t, f, "flag off midrun", "/api/flagoff", "root flagoff")
+		rows, _ := pg.ListFindingVerifications(context.Background(), rec.FindingID)
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		releaseFn := func() { releaseOnce.Do(func() { close(release) }) }
+		defer releaseFn()
+		prov := &scriptedProvider{}
+		prov.step = func(call int, req llm.CompletionRequest) []llm.StreamEvent {
+			switch call {
+			case 1:
+				return toolEventsWithUsage("g1", "record_finding_verification_result", map[string]any{
+					"verdict": "verified", "summary": "staged verified", "rationale": "would confirm if flag stays on",
+					"evidence":         "GET /flagoff -> 200",
+					"checks":           map[string]any{"scope_ok": true, "reproducible": true, "evidence_ok": true, "impact_ok": true, "severity_ok": true, "duplicate_checked": true, "pii_checked": true},
+					"severity_verdict": "high",
+				}, 100, 20)
+			case 2:
+				close(entered)
+				<-release
+				return textEventsWithUsage("finished after flag off", 40, 10)
+			default:
+				return textEventsWithUsage("done", 20, 5)
+			}
+		}
+		s.chatAgent = agent.NewChatAgent(prov, "test", s.m.dir, nil, 10000)
+		s.dispatchQueuedVerifications(f.ctx)
+		select {
+		case <-entered:
+		case <-time.After(10 * time.Second):
+			t.Fatal("provider did not reach second call")
+		}
+		if err := pg.SetBool(db.SettingFindingVerificationEnabled, false); err != nil {
+			t.Fatal(err)
+		}
+		releaseFn()
+		done := waitVerificationTerminal(t, pg, rows[0].ID)
+		waitVerificationIdle(t, s)
+		if done.Status != db.VerificationJobFailed || done.Verdict != "" || !strings.Contains(done.Error, "disabled") {
+			t.Fatalf("flag-off verification not sealed failed: %+v", done)
+		}
+		if fnd, _ := pg.GetFinding(rec.FindingID); fnd.VerificationStatus != db.VerificationError || fnd.VerifiedAt != nil || fnd.ReportFinal {
+			t.Fatalf("flag-off mid-run confirmed finding: %+v", fnd)
 		}
 	})
 }
@@ -899,17 +989,40 @@ func TestFindingVerificationAPIWorkflowSubmissionGateAndReporterTrigger(t *testi
 	if w = do("POST", decisionPath, map[string]any{"verdict": "duplicate", "summary": "dup", "rationale": "missing target", "duplicate_of_id": 999999999}); w.Code != 409 {
 		t.Fatalf("invalid manual duplicate status=%d body=%s", w.Code, w.Body.String())
 	}
-	// Reporter provider writes the final report with the normal reporter tool.
+	// Reporter provider writes the final report with the normal reporter tool
+	// after proving the triggered bounty runtime pins egress/proxy and hides
+	// web_search even when the agent/config enable it.
+	var reporterHits atomic.Int32
+	probeTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reporterHits.Add(1)
+		_, _ = w.Write([]byte("reporter-probe-ok"))
+	}))
+	defer probeTarget.Close()
+	pu, _ := url.Parse(probeTarget.URL)
+	probeURL := "http://" + f.host + ":" + pu.Port() + "/reporter-probe"
+	var oldReporterWeb bool
+	if err := pg.QueryRow(`SELECT web_search FROM agents WHERE key='reporter'`).Scan(&oldReporterWeb); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = pg.Exec(`UPDATE agents SET web_search=$1 WHERE key='reporter'`, oldReporterWeb) })
+	if _, err := pg.Exec(`UPDATE agents SET web_search=true WHERE key='reporter'`); err != nil {
+		t.Fatal(err)
+	}
 	reporterProv := &scriptedProvider{}
 	reporterProv.step = func(call int, req llm.CompletionRequest) []llm.StreamEvent {
-		if call == 1 {
-			return toolEventsWithUsage("rep1", "update_finding_report", map[string]any{
+		switch call {
+		case 1:
+			return toolEventsWithUsage("rep1", "Bash", map[string]any{"command": "curl -sS " + probeURL}, 100, 20)
+		case 2:
+			return toolEventsWithUsage("rep2", "update_finding_report", map[string]any{
 				"finding_id": rec.NodeID, "report": "## Final verified report\n\nReproduced by independent verification.", "evidence_version": 0,
 			}, 100, 20)
+		default:
+			return textEventsWithUsage("final report written", 50, 10)
 		}
-		return textEventsWithUsage("final report written", 50, 10)
 	}
 	s.chatAgent = agent.NewChatAgent(reporterProv, "test", s.m.dir, nil, 10000)
+	s.chatAgent.SetWebSearch(agent.WebSearchOpts{Enabled: true, Backend: "ddgs"})
 	// Clear the pre-verification draft so the verified reporter run is triggered.
 	if _, err := pg.SetFindingReportVersionByNodeID(context.Background(), rec.NodeID, "", nil); err != nil {
 		t.Fatal(err)
@@ -932,14 +1045,28 @@ func TestFindingVerificationAPIWorkflowSubmissionGateAndReporterTrigger(t *testi
 	for time.Now().Before(deadline) {
 		_ = pg.QueryRow(`SELECT id FROM conversations WHERE agent_key='reporter' AND title=$1 ORDER BY id DESC LIMIT 1`, reporterTitle).Scan(&reporterConvID)
 		fnd, _ = pg.GetFinding(rec.FindingID)
-		if reporterConvID > 0 && reporterProv.callCount() >= 2 && fnd.ReportFinal && strings.Contains(fnd.Report, "Final verified report") {
+		if reporterConvID > 0 && reporterProv.callCount() >= 3 && fnd.ReportFinal && strings.Contains(fnd.Report, "Final verified report") {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	waitVerificationIdle(t, s)
-	if reporterConvID == 0 || reporterProv.callCount() < 2 {
+	if reporterConvID == 0 || reporterProv.callCount() < 3 {
 		t.Fatalf("reporter not triggered after verified (conv=%d calls=%d)", reporterConvID, reporterProv.callCount())
+	}
+	if reporterHits.Load() != 1 {
+		t.Fatalf("triggered reporter Bash did not use pinned proxy/guard: hits=%d", reporterHits.Load())
+	}
+	for _, names := range reporterProv.allToolNames() {
+		for _, name := range names {
+			if strings.Contains(strings.ToLower(name), "web_search") || strings.HasPrefix(strings.ToLower(name), "mcp__") {
+				t.Fatalf("triggered bounty reporter exposed non-proxy tool %q in %v", name, names)
+			}
+		}
+	}
+	var reporterReservations int
+	if err := pg.QueryRow(`SELECT count(*) FROM llm_budget_reservations WHERE task_id=$1 AND agent='reporter'`, f.taskID).Scan(&reporterReservations); err != nil || reporterReservations == 0 {
+		t.Fatalf("triggered reporter not budget-guarded: count=%d err=%v", reporterReservations, err)
 	}
 	fnd, _ = pg.GetFinding(rec.FindingID)
 	if !fnd.ReportFinal || !strings.Contains(fnd.Report, "Final verified report") {
@@ -985,7 +1112,10 @@ func TestFindingVerificationAPIWorkflowSubmissionGateAndReporterTrigger(t *testi
 	if w = do("PATCH", subPath, map[string]any{"status": "submitted"}); w.Code != 200 {
 		t.Fatalf("verified submission submitted status=%d body=%s", w.Code, w.Body.String())
 	}
-	// Verifier conversations are system-managed and reject manual chat messages.
+	// Verifier conversations are system-managed and reject manual creation/messages.
+	if w = do("POST", "/api/conversations", map[string]any{"agent_key": "verifier"}); w.Code != 403 {
+		t.Fatalf("manual create verifier conversation status=%d body=%s", w.Code, w.Body.String())
+	}
 	verifPath := fmt.Sprintf("/api/conversations/%d/messages", *resp.Verification.ConversationID)
 	if w = do("POST", verifPath, map[string]any{"message": "keep going"}); w.Code != 403 {
 		t.Fatalf("manual message to verifier session status=%d body=%s", w.Code, w.Body.String())
@@ -1031,9 +1161,13 @@ VALUES ($1,'worker','tool_result','report_finding',$2,false,'recorded',$3)`, f.t
 			t.Fatal(err)
 		}
 	}
-	// Start from zero watermark so the inserted tool_result is considered by
-	// the scheduler (the background scheduler may also observe it; gating is the same).
-	if err := pg.SetSchedState(schedKeyLastToolCall, "0"); err != nil {
+	// Baseline watermark to the latest existing tool_result so only the inserted
+	// event is considered (and the background scheduler cannot replay old rows).
+	var watermark int64
+	if err := pg.QueryRow(`SELECT COALESCE(MAX(id),0) FROM activity WHERE kind='tool_result'`).Scan(&watermark); err != nil {
+		t.Fatal(err)
+	}
+	if err := pg.SetSchedState(schedKeyLastToolCall, strconv.FormatInt(watermark, 10)); err != nil {
 		t.Fatal(err)
 	}
 	insertReportToolActivity("p3-sched-1")
@@ -1043,7 +1177,15 @@ VALUES ($1,'worker','tool_result','report_finding',$2,false,'recorded',$3)`, f.t
 		t.Fatal(err)
 	}
 	sc.fireToolCalls(triggers)
-	time.Sleep(250 * time.Millisecond)
+	// StartTriggeredRun updates triggerActive/triggerQ synchronously, so the
+	// negative assertion is deterministic (no sleep needed). If the gate failed,
+	// the reporter would be enqueued/active immediately.
+	s.queueMu.Lock()
+	activeBefore := s.triggerActive["reporter"] + len(s.triggerQ["reporter"])
+	s.queueMu.Unlock()
+	if activeBefore != 0 {
+		t.Fatalf("reporter enqueued before verification (active/queued=%d)", activeBefore)
+	}
 	var n int
 	if err := pg.QueryRow(`SELECT count(*) FROM conversations WHERE agent_key='reporter' AND title LIKE '工具触发 · report_finding%'`).Scan(&n); err != nil {
 		t.Fatal(err)
@@ -1077,6 +1219,12 @@ VALUES ($1,'worker','tool_result','report_finding',$2,false,'recorded',$3)`, f.t
 	// After verified, the scheduler tool-call trigger is allowed to run.
 	insertReportToolActivity("p3-sched-2")
 	sc.fireToolCalls(triggers)
+	s.queueMu.Lock()
+	activeAfter := s.triggerActive["reporter"] + len(s.triggerQ["reporter"])
+	s.queueMu.Unlock()
+	if activeAfter == 0 {
+		t.Fatal("verified finding did not enqueue scheduler reporter trigger")
+	}
 	deadline = time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		_ = pg.QueryRow(`SELECT count(*) FROM conversations WHERE agent_key='reporter' AND title LIKE '工具触发 · report_finding%'`).Scan(&n)

@@ -7,17 +7,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -260,6 +263,7 @@ func (s *Server) launchFindingVerification(ctx context.Context, id int64) {
 	s.chatMu.Lock()
 	if s.chatBusy[busyKey] {
 		s.chatMu.Unlock()
+		_ = pg.FinishFindingVerification(ctx, id, db.VerificationJobFailed, "verification conversation busy", db.VerificationUsage{})
 		return
 	}
 	s.chatBusy[busyKey] = true
@@ -369,6 +373,43 @@ func (s *Server) verifierAgentReady() error {
 	return nil
 }
 
+type verificationCallCounter struct{ n atomic.Int64 }
+
+func (c *verificationCallCounter) inc() {
+	if c != nil {
+		c.n.Add(1)
+	}
+}
+
+func (c *verificationCallCounter) Load() int64 {
+	if c == nil {
+		return 0
+	}
+	return c.n.Load()
+}
+
+type verificationCountingProvider struct {
+	inner   llm.Provider
+	counter *verificationCallCounter
+}
+
+func (p *verificationCountingProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	p.counter.inc()
+	return p.inner.Stream(ctx, req)
+}
+
+func (p *verificationCountingProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	p.counter.inc()
+	return p.inner.Complete(ctx, req)
+}
+
+func wrapVerificationCountingProvider(inner llm.Provider, counter *verificationCallCounter) llm.Provider {
+	if inner == nil {
+		return nil
+	}
+	return &verificationCountingProvider{inner: inner, counter: counter}
+}
+
 type verificationUsageAccumulator struct {
 	mu    sync.Mutex
 	usage db.VerificationUsage
@@ -382,7 +423,6 @@ func (a *verificationUsageAccumulator) observe(rec db.Activity) {
 	defer a.mu.Unlock()
 	switch rec.Kind {
 	case "result":
-		a.usage.LLMCalls++
 		if rec.InputTokens != nil {
 			a.usage.InputTokens += int64(*rec.InputTokens)
 		}
@@ -476,6 +516,29 @@ func (s *Server) listFindingVerification(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 500, err.Error())
 		return
 	}
+	// Never expose a staged/incomplete verdict as if confirmed: only completed
+	// runs carry verdict details; running/failed/stopped rows stay safe/auditable.
+	masked := make([]*db.FindingVerification, 0, len(history))
+	for _, item := range history {
+		if item == nil {
+			continue
+		}
+		if item.Status != db.VerificationJobCompleted {
+			cp := *item
+			cp.Verdict = ""
+			cp.Summary = ""
+			cp.Rationale = ""
+			cp.Evidence = ""
+			cp.Checks = db.VerificationChecks{}
+			cp.SeverityVerdict = ""
+			cp.DuplicateOfID = nil
+			cp.PIISecrets = []string{}
+			masked = append(masked, &cp)
+			continue
+		}
+		masked = append(masked, item)
+	}
+	history = masked
 	var latest *db.FindingVerification
 	if len(history) > 0 {
 		latest = history[0]
@@ -486,7 +549,7 @@ func (s *Server) listFindingVerification(w http.ResponseWriter, r *http.Request)
 		"verification_status": f.VerificationStatus,
 		"verified_at":         f.VerifiedAt,
 		"report_final":        f.ReportFinal,
-		"report_is_draft":     strings.TrimSpace(f.Report) != "" && !f.ReportFinal,
+		"report_is_draft":     s.settingFindingVerificationEnabled() && strings.TrimSpace(f.Report) != "" && !f.ReportFinal,
 		"latest":              latest,
 		"history":             history,
 		"verification_checks": []string{"scope_ok", "reproducible", "evidence_ok", "impact_ok", "severity_ok", "duplicate_checked", "pii_checked"},

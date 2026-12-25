@@ -28,6 +28,7 @@ import { getDateLocale } from "@/i18n/datetime";
 import { api } from "@/lib/api";
 import { useBuiltinLabels } from "@/lib/builtin-i18n";
 import { shouldShowCampaignFindingPanels } from "@/lib/p2-ui";
+import { shouldShowVerificationPanel } from "@/lib/p3-ui";
 import type { Finding, FindingStatus, Severity } from "@/lib/types";
 
 import { FindingLineageView } from "./lineage";
@@ -68,6 +69,7 @@ function FindingDetailInner() {
   const [loaded, setLoaded] = React.useState(false);
   const [tab, setTab] = React.useState("overview");
   const [campaignEnabled, setCampaignEnabled] = React.useState(false);
+  const [verificationEnabled, setVerificationEnabled] = React.useState(false);
   const t = useTranslations("findings");
   const tStatus = useTranslations("status");
 
@@ -89,8 +91,14 @@ function FindingDetailInner() {
   React.useEffect(() => {
     api
       .settings()
-      .then((s) => setCampaignEnabled(!!s.campaign_enabled))
-      .catch(() => setCampaignEnabled(false));
+      .then((s) => {
+        setCampaignEnabled(!!s.campaign_enabled);
+        setVerificationEnabled(!!s.finding_verification_enabled);
+      })
+      .catch(() => {
+        setCampaignEnabled(false);
+        setVerificationEnabled(false);
+      });
   }, []);
 
   const changeSeverity = React.useCallback(
@@ -156,6 +164,7 @@ function FindingDetailInner() {
 
   const title = finding.name || finding.vulnclass || t("table.unclassified");
   const campaignPanels = shouldShowCampaignFindingPanels(campaignEnabled, finding.program_id);
+  const showVerification = shouldShowVerificationPanel(campaignEnabled, verificationEnabled, finding.program_id);
 
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
@@ -218,13 +227,15 @@ function FindingDetailInner() {
                   </p>
                 </CardContent>
               </Card>
-              <FindingVerificationPanel
-                key={finding.finding_id || id}
-                findingId={finding.finding_id || id}
-                findingStatus={finding.status}
-                readOnly={finding.inherited}
-                onCompleted={load}
-              />
+              {showVerification ? (
+                <FindingVerificationPanel
+                  key={finding.finding_id || id}
+                  findingId={finding.finding_id || id}
+                  findingStatus={finding.status}
+                  readOnly={finding.inherited}
+                  onCompleted={load}
+                />
+              ) : null}
               <FindingRetestPanel key={id} findingId={id} readOnly={finding.inherited} onCompleted={load} />
               <Card>
                 <CardHeader>
@@ -255,10 +266,10 @@ function FindingDetailInner() {
                 <CardHeader className="flex-row items-center justify-between gap-2">
                   <CardTitle className="flex items-center gap-2 text-sm">
                     {t("table.detailReport")}
-                    {finding.report && !finding.report_final ? (
+                    {showVerification && finding.report && !finding.report_final ? (
                       <Badge variant="outline">{t("verification.draftBadge")}</Badge>
                     ) : null}
-                    {finding.report && finding.report_final ? (
+                    {showVerification && finding.report && finding.report_final ? (
                       <Badge variant="outline">{t("verification.finalBadge")}</Badge>
                     ) : null}
                   </CardTitle>
@@ -270,7 +281,7 @@ function FindingDetailInner() {
                       <AlertDescription>{t("detail.reportStale")}</AlertDescription>
                     </Alert>
                   ) : null}
-                  {finding.report && !finding.report_final ? (
+                  {showVerification && finding.report && !finding.report_final ? (
                     <Alert>
                       <AlertDescription>{t("verification.draftNote")}</AlertDescription>
                     </Alert>
@@ -341,15 +352,17 @@ function FindingDetailInner() {
                   )}
                 </FieldRow>
 
-                {/* P3 independent verification status */}
-                <FieldRow label={t("verification.statusLabel")}>
-                  <Badge variant="outline">
-                    {t(`verification.statuses.${finding.verification_status || "unverified"}`)}
-                  </Badge>
-                  {finding.verified_at ? (
-                    <span className="text-muted-foreground text-xs">{fmtTime(finding.verified_at)}</span>
-                  ) : null}
-                </FieldRow>
+                {/* P3 independent verification status (only when feature is active for this campaign finding) */}
+                {showVerification ? (
+                  <FieldRow label={t("verification.statusLabel")}>
+                    <Badge variant="outline">
+                      {t(`verification.statuses.${finding.verification_status || "unverified"}`)}
+                    </Badge>
+                    {finding.verified_at ? (
+                      <span className="text-muted-foreground text-xs">{fmtTime(finding.verified_at)}</span>
+                    ) : null}
+                  </FieldRow>
+                ) : null}
 
                 {/* P2 fingerprint/dedup/known-issue */}
                 {finding.fingerprint && (

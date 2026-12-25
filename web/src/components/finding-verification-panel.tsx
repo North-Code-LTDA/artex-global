@@ -93,11 +93,12 @@ function VerificationItem({
   const t = useTranslations("findings.verification");
   const checks = item.checks as VerificationChecks;
   const pii = item.pii_secrets ?? [];
+  const completed = item.status === "completed";
   return (
     <div className="flex min-w-0 flex-col gap-2 rounded-lg border p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant={statusVariant(item.verdict || "secondary")}>
-          {item.verdict ? t(`verdicts.${item.verdict}`) : t(`jobStatuses.${item.status}`)}
+        <Badge variant={completed && item.verdict ? statusVariant(item.verdict) : jobStatusVariant(item.status)}>
+          {completed && item.verdict ? t(`verdicts.${item.verdict}`) : t(`jobStatuses.${item.status}`)}
         </Badge>
         <Badge variant="outline">{t(`kind.${item.kind}`)}</Badge>
         <Badge variant={jobStatusVariant(item.status)}>{t(`jobStatuses.${item.status}`)}</Badge>
@@ -112,12 +113,12 @@ function VerificationItem({
           </Button>
         ) : null}
       </div>
-      {item.severity_verdict ? (
+      {completed && item.severity_verdict ? (
         <p className="text-muted-foreground text-xs">
           {t("severityVerdict")}: <Badge variant="outline">{t(`severities.${item.severity_verdict}`)}</Badge>
         </p>
       ) : null}
-      {item.duplicate_of_id != null ? (
+      {completed && item.duplicate_of_id != null ? (
         <p className="text-xs">
           {t("duplicateOf")}:{" "}
           <Link className="text-primary hover:underline" href={`/function/findings/detail?id=${item.duplicate_of_id}`}>
@@ -125,19 +126,19 @@ function VerificationItem({
           </Link>
         </p>
       ) : null}
-      {item.summary ? (
+      {completed && item.summary ? (
         <div>
           <p className="text-muted-foreground text-xs font-medium">{t("summary")}</p>
           <p className="whitespace-pre-wrap break-words text-sm">{item.summary}</p>
         </div>
       ) : null}
-      {!compact && item.rationale ? (
+      {completed && !compact && item.rationale ? (
         <div>
           <p className="text-muted-foreground text-xs font-medium">{t("rationale")}</p>
           <p className="whitespace-pre-wrap break-words text-sm">{item.rationale}</p>
         </div>
       ) : null}
-      {!compact && (item.status === "completed" || item.status === "failed" || item.status === "stopped") ? (
+      {completed && !compact ? (
         <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3 lg:grid-cols-4">
           {VERIFICATION_CHECK_KEYS.map((key) => {
             const ok = !!checks?.[key];
@@ -154,8 +155,8 @@ function VerificationItem({
           })}
         </div>
       ) : null}
-      {!compact && checks?.notes ? <p className="text-muted-foreground text-xs">{checks.notes}</p> : null}
-      {!compact && item.evidence ? (
+      {completed && !compact && checks?.notes ? <p className="text-muted-foreground text-xs">{checks.notes}</p> : null}
+      {completed && !compact && item.evidence ? (
         <details className="min-w-0" open={!compact}>
           <summary className="cursor-pointer text-sm">{t("evidence")}</summary>
           <div className="mt-2 max-h-[32vh] overflow-auto rounded-md bg-muted/50 p-3">
@@ -163,7 +164,7 @@ function VerificationItem({
           </div>
         </details>
       ) : null}
-      {pii.length > 0 ? (
+      {completed && pii.length > 0 ? (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="text-muted-foreground text-xs">{t("piiSecrets")}:</span>
           {pii.map((x, i) => (

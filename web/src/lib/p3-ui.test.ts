@@ -4,7 +4,9 @@ import {
   canRequestVerification,
   isReportDraft,
   isVerificationActive,
+  isVerificationDraftVisible,
   recommendedVerificationAction,
+  shouldShowVerificationPanel,
   VERIFICATION_CHECK_KEYS,
   verificationUsageSummary,
 } from "./p3-ui";
@@ -38,6 +40,16 @@ describe("p3 verification UI helpers", () => {
     expect(isReportDraft("hello", false)).toBe(true);
     expect(isReportDraft("hello", true)).toBe(false);
     expect(isReportDraft("", false)).toBe(false);
+  });
+
+  it("hides verification UI by default and for non-campaign findings", () => {
+    expect(shouldShowVerificationPanel(false, false, 12)).toBe(false);
+    expect(shouldShowVerificationPanel(true, false, 12)).toBe(false);
+    expect(shouldShowVerificationPanel(true, true, null)).toBe(false);
+    expect(shouldShowVerificationPanel(true, true, 12)).toBe(true);
+    expect(isVerificationDraftVisible(false, "report", false)).toBe(false);
+    expect(isVerificationDraftVisible(true, "report", false)).toBe(true);
+    expect(isVerificationDraftVisible(true, "report", true)).toBe(false);
   });
 
   it("keeps the verified checklist and usage shape explicit", () => {

@@ -214,6 +214,12 @@ func bountyAllowsNonProxyTools() bool {
 	return BountyAllowNonProxyTools != nil && BountyAllowNonProxyTools()
 }
 
+// bountyNonProxyToolsDisabled reports whether a run in mode must hide/disable
+// non-proxied network tools (bounty without the diagnostic opt-in).
+func bountyNonProxyToolsDisabled(mode string) bool {
+	return ResolvePromptMode(mode) == db.EngagementModeBounty && !bountyAllowsNonProxyTools()
+}
+
 // filterModeDisallowedTools removes tools forbidden for mode. Pentest, redteam,
 // empty, and unknown modes return tools unchanged.
 func filterModeDisallowedTools(mode string, tools []actool.CoreTool) []actool.CoreTool {

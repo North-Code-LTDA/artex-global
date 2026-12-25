@@ -1695,7 +1695,9 @@ CREATE OR REPLACE FUNCTION stop_deleted_conversation_verification() RETURNS trig
 DECLARE
     changed INT;
 BEGIN
-    UPDATE finding_verifications SET status='stopped', verdict='', error='verification conversation deleted', finished_at=now()
+    UPDATE finding_verifications SET status='stopped', verdict='', summary='', rationale='', evidence='',
+        checks='{}'::jsonb, severity_verdict='', duplicate_of_id=NULL, pii_secrets='[]'::jsonb,
+        error='verification conversation deleted', finished_at=now()
     WHERE conversation_id=OLD.id AND status IN ('queued','running');
     GET DIAGNOSTICS changed = ROW_COUNT;
     IF changed > 0 THEN

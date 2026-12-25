@@ -90,6 +90,9 @@ func TestFindingVerificationLifecycleSanitizationAndManualDecision(t *testing.T)
 	if again, _ := d.StartFindingVerification(ctx, v.ID); again {
 		t.Fatal("verification claimed twice")
 	}
+	if fndRun, _ := d.GetFinding(rec.FindingID); fndRun.VerificationStatus != VerificationRunning || fndRun.VerifiedAt != nil || fndRun.ReportFinal {
+		t.Fatalf("start should move finding to verifying: %+v", fndRun)
+	}
 
 	// Invalid verified shapes are rejected.
 	if err := d.RecordFindingVerificationResult(ctx, convID, VerificationResultInput{
@@ -129,8 +132,8 @@ func TestFindingVerificationLifecycleSanitizationAndManualDecision(t *testing.T)
 	if !strings.Contains(joinedPII, "email") {
 		t.Fatalf("auto-detected PII category missing: %v", staged.PIISecrets)
 	}
-	if fnd, _ := d.GetFinding(rec.FindingID); fnd.VerificationStatus != VerificationQueued {
-		t.Fatalf("staged verdict changed finding before finish: %+v", fnd)
+	if fnd, _ := d.GetFinding(rec.FindingID); fnd.VerificationStatus != VerificationRunning {
+		t.Fatalf("staged verdict should keep finding verifying before finish: %+v", fnd)
 	}
 
 	// Failure/cancellation clears the staged verdict and keeps the finding in error.

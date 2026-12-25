@@ -179,7 +179,7 @@ WHERE report_final IS DISTINCT FROM (COALESCE(report,'') <> '') AND COALESCE(rep
 var (
 	reVerifyEmail  = regexp.MustCompile(`(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b`)
 	reVerifyCPF    = regexp.MustCompile(`\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b`)
-	reVerifyCard   = regexp.MustCompile(`\b(?:\d[ -]?){13,19}\b`)
+	reVerifyCard   = regexp.MustCompile(`\b(?:\d[ -]?){15,18}\d\b`)
 	reVerifyPhone  = regexp.MustCompile(`(?:\+?55\s?)?(?:\(?\d{2}\)?\s?)?9?\d{4}[-\s]\d{4}\b`)
 	reVerifySecret = regexp.MustCompile(`(?i)(password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|authorization|cookie|session|credential)`)
 )
@@ -501,16 +501,31 @@ func enqueueAutoVerificationTx(ctx context.Context, tx *sql.Tx, findingID int64)
 	return nil
 }
 
-// StartFindingVerification atomically claims a queued verification.
+// StartFindingVerification atomically claims a queued verification and moves
+// the finding lifecycle to verifying in the same transaction.
 func (d *DB) StartFindingVerification(ctx context.Context, id int64) (bool, error) {
-	res, err := d.ExecContext(ctx, `UPDATE finding_verifications
-SET status='running', started_at=now(), error=''
-WHERE id=$1 AND status='queued'`, id)
+	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
-	n, err := res.RowsAffected()
-	return n == 1, err
+	defer tx.Rollback() //nolint:errcheck
+	var findingID int64
+	err = tx.QueryRowContext(ctx, `UPDATE finding_verifications
+SET status='running', started_at=now(), error=''
+WHERE id=$1 AND status='queued' RETURNING finding_id`, id).Scan(&findingID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE findings SET verification_status='verifying', verified_at=NULL, report_final=false WHERE id=$1`, findingID); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // FindingVerificationForConversation loads the verification bound to a runtime
@@ -577,7 +592,7 @@ func (d *DB) RecordFindingVerificationResult(ctx context.Context, conversationID
 	default:
 		return validationErr("verdict must be verified/needs_evidence/rejected/duplicate")
 	}
-	autoDetected := DetectVerificationSensitive(in.Summary + "\n" + in.Rationale + "\n" + in.Evidence)
+	autoDetected := DetectVerificationSensitive(in.Summary + "\n" + in.Rationale + "\n" + in.Evidence + "\n" + in.Checks.Notes)
 	in.Summary = sanitizeVerificationText(in.Summary, 2000)
 	in.Rationale = sanitizeVerificationMultiline(in.Rationale, 8000)
 	in.Evidence = sanitizeVerificationMultiline(in.Evidence, 16000)
@@ -734,14 +749,34 @@ func (d *DB) FinishFindingVerification(ctx context.Context, id int64, status, re
 			}
 		}
 	}
+	featureOn, featErr := verificationFeatureEnabledTx(ctx, tx)
+	if featErr != nil {
+		return featErr
+	}
+	// Harden the narrow race where the feature flag is disabled between the
+	// runner's check and this transaction: a verified completion cannot confirm
+	// when verification is disabled at seal time.
+	if finalStatus == VerificationJobCompleted && finalVerdict == VerificationVerified && !featureOn {
+		finalStatus = VerificationJobFailed
+		finalVerdict = ""
+		finalReason = "finding verification is disabled"
+	}
+	keepDetails := finalStatus == VerificationJobCompleted
 	if _, err = tx.ExecContext(ctx, `UPDATE finding_verifications SET
 status=$2,
 verdict=$3,
 error=$4,
 usage=$5::jsonb,
+summary=CASE WHEN $6::boolean THEN summary ELSE '' END,
+rationale=CASE WHEN $6::boolean THEN rationale ELSE '' END,
+evidence=CASE WHEN $6::boolean THEN evidence ELSE '' END,
+checks=CASE WHEN $6::boolean THEN checks ELSE '{}'::jsonb END,
+severity_verdict=CASE WHEN $6::boolean THEN severity_verdict ELSE '' END,
+duplicate_of_id=CASE WHEN $6::boolean THEN duplicate_of_id ELSE NULL END,
+pii_secrets=CASE WHEN $6::boolean THEN pii_secrets ELSE '[]'::jsonb END,
 started_at=COALESCE(started_at,now()),
 finished_at=now()
-WHERE id=$1`, id, finalStatus, finalVerdict, finalReason, string(usageRaw)); err != nil {
+WHERE id=$1`, id, finalStatus, finalVerdict, finalReason, string(usageRaw), keepDetails); err != nil {
 		return err
 	}
 	var exists int64
@@ -758,10 +793,6 @@ WHERE id=$1`, id, finalStatus, finalVerdict, finalReason, string(usageRaw)); err
 		return err
 	}
 	if latestID == id {
-		featureOn, featErr := verificationFeatureEnabledTx(ctx, tx)
-		if featErr != nil {
-			return featErr
-		}
 		if finalStatus == VerificationJobCompleted {
 			fStatus := verificationFindingStatus(finalVerdict)
 			switch fStatus {
@@ -993,8 +1024,12 @@ ORDER BY f.id LIMIT 10`, findingID)
 		if err := rows.Scan(&id, &name, &class, &sev, &status, &vstatus, &fp, &dup, &poss); err != nil {
 			return nil, err
 		}
-		row := map[string]any{"finding_id": id, "name": name, "vulnclass": class, "severity": sev,
-			"status": status, "verification_status": vstatus, "fingerprint": fp}
+		row := map[string]any{
+			"finding_id": id, "name": sanitizeVerificationText(name, 200),
+			"vulnclass": sanitizeVerificationText(class, 100), "severity": sanitizeVerificationText(sev, 30),
+			"status": sanitizeVerificationText(status, 30), "verification_status": sanitizeVerificationText(vstatus, 30),
+			"fingerprint": sanitizeVerificationText(fp, 200),
+		}
 		if dup.Valid {
 			row["duplicate_of_id"] = dup.Int64
 		}
