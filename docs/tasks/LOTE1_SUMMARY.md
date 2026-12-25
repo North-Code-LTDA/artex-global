@@ -64,8 +64,14 @@ Imagem ativa: `ghcr.io/north-code-ltda/artex-global:sha-d033df133615`
   `/api/findings/{id}/submissions`, `/api/submissions/{id}`,
   `/api/findings/{id}/export/download`, `/api/campaigns/{id}/export/download`.
 
+## Atualização pós-Lote 1
+- **P1.1 concluído e deployado em 2026-12-25** (Lote 2): imagem
+  `ghcr.io/north-code-ltda/artex-global:sha-211169ceb0c1`, backup
+  `/opt/artex/backups/20261225T172114Z`, QA independente PASS + reviewer APPROVE;
+  ver `docs/tasks/p1-1-fechamento-guard/SUMMARY.md`. Próximo épico do Lote 2: P3.
+
 ## Limitações/riscos e próximos passos
-- **P1.1 é o próximo item obrigatório (início do Lote 2, antes de qualquer alvo real):**
+- **P1.1 concluído (texto histórico do fechamento do Lote 1):**
   egresso com IP pinado via proxy dedicado e tratamento de redirects fora do escopo,
   eliminação do flake de timing do `server -race`, e ajustes finais de status/toggles do
   guard se simples. Enquanto P1.1 não estiver em produção, **o guard P1 NÃO é barreira
