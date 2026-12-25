@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Offline isolated tests for artex-bounty-tool (mock API + fake CLI binaries)."""
+import http.server
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+
+SCRIPT = str(Path(__file__).resolve().parent / "artex-bounty-tool")
+
+
+class MockAPI:
+    def __init__(self):
+        self.authorize_response = {"allowed": True, "action": "passive", "datasources": ["crtsh"]}
+        self.requests = []
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(n)
+                body = json.loads(raw.decode("utf-8"))
+                outer.requests.append({
+                    "path": self.path,
+                    "token": self.headers.get("X-ARTEX-Tool-Token"),
+                    "body": body,
+                })
+                if self.path == "/api/toolchain/authorize":
+                    resp = outer.authorize_response
+                elif self.path == "/api/toolchain/ingest":
+                    resp = {"ok": True, "assets_accepted": len(body.get("assets", [])),
+                            "assets_out_of_scope": 0, "assets_invalid": 0,
+                            "facts_recorded": len(body.get("facts", []))}
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                data = json.dumps(resp).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+
+class WrapperTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.bindir = self.dir / "bin"
+        self.bindir.mkdir()
+        self.api = MockAPI()
+
+    def tearDown(self):
+        self.api.close()
+        self.tmp.cleanup()
+
+    def fake_tool(self, name, body):
+        p = self.bindir / name
+        p.write_text("#!/usr/bin/env bash\n" + body + "\n", encoding="utf-8")
+        p.chmod(p.stat().st_mode | stat.S_IEXEC)
+        return p
+
+    def run_wrapper(self, args, extra_env=None):
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "ARTEX_TOOL_BIN_DIR": str(self.bindir),
+            "ARTEX_API_URL": f"http://127.0.0.1:{self.api.port}",
+            "ARTEX_TOOL_TOKEN": "test-token",
+            "ARTEX_TASK_ID": "7",
+            "ARTEX_INTENT_ID": "11",
+            "ARTEX_TOOL_TIMEOUT": "10",
+            "HTTP_PROXY": "http://127.0.0.1:9999",
+            "HTTPS_PROXY": "http://127.0.0.1:9999",
+        }
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run([sys.executable, SCRIPT] + args, env=env, capture_output=True, text=True, timeout=30)
+
+    def test_subfinder_passive_ingests_assets_and_strips_proxy_for_passive(self):
+        self.fake_tool("subfinder", """
+if [ -n "${HTTP_PROXY:-}" ]; then echo "proxy-leaked" >&2; exit 9; fi
+echo '{"host":"a.example.com","source":"crtsh"}'
+echo '{"host":"b.example.com","source":"crtsh"}'
+""")
+        proc = self.run_wrapper(["subfinder", "--target", "example.com"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["assets"], 2)
+        self.assertEqual([r["path"] for r in self.api.requests], ["/api/toolchain/authorize", "/api/toolchain/ingest"])
+        auth = self.api.requests[0]
+        self.assertEqual(auth["token"], "test-token")
+        self.assertEqual(auth["body"], {"task_id": 7, "tool": "subfinder", "target": "example.com"})
+        ingest = self.api.requests[1]["body"]
+        self.assertEqual(ingest["intent_id"], 11)
+        self.assertEqual({a["domain"] for a in ingest["assets"]}, {"a.example.com", "b.example.com"})
+        self.assertEqual(len(ingest["facts"]), 1)
+
+    def test_http_tool_requires_pinned_proxy(self):
+        self.api.authorize_response = {"allowed": True, "action": "http"}
+        self.fake_tool("httpx", "echo SHOULD_NOT_RUN >&2; exit 9")
+        proc = self.run_wrapper(["httpx", "--target", "https://example.com"], {"HTTP_PROXY": "", "HTTPS_PROXY": ""})
+        self.assertEqual(proc.returncode, 3)
+        out = json.loads(proc.stdout)
+        self.assertFalse(out["ok"])
+        self.assertIn("proxy", out["error"].lower())
+        self.assertEqual(len(self.api.requests), 1)  # authorize only
+
+    def test_httpx_passes_proxy_and_ingests_services(self):
+        self.api.authorize_response = {"allowed": True, "action": "http"}
+        self.fake_tool("httpx", """
+for a in "$@"; do if [ "$a" = "-proxy" ]; then found=1; fi; done
+[ "${found:-0}" = "1" ] || { echo "missing proxy flag" >&2; exit 9; }
+echo '{"url":"https://example.com/login","status_code":200,"title":"Login","tech":["nginx"]}'
+""")
+        proc = self.run_wrapper(["httpx", "--target", "https://example.com"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        ingest = self.api.requests[1]["body"]
+        self.assertEqual(ingest["assets"][0]["url"], "https://example.com/login")
+        self.assertEqual(ingest["assets"][0]["status_code"], 200)
+
+    def test_denied_authorization_never_runs_tool(self):
+        self.api.authorize_response = {"allowed": False, "reason": "outside scope"}
+        self.fake_tool("subfinder", "touch " + str(self.dir / "ran"))
+        proc = self.run_wrapper(["subfinder", "--target", "example.com"])
+        self.assertEqual(proc.returncode, 3)
+        self.assertIn("outside scope", json.loads(proc.stdout)["error"])
+        self.assertFalse((self.dir / "ran").exists())
+        self.assertEqual(len(self.api.requests), 1)
+
+    def test_dnsx_uses_stdin_and_rate_limit(self):
+        self.api.authorize_response = {"allowed": True, "action": "dns", "rate_limit": 3}
+        self.fake_tool("dnsx", """
+read -r host
+echo "ARGS:$*" >&2
+echo "{\\"host\\":\\"${host}\\",\\"a\\":[\\"203.0.113.10\\"]}"
+""")
+        proc = self.run_wrapper(["dnsx", "--target", "example.com", "--record", "a"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        ingest = self.api.requests[1]["body"]
+        self.assertEqual(ingest["assets"][0]["record_type"], "A")
+        self.assertEqual(ingest["assets"][0]["record_value"], ["203.0.113.10"])
+
+    def test_ffuf_wordlist_path_traversal_rejected(self):
+        self.api.authorize_response = {"allowed": True, "action": "active"}
+        self.fake_tool("ffuf", "exit 0")
+        proc = self.run_wrapper(["ffuf", "--target", "https://example.com", "--wordlist", "../etc/passwd"])
+        self.assertEqual(proc.returncode, 2)
+        self.assertFalse(json.loads(proc.stdout)["ok"])
+        self.assertEqual(len(self.api.requests), 1)
+
+    def test_nuclei_emits_leads_as_facts_only(self):
+        self.api.authorize_response = {"allowed": True, "action": "active"}
+        templates = self.dir / "templates"
+        templates.mkdir()
+        self.fake_tool("nuclei", """
+echo '{"template-id":"tech-detect","info":{"severity":"info"},"matched-at":"https://example.com/"}'
+""")
+        proc = self.run_wrapper(["nuclei", "--target", "https://example.com"],
+                                {"ARTEX_NUCLEI_TEMPLATES_DIR": str(templates)})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        ingest = self.api.requests[1]["body"]
+        self.assertEqual(ingest["assets"], [])
+        self.assertEqual(len(ingest["facts"]), 1)
+        self.assertIn("NOT confirmed", ingest["facts"][0]["summary"])
+
+
+if __name__ == "__main__":
+    unittest.main()

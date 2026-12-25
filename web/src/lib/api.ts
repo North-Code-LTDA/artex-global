@@ -1472,4 +1472,21 @@ export const api = {
       `/tasks/${encodeURIComponent(taskId)}/campaign/resume`,
       input,
     ),
+  // ---- P4 recon ingestion (gated by campaign_enabled + recon_ingest_enabled) ----
+  reconPreview: (taskId: string, input: import("./types").ReconImportInput) =>
+    post<import("./types").ReconPreview>(`/tasks/${encodeURIComponent(taskId)}/recon/import?preview=1`, input),
+  reconImport: (taskId: string, input: import("./types").ReconImportInput) =>
+    post<import("./types").ReconImportResponse>(`/tasks/${encodeURIComponent(taskId)}/recon/import`, input),
+  reconQueue: (taskId: string, status = "queued", limit = 100, offset = 0) => {
+    const q = new URLSearchParams({ status, limit: String(limit), offset: String(offset) });
+    return get<import("./types").ReconQueueResponse>(
+      `/tasks/${encodeURIComponent(taskId)}/recon/queue?${q.toString()}`,
+    );
+  },
+  reconImports: (taskId: string) =>
+    get<{ imports: import("./types").ReconImport[] }>(`/tasks/${encodeURIComponent(taskId)}/recon/imports`),
+  updateReconQueueItem: (taskId: string, itemId: number, status: "queued" | "tested" | "dismissed") =>
+    patch<{ ok: boolean; id: number; status: string }>(`/tasks/${encodeURIComponent(taskId)}/recon/queue/${itemId}`, {
+      status,
+    }),
 };

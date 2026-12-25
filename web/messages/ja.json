@@ -3408,6 +3408,18 @@
       "desc": "既定では無効です。キャンペーン機能と共に有効にすると、キャンペーンの脆弱性がクリーンなコンテキストの検証者にキューされ、スコープ内再現と証拠/影響/深刻度/重複/PIIを確認します。検証済みのみが最終レポートや提出準備に進みます。検証のトークン/コスト/時間はタスク/キャンペーン予算を消費し、LLM 利用不可時は安全側に失敗します。",
       "on": "有効 · 独立検証をキュー",
       "off": "無効 · 既存のレポートフロー"
+    },
+    "p4Features": {
+      "title": "P4 — ディープダイブ、偵察、ツールチェーン",
+      "desc": "機能フラグは既定で OFF。ディープダイブ ハンター（拡張予算 + 永続スクラッチパッド）、偵察取り込みキュー、バウンティ ツール ラッパー。",
+      "deepDive": "ディープダイブ ハンター",
+      "reconIngest": "偵察取り込み",
+      "bountyToolchain": "バウンティ ツールチェーン ラッパー",
+      "activeTools": "アクティブ ラッパー (ffuf/nuclei/sqlmap)",
+      "passiveLabel": "許可されたパッシブ データソース",
+      "passivePlaceholder": "crtsh,wayback",
+      "passiveNote": "カンマ区切りの明示的許可リスト。対応データソースをここで設定しない限り、パッシブ偵察 (subfinder/gau/waybackurls) は拒否されます。",
+      "note": "ブラウザ/Playwright/MCP はバウンティ モードで無効のままです (P1.2)。バウンティ Bash での同梱偵察バイナリの直接実行はブロックされ、artex-bounty-tool ラッパーのみ許可されます。"
     }
   },
   "llmPage": {
@@ -4121,6 +4133,94 @@
         "credential_ref": "認証情報参照",
         "note": "メモ"
       }
+    }
+  },
+  "reconPage": {
+    "title": "偵察取り込み",
+    "subtitle": "サブドメイン/URL/JS/OpenAPI/GraphQL/パラメータをスコープ検証・重複排除・キュー付きで取り込みます",
+    "loading": "読み込み中…",
+    "disabledTitle": "偵察取り込みは無効です",
+    "disabledDesc": "システム設定でキャンペーンと偵察取り込み (recon_ingest_enabled) を有効にしてください。取り込んだ項目が Company/Policy スコープを広げることはありません。",
+    "taskLabel": "タスク",
+    "taskDesc": "取り込みキューと来歴を所有するキャンペーンタスクを選択してください。",
+    "taskPlaceholder": "タスクを選択",
+    "selectedTask": "タスク #{id} · モード {mode} · 状態 {status}",
+    "refresh": "更新",
+    "importTitle": "偵察データを取り込む",
+    "importDesc": "取り込んだ内容は信頼できないため、無害化・マスキング・切り詰めされます。範囲外・除外・不正な項目は拒否され集計されますが、対象にはなりません。",
+    "sourceType": "ソース種別",
+    "baseUrl": "ベース URL（任意）",
+    "baseUrlPlaceholder": "https://app.example.com",
+    "endpoint": "GraphQL エンドポイント（任意）",
+    "endpointPlaceholder": "https://app.example.com/graphql",
+    "fileLabel": "ファイルアップロード",
+    "filenameLabel": "表示ファイル名（任意）",
+    "filenamePlaceholder": "recon.txt",
+    "limitsNote": "制限: 2 MiB、10,000 件、1 行 4,096 文字。アーカイブ/バイナリ、不正な UTF-8、パストラバーサルを含むファイル名は拒否されます。",
+    "contentLabel": "内容",
+    "contentPlaceholder": "1 行に 1 件: サブドメイン、URL、IP、METHOD URL…",
+    "preview": "プレビュー",
+    "previewing": "プレビュー中…",
+    "importBtn": "取り込む",
+    "importing": "取り込み中…",
+    "clear": "クリア",
+    "previewTitle": "プレビュー（まだ書き込まれていません）",
+    "scopeUnavailable": "承認されたキャンペーン ポリシー/スコープがありません (fail-closed):",
+    "counts": {
+      "total": "合計",
+      "new": "新規",
+      "duplicate": "重複",
+      "out_of_scope": "範囲外",
+      "invalid": "不正",
+      "rejected": "拒否"
+    },
+    "samples": {
+      "new": "新規サンプル",
+      "duplicate": "重複サンプル",
+      "out_of_scope": "スコープ/除外で拒否",
+      "invalid": "不正な項目"
+    },
+    "emptySamples": "項目なし",
+    "queueTitle": "未テストキュー",
+    "queueDesc": "優先度順（高い順）の範囲内ターゲット。テスト済み/除外にするか再キューしてください。",
+    "status": {
+      "queued": "待機中",
+      "tested": "テスト済み",
+      "dismissed": "除外"
+    },
+    "statusAll": "すべて",
+    "columns": {
+      "kind": "種別",
+      "value": "ターゲット",
+      "priority": "優先度",
+      "status": "状態",
+      "seen": "出現",
+      "actions": "操作"
+    },
+    "markTested": "テスト済み",
+    "markDismissed": "除外",
+    "requeue": "再キュー",
+    "queueEmpty": "このフィルターのキュー項目はありません。",
+    "importsTitle": "取り込み履歴",
+    "importsEmpty": "まだ取り込みはありません。",
+    "toast": {
+      "previewDone": "プレビュー準備完了",
+      "previewFailed": "プレビュー失敗: {error}",
+      "importDone": "取り込み完了: 新規 {newCount}、重複 {duplicate}、範囲外 {outOfScope}",
+      "importFailed": "取り込み失敗: {error}",
+      "queueFailed": "キューエラー: {error}",
+      "statusSaved": "キュー状態を更新しました",
+      "taskRequired": "先にタスクを選択してください",
+      "contentRequired": "偵察内容を入力してください"
+    },
+    "sourceTypes": {
+      "text": "テキスト / 自動",
+      "urls": "URL",
+      "subdomains": "サブドメイン",
+      "params": "パラメータ",
+      "js": "JavaScript",
+      "openapi": "OpenAPI",
+      "graphql": "GraphQL"
     }
   }
 }

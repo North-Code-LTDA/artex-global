@@ -3408,6 +3408,18 @@
       "desc": "默认关闭。启用（且活动功能开启）后，活动漏洞会排队交给干净上下文的验证器，在范围内复现并检查证据/影响/严重程度/重复/PII；只有已验证的判定才能进入最终报告或可提交状态。验证消耗任务/活动预算中的 tokens/成本/时间；LLM 不可用时安全失败。",
       "on": "开启 · 排队独立验证",
       "off": "关闭 · 使用现有报告流程"
+    },
+    "p4Features": {
+      "title": "P4 — 深挖、侦察与工具链",
+      "desc": "功能开关默认关闭。深挖猎手（扩展预算+持久化草稿）、侦察导入队列和赏金工具包装器。",
+      "deepDive": "深挖猎手",
+      "reconIngest": "侦察导入",
+      "bountyToolchain": "赏金工具链包装器",
+      "activeTools": "主动包装器（ffuf/nuclei/sqlmap）",
+      "passiveLabel": "允许的被动数据源",
+      "passivePlaceholder": "crtsh,wayback",
+      "passiveNote": "逗号分隔的显式白名单。未在此配置受支持的数据源时，被动侦察（subfinder/gau/waybackurls）会被拒绝。",
+      "note": "浏览器/Playwright/MCP 在赏金模式下保持禁用（P1.2）。赏金 Bash 中禁止直接运行内置侦察二进制，只允许 artex-bounty-tool 包装器。"
     }
   },
   "llmPage": {
@@ -4121,6 +4133,94 @@
         "credential_ref": "凭据引用",
         "note": "备注"
       }
+    }
+  },
+  "reconPage": {
+    "title": "侦察导入",
+    "subtitle": "导入子域名、URL、JS、OpenAPI、GraphQL 与参数，带范围校验、去重和队列",
+    "loading": "加载中…",
+    "disabledTitle": "侦察导入已禁用",
+    "disabledDesc": "请在系统设置中启用“活动/漏洞赏金”和“侦察导入 (recon_ingest_enabled)”。导入条目绝不会扩展公司/策略范围。",
+    "taskLabel": "任务",
+    "taskDesc": "选择将拥有导入队列和溯源信息的活动任务。",
+    "taskPlaceholder": "选择任务",
+    "selectedTask": "任务 #{id} · 模式 {mode} · 状态 {status}",
+    "refresh": "刷新",
+    "importTitle": "导入侦察数据",
+    "importDesc": "导入内容不可信：会被净化、脱敏和截断。超出范围、被排除或无效的条目会被拒绝并计数，绝不会成为目标。",
+    "sourceType": "来源类型",
+    "baseUrl": "基础 URL（可选）",
+    "baseUrlPlaceholder": "https://app.example.com",
+    "endpoint": "GraphQL 端点（可选）",
+    "endpointPlaceholder": "https://app.example.com/graphql",
+    "fileLabel": "上传文件",
+    "filenameLabel": "显示文件名（可选）",
+    "filenamePlaceholder": "recon.txt",
+    "limitsNote": "限制：2 MiB、10,000 条、每行 4,096 字符。压缩/二进制文件、非法 UTF-8 和路径穿越文件名会被拒绝。",
+    "contentLabel": "内容",
+    "contentPlaceholder": "每行一个目标：子域名、URL、IP 或 METHOD URL…",
+    "preview": "预览",
+    "previewing": "预览中…",
+    "importBtn": "导入",
+    "importing": "导入中…",
+    "clear": "清空",
+    "previewTitle": "预览（尚未写入）",
+    "scopeUnavailable": "没有可用的授权活动策略/范围（fail-closed）：",
+    "counts": {
+      "total": "总计",
+      "new": "新增",
+      "duplicate": "重复",
+      "out_of_scope": "范围外",
+      "invalid": "无效",
+      "rejected": "被拒绝"
+    },
+    "samples": {
+      "new": "新增示例",
+      "duplicate": "重复示例",
+      "out_of_scope": "因范围/排除被拒绝",
+      "invalid": "无效条目"
+    },
+    "emptySamples": "无条目",
+    "queueTitle": "未测试队列",
+    "queueDesc": "按优先级排序的范围目标（高优先级优先）。可标记为已测试/忽略或重新排队。",
+    "status": {
+      "queued": "排队中",
+      "tested": "已测试",
+      "dismissed": "已忽略"
+    },
+    "statusAll": "全部",
+    "columns": {
+      "kind": "类型",
+      "value": "目标",
+      "priority": "优先级",
+      "status": "状态",
+      "seen": "出现",
+      "actions": "操作"
+    },
+    "markTested": "已测试",
+    "markDismissed": "忽略",
+    "requeue": "重新排队",
+    "queueEmpty": "该筛选下没有队列条目。",
+    "importsTitle": "导入历史",
+    "importsEmpty": "暂无导入记录。",
+    "toast": {
+      "previewDone": "预览完成",
+      "previewFailed": "预览失败：{error}",
+      "importDone": "已导入：新增 {newCount}，重复 {duplicate}，范围外 {outOfScope}",
+      "importFailed": "导入失败：{error}",
+      "queueFailed": "队列错误：{error}",
+      "statusSaved": "队列状态已更新",
+      "taskRequired": "请先选择任务",
+      "contentRequired": "请提供侦察内容"
+    },
+    "sourceTypes": {
+      "text": "文本 / 自动",
+      "urls": "URL",
+      "subdomains": "子域名",
+      "params": "参数",
+      "js": "JavaScript",
+      "openapi": "OpenAPI",
+      "graphql": "GraphQL"
     }
   }
 }

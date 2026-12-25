@@ -1,0 +1,15 @@
+admin
+api
+login
+robots.txt
+sitemap.xml
+.env
+.git/config
+backup
+config
+graphql
+swagger.json
+openapi.json
+health
+metrics
+debug

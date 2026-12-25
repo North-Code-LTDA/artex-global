@@ -461,6 +461,12 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			h.ServeHTTP(w, r)
 			return
 		}
+		// P4C tool wrapper endpoints enforce their own per-install bearer token
+		// (X-ARTEX-Tool-Token) inside the handlers; they are never JWT/public.
+		if strings.HasPrefix(p, "/api/toolchain/") {
+			h.ServeHTTP(w, r)
+			return
+		}
 		tok := extractToken(r)
 		if tok == "" {
 			writeErr(w, 401, authErrUnauthorized)

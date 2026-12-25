@@ -42,7 +42,10 @@ type Planner struct {
 	nonStreamingFn    func() bool                            // resolver: use non-streaming (Complete) path? (nil = streaming)
 	noaEnabledFn      func() bool                            // resolver: use experimental noa compaction? (nil = off)
 	maxTokensFn       func() int                             // resolver: per-reply output cap (nil/0 = send no cap)
-	compactor         *Compactor                             // cold-node compaction (§7); nil = disabled
+	// P4 deep-dive/toolchain resolvers (nil/disabled = legacy prompts only).
+	deepDiveEnabledFn  func() bool
+	toolchainContextFn func(context.Context) string
+	compactor          *Compactor // cold-node compaction (§7); nil = disabled
 
 	// todos keeps ONE plan-scratchpad per task (keyed by exploration id) so the
 	// planner's multi-step plan survives across wake-ups — each Plan() is a fresh
@@ -102,6 +105,9 @@ func (p *Planner) SetProxy(addr, caCert string) { p.proxyAddr, p.proxyCACert = a
 
 // SetWebSearch selects the web_search backend for the planner (off by default).
 func (p *Planner) SetWebSearch(o WebSearchOpts) { p.webSearch = o }
+
+// SetToolchainContext wires the bounty toolchain prompt block for the planner.
+func (p *Planner) SetToolchainContext(fn func(context.Context) string) { p.toolchainContextFn = fn }
 
 // SetConstraintInject wires a resolver deciding whether this task's operation
 // constraints get injected into the planner system prompt. Read per round so the
@@ -391,6 +397,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	tsx := NewToolSet(ts, "planner")
 	tsx.SetEngagementMode(mode)
 	tsx.SetFindingRecorder(p.findingRecorder)
+	tsx.SetDeepDiveEnabled(p.deepDiveEnabledFn)
 	if as != nil {
 		tsx.SetAssetStore(as, as.Companies())
 	}
@@ -416,6 +423,11 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 			campaignBlock = "\n\n" + blk
 		}
 	}
+	if mode == db.EngagementModeBounty && p.toolchainContextFn != nil {
+		if blk := strings.TrimSpace(p.toolchainContextFn(ctx)); blk != "" {
+			campaignBlock += "\n\n" + blk
+		}
+	}
 	situational := campaignBlock + renderTriggers(ts, triggers) + renderGraphOverview(tsx.graphOverviewData())
 	// 任务级 deadline / 终局模式(经 ctx 注入,见 taskclock.go)。终局那一轮把任务超时
 	// planner 收尾词作为【本轮操作指令】拼进本轮 user 输入(随 situational),让它只做最后
@@ -430,6 +442,9 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	sysBody := plannerSystemForMode(mode, goal, p.workDir, taskDir)
 	if p.wantConstraints() {
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,框定探索边界
+	}
+	if p.deepDiveEnabled() {
+		sysBody += hunterPlannerBlock
 	}
 	system, boundary := deferredSystem(sysBody, def)
 	// planner 无自身墙钟预算;有 deadline 时把 MaxDuration 夹逼到剩余,让在跑的规划轮在

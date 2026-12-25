@@ -93,6 +93,12 @@ type Worker struct {
 	// maxTokensFn resolves the per-reply output cap in tokens, on the same
 	// per-run basis. nil or 0 = send no cap and let the endpoint decide.
 	maxTokensFn func() int
+	// deepDivePolicyFn resolves the P4 deep-dive feature policy per run. When
+	// nil/disabled, deep_dive intent payloads are ignored (exact legacy behavior).
+	deepDivePolicyFn func() DeepDivePolicy
+	// P4C toolchain: per-run prompt block + wrapper env (bounty only).
+	toolchainContextFn func(context.Context) string
+	toolchainEnvFn     func(taskID, intentID int64, mode string) []string
 }
 
 // WorkerSessionID returns the stable transcript key used by a worker intent.
@@ -402,6 +408,11 @@ func (w *Worker) ExecuteWithMessage(ctx context.Context, name string, taskID int
 
 func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, intent *db.Node, hooks harness.HookRunner, emit func(db.Activity), enr EnrichTrigger, notifyFinding func(int64, string), requestID, message string) (harness.TerminalReason, WriteCounts, error) {
 	mode := w.engagementMode()
+	policy := DeepDivePolicy{}
+	if w.deepDivePolicyFn != nil {
+		policy = w.deepDivePolicyFn().Normalized()
+	}
+	deepDive := policy.Enabled && intentDeepDive(intent)
 	tsx := NewToolSet(ts, name)
 	tsx.SetEngagementMode(mode)
 	tsx.SetFindingRecorder(w.findingRecorder)
@@ -414,6 +425,23 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	tsx.SetOwnerNode(intent.ID)         // assets this worker discovers anchor to its intent → visible to the task
 	tsx.SetEnrich(enr)                  // async DNS/HTTP auto-completion for assets this worker writes
 	tsx.SetNotifyFinding(notifyFinding) // report_finding 落库时当场唤醒 planner，带上「哪个意图+finding」
+	// Deep-dive workers persist scratchpad/sub-todos across pauses/restarts and
+	// append hunter_step activity records for auditability.
+	var hunterState *db.HunterState
+	intentID := intent.ID
+	emitWithIntent := func(a db.Activity) {
+		if emit != nil {
+			nid := intentID
+			a.NodeID, a.Worker = &nid, name
+			emit(a)
+		}
+	}
+	if deepDive {
+		if s, err := ts.GetHunterState(intent.ID); err == nil {
+			hunterState = s
+		}
+		tsx.SetHunterRuntime(hunterState, emitWithIntent)
+	}
 	// base = built-in worker tools ∪ host tools (traffic) ∪ default tools (incl. Bash);
 	// then augment with the agent's visible skills/MCP. During the SDK settlement
 	// phase, Bash is hidden via Settlement.DisabledTools (no local gating needed).
@@ -421,6 +449,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// worker 刻意不给 MultiEdit/Glob/Grep：文件精改用 Edit、检索走 Bash(grep/find)，
 	// 收敛工具面、减少低价值调用。其余 SDK 默认工具(Read/Write/Edit/LS/Bash/Sleep)照常。
 	base = append(base, defaultToolsExcept("MultiEdit", "Glob", "Grep")...)
+	if deepDive {
+		base = append(base, tsx.hunterStateTool())
+	}
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID, EngagementMode: mode})
 	tools, def, cleanup := AugmentTools(ctx, "worker", base)
 	defer cleanup()
@@ -451,6 +482,18 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			sysBody += "\n\n" + campBlock
 		}
 	}
+	if mode == db.EngagementModeBounty && w.toolchainContextFn != nil {
+		if tcBlock := strings.TrimSpace(w.toolchainContextFn(ctx)); tcBlock != "" {
+			sysBody += "\n\n" + tcBlock
+		}
+	}
+	effectiveTurns := w.maxTurns
+	effectiveTimeout := w.runTimeout
+	if deepDive {
+		effectiveTurns = policy.EffectiveTurns(w.maxTurns)
+		effectiveTimeout = policy.EffectiveDuration(w.runTimeout)
+		sysBody += hunterWorkerPrompt(hunterState, policy, effectiveTurns, effectiveTimeout)
+	}
 	// 意图块 → 意图锚定资产块 → 启动指令，依次追加到 system 尾部（与 constraintBlock 同一套追加法）。
 	sysBody += renderIntentTask(intent)
 	if as != nil {
@@ -475,10 +518,14 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	system, boundary := deferredSystem(sysBody, def)
 	// 任务级 deadline(经 ctx 注入)夹逼本 run 的墙钟预算 + 决定收尾词(见 taskclock.go)。
 	tc := taskClockFrom(ctx)
-	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, w.runTimeout)
+	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, effectiveTimeout)
 	settle := wrapupSettlement("worker", []string{"Bash"})
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask("worker", []string{"Bash"}, clamped)
+	}
+	bashEnv := proxyEnv(w.proxyAddr, w.proxyCACert)
+	if mode == db.EngagementModeBounty && w.toolchainEnvFn != nil {
+		bashEnv = append(bashEnv, w.toolchainEnvFn(taskID, intent.ID, mode)...)
 	}
 	opts := agentcore.Options{
 		Provider:        w.prov,
@@ -504,9 +551,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		DeepSeekSearchModel:   w.webSearch.DeepSeekModel,
 		WebSearchProxy:        w.webSearch.Proxy,
 		// Bash 子命令的 HTTP 默认走记录代理 + 信任其 CA（工具无需 -x/-k）。
-		BashEnv:    proxyEnv(w.proxyAddr, w.proxyCACert),
+		BashEnv:    bashEnv,
 		WorkingDir: runDir,
-		MaxTurns:   w.maxTurns, // 0 = unlimited (configurable in agent management)
+		MaxTurns:   effectiveTurns, // deep-dive extends (bounded); otherwise w.maxTurns (0 = unlimited)
 		// 墙钟预算,轮边界判,不打断半路;0 = 不限。有任务级 deadline 时夹逼到 min(自身预算,
 		// 距 deadline 剩余),让本 run 在任务到点时自然进收尾(见 taskclock.go)。
 		MaxDuration: maxDur,
@@ -529,7 +576,6 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		opts.Transcript = w.tx
 		opts.SessionID = WorkerSessionID(ts.ID(), intent.ID)
 	}
-	intentID := intent.ID
 	emitWrap := func(r db.Activity) {
 		if emit != nil {
 			r.NodeID, r.Worker = &intentID, name
@@ -586,4 +632,12 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// pause / planner kill / shutdown, which the engine distinguishes and re-queues/stops.
 	_, reason, err := captureRunSession(ctx, s, input, emitWrap)
 	return reason, tsx.Writes(), err
+}
+
+// SetToolchainContext wires the bounty toolchain wrapper prompt block.
+func (w *Worker) SetToolchainContext(fn func(context.Context) string) { w.toolchainContextFn = fn }
+
+// SetToolchainEnv wires the per-run wrapper env (API URL/token/task ids).
+func (w *Worker) SetToolchainEnv(fn func(taskID, intentID int64, mode string) []string) {
+	w.toolchainEnvFn = fn
 }

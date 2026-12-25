@@ -47,6 +47,10 @@ func TestCampaignSchemaLegacyMigrationAndIdempotency(t *testing.T) {
 
 	// 1. Roll the schema back to its pre-T1 legacy state inside this transaction.
 	rollbackLegacyDDL := `
+DROP TABLE IF EXISTS recon_import_items;
+DROP TABLE IF EXISTS recon_targets;
+DROP TABLE IF EXISTS recon_imports;
+DROP TABLE IF EXISTS hunter_intent_state;
 DROP TABLE IF EXISTS finding_verifications;
 ALTER TABLE findings DROP COLUMN IF EXISTS report_final;
 ALTER TABLE findings DROP COLUMN IF EXISTS verified_at;
@@ -136,6 +140,10 @@ ALTER TABLE agent_prompts ADD CONSTRAINT agent_prompts_agent_id_version_key UNIQ
 		"task_campaign_state",
 		"task_campaign_stops",
 		"agent_prompt_current",
+		"hunter_intent_state",
+		"recon_imports",
+		"recon_targets",
+		"recon_import_items",
 	} {
 		var reg sql.NullString
 		if err := tx.QueryRow(`SELECT to_regclass($1)::text`, table).Scan(&reg); err != nil {

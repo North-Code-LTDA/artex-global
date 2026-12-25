@@ -40,6 +40,12 @@ export default function SystemSettingsPage() {
   const [campaignEnabled, setCampaignEnabled] = React.useState(false);
   const [findingVerification, setFindingVerification] = React.useState(false);
   const [bountyNonProxyTools, setBountyNonProxyTools] = React.useState(false);
+  // P4 feature flags (default off) + passive datasource allowlist.
+  const [deepDiveEnabled, setDeepDiveEnabled] = React.useState(false);
+  const [reconIngestEnabled, setReconIngestEnabled] = React.useState(false);
+  const [bountyToolchainEnabled, setBountyToolchainEnabled] = React.useState(false);
+  const [bountyActiveToolsEnabled, setBountyActiveToolsEnabled] = React.useState(false);
+  const [passiveDatasourcesInput, setPassiveDatasourcesInput] = React.useState("");
   const [egressGuardEnabled, setEgressGuardEnabled] = React.useState(true);
   const [egressKillSwitch, setEgressKillSwitch] = React.useState(false);
   const [egressProxyActive, setEgressProxyActive] = React.useState(false);
@@ -81,6 +87,11 @@ export default function SystemSettingsPage() {
     setCampaignEnabled(!!s.campaign_enabled);
     setFindingVerification(!!s.finding_verification_enabled);
     setBountyNonProxyTools(!!s.bounty_nonproxy_tools_enabled);
+    setDeepDiveEnabled(!!s.deep_dive_enabled);
+    setReconIngestEnabled(!!s.recon_ingest_enabled);
+    setBountyToolchainEnabled(!!s.bounty_toolchain_enabled);
+    setBountyActiveToolsEnabled(!!s.bounty_active_tools_enabled);
+    setPassiveDatasourcesInput(s.bounty_passive_datasources ?? "");
     setEgressGuardEnabled(s.egress_guard_enabled !== false);
     setEgressKillSwitch(!!s.egress_kill_switch);
     setEgressProxyActive(!!s.egress_proxy_active);
@@ -204,6 +215,33 @@ export default function SystemSettingsPage() {
         setBountyNonProxyTools(!v);
         toast.error(t("toast.saveFailed", { error: (e as Error).message }));
       })
+      .finally(() => setSavingGuard(false));
+  };
+
+  const toggleP4Flag = (
+    field: "deep_dive_enabled" | "recon_ingest_enabled" | "bounty_toolchain_enabled" | "bounty_active_tools_enabled",
+    v: boolean,
+  ) => {
+    setSavingGuard(true);
+    api
+      .setSettings({ [field]: v })
+      .then((s) => {
+        apply(s);
+        toast.success(t("toast.saved"));
+      })
+      .catch((e) => toast.error(t("toast.saveFailed", { error: (e as Error).message })))
+      .finally(() => setSavingGuard(false));
+  };
+
+  const savePassiveDatasources = () => {
+    setSavingGuard(true);
+    api
+      .setSettings({ bounty_passive_datasources: passiveDatasourcesInput.trim() })
+      .then((s) => {
+        apply(s);
+        toast.success(t("toast.saved"));
+      })
+      .catch((e) => toast.error(t("toast.saveFailed", { error: (e as Error).message })))
       .finally(() => setSavingGuard(false));
   };
 
@@ -428,6 +466,86 @@ export default function SystemSettingsPage() {
               disabled={!loaded || !campaignEnabled || savingGuard}
               onCheckedChange={toggleFindingVerification}
             />
+          </CardContent>
+        </Card>
+
+        <Card className="mb-4 break-inside-avoid md:mb-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <ShieldAlertIcon className="size-4" />
+              {t("p4Features.title")}
+            </CardTitle>
+            <CardDescription>{t("p4Features.desc")}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="deep-dive-enabled" className="text-sm font-normal text-muted-foreground">
+                {t("p4Features.deepDive")} · {deepDiveEnabled ? t("onSuffix") : t("offSuffix")}
+              </Label>
+              <Switch
+                id="deep-dive-enabled"
+                checked={deepDiveEnabled}
+                disabled={!loaded || savingGuard}
+                onCheckedChange={(v) => toggleP4Flag("deep_dive_enabled", v)}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="recon-ingest-enabled" className="text-sm font-normal text-muted-foreground">
+                {t("p4Features.reconIngest")} · {reconIngestEnabled ? t("onSuffix") : t("offSuffix")}
+              </Label>
+              <Switch
+                id="recon-ingest-enabled"
+                checked={reconIngestEnabled}
+                disabled={!loaded || !campaignEnabled || savingGuard}
+                onCheckedChange={(v) => toggleP4Flag("recon_ingest_enabled", v)}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="bounty-toolchain-enabled" className="text-sm font-normal text-muted-foreground">
+                {t("p4Features.bountyToolchain")} · {bountyToolchainEnabled ? t("onSuffix") : t("offSuffix")}
+              </Label>
+              <Switch
+                id="bounty-toolchain-enabled"
+                checked={bountyToolchainEnabled}
+                disabled={!loaded || !campaignEnabled || savingGuard}
+                onCheckedChange={(v) => toggleP4Flag("bounty_toolchain_enabled", v)}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="bounty-active-tools-enabled" className="text-sm font-normal text-muted-foreground">
+                {t("p4Features.activeTools")} · {bountyActiveToolsEnabled ? t("onSuffix") : t("offSuffix")}
+              </Label>
+              <Switch
+                id="bounty-active-tools-enabled"
+                checked={bountyActiveToolsEnabled}
+                disabled={!loaded || !campaignEnabled || !bountyToolchainEnabled || savingGuard}
+                onCheckedChange={(v) => toggleP4Flag("bounty_active_tools_enabled", v)}
+              />
+            </div>
+            <div className="flex flex-col gap-2 border-t pt-3">
+              <Label htmlFor="passive-datasources" className="text-sm font-normal text-muted-foreground">
+                {t("p4Features.passiveLabel")}
+              </Label>
+              <div className="flex items-center gap-2">
+                <Input
+                  id="passive-datasources"
+                  autoComplete="off"
+                  placeholder={t("p4Features.passivePlaceholder")}
+                  value={passiveDatasourcesInput}
+                  disabled={!loaded || !campaignEnabled || savingGuard}
+                  onChange={(e) => setPassiveDatasourcesInput(e.target.value)}
+                />
+                <Button
+                  type="button"
+                  onClick={savePassiveDatasources}
+                  disabled={!loaded || !campaignEnabled || savingGuard}
+                >
+                  {t("save")}
+                </Button>
+              </div>
+              <p className="text-muted-foreground text-xs">{t("p4Features.passiveNote")}</p>
+            </div>
+            <p className="text-muted-foreground text-xs">{t("p4Features.note")}</p>
           </CardContent>
         </Card>
 

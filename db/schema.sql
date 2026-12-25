@@ -1710,3 +1710,80 @@ $$;
 DROP TRIGGER IF EXISTS trg_conversation_verification_delete ON conversations;
 CREATE TRIGGER trg_conversation_verification_delete BEFORE DELETE ON conversations
     FOR EACH ROW EXECUTE FUNCTION stop_deleted_conversation_verification();
+
+-- =====================================================================
+-- P4 — Deep-dive hunter state + recon ingestion queue/provenance
+-- Additive and idempotent; feature flags remain default-off in settings.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS hunter_intent_state (
+    intent_id      BIGINT PRIMARY KEY REFERENCES exploration_nodes(id) ON DELETE CASCADE,
+    exploration_id BIGINT NOT NULL REFERENCES explorations(id) ON DELETE CASCADE,
+    scratchpad     TEXT NOT NULL DEFAULT '',
+    subtodos       JSONB NOT NULL DEFAULT '[]'::jsonb
+                   CHECK (jsonb_typeof(subtodos) = 'array'),
+    steps          INT NOT NULL DEFAULT 0 CHECK (steps >= 0),
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_hunter_intent_exp ON hunter_intent_state(exploration_id);
+DROP TRIGGER IF EXISTS trg_hunter_intent_state_upd ON hunter_intent_state;
+CREATE TRIGGER trg_hunter_intent_state_upd BEFORE UPDATE ON hunter_intent_state
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS recon_imports (
+    id                BIGSERIAL PRIMARY KEY,
+    task_id           BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    program_id        BIGINT REFERENCES programs(id) ON DELETE SET NULL,
+    campaign_id       BIGINT REFERENCES campaigns(id) ON DELETE SET NULL,
+    source_type       TEXT NOT NULL DEFAULT 'text',
+    filename          TEXT NOT NULL DEFAULT '',
+    bytes             INT NOT NULL DEFAULT 0,
+    total_items       INT NOT NULL DEFAULT 0,
+    new_count         INT NOT NULL DEFAULT 0,
+    duplicate_count   INT NOT NULL DEFAULT 0,
+    out_of_scope_count INT NOT NULL DEFAULT 0,
+    invalid_count     INT NOT NULL DEFAULT 0,
+    rejected_count    INT NOT NULL DEFAULT 0,
+    actor             TEXT NOT NULL DEFAULT '',
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_recon_imports_task ON recon_imports(task_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS recon_targets (
+    id            BIGSERIAL PRIMARY KEY,
+    task_id       BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind          TEXT NOT NULL CHECK (kind IN ('subdomain','service','endpoint','ip')),
+    dedup_key     TEXT NOT NULL,
+    value         TEXT NOT NULL,
+    asset_id      BIGINT REFERENCES assets(id) ON DELETE SET NULL,
+    priority      INT NOT NULL DEFAULT 40 CHECK (priority BETWEEN 0 AND 100),
+    status        TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','tested','dismissed')),
+    source_type   TEXT NOT NULL DEFAULT '',
+    import_id     BIGINT REFERENCES recon_imports(id) ON DELETE SET NULL,
+    provenance    JSONB NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(provenance) = 'object'),
+    seen_count    BIGINT NOT NULL DEFAULT 1 CHECK (seen_count >= 1),
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (task_id, kind, dedup_key)
+);
+CREATE INDEX IF NOT EXISTS idx_recon_targets_queue ON recon_targets(task_id, status, priority DESC, id ASC);
+DROP TRIGGER IF EXISTS trg_recon_targets_upd ON recon_targets;
+CREATE TRIGGER trg_recon_targets_upd BEFORE UPDATE ON recon_targets
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS recon_import_items (
+    id         BIGSERIAL PRIMARY KEY,
+    import_id  BIGINT NOT NULL REFERENCES recon_imports(id) ON DELETE CASCADE,
+    task_id    BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL DEFAULT '',
+    value      TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL CHECK (status IN ('new','duplicate','out_of_scope','invalid','rejected')),
+    reason     TEXT NOT NULL DEFAULT '',
+    target_id  BIGINT REFERENCES recon_targets(id) ON DELETE SET NULL,
+    asset_id   BIGINT REFERENCES assets(id) ON DELETE SET NULL,
+    priority   INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_recon_import_items_import ON recon_import_items(import_id, id);
+CREATE INDEX IF NOT EXISTS idx_recon_import_items_status ON recon_import_items(import_id, status);

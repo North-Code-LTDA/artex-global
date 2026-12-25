@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -149,6 +150,11 @@ type Engine struct {
 	// the message to the model (blocking that call) so it re-plans — no kill needed.
 	steerMu  sync.Mutex
 	steerBox map[int64][]string
+
+	// deepDiveMu guards the per-task at-most-one active deep-dive intent reservation
+	// (P4A: no unbounded parallel deep dives/subagents). Non-deep-dive work is untouched.
+	deepDiveMu     sync.Mutex
+	deepDiveActive map[string]int64
 
 	plannerRound sync.Map // taskID -> int, planner round counter (for UI round separators)
 
@@ -488,7 +494,8 @@ func NewEngine(m *Manager) *Engine {
 	e := &Engine{m: m, debounce: 800 * time.Millisecond, bc: NewBroadcaster(),
 		execCancel: map[string]context.CancelCauseFunc{}, execCtx: map[string]context.Context{},
 		work: map[int64]*workExecution{}, steerBox: map[int64][]string{},
-		runtimes: map[string]*taskRuntime{}}
+		deepDiveActive: map[string]int64{},
+		runtimes:       map[string]*taskRuntime{}}
 	e.campaignEval = NewCampaignEvaluator(m, e)
 	return e
 }
@@ -1118,6 +1125,9 @@ func (e *Engine) runWorkerStep(ctx context.Context, t *Task, name string, worker
 	if intent == nil {
 		return false
 	}
+	// Release a deep-dive reservation (if any) once this run settles, including
+	// early returns on pause/kill/budget/error.
+	defer e.releaseDeepDiveClaim(t.ID, intent.ID)
 	log.Printf("[worker %s] task %s claimed intent #%d", name, t.ID, intent.ID)
 	return e.runIntent(ctx, t, name, worker, intent, "", "")
 }
@@ -1413,11 +1423,42 @@ func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
 }
 
 func (e *Engine) claimNext(t *Task, name string) *db.Node {
+	e.deepDiveMu.Lock()
+	defer e.deepDiveMu.Unlock()
+	deepDiveFlag := e.m != nil && e.m.pg != nil && e.m.pg.GetBool(settingDeepDiveEnabled, false)
 	fr, _ := t.Store.Frontier(20)
 	for _, in := range fr {
+		wantsDeepDive := deepDiveFlag && intentRequestsDeepDive(in)
+		if wantsDeepDive && e.deepDiveActive[t.ID] != 0 {
+			continue // at most one deep-dive hunter per task
+		}
 		if ok, _ := t.Store.ClaimIntent(in.ID, name); ok {
+			if wantsDeepDive {
+				e.deepDiveActive[t.ID] = in.ID
+			}
 			return in
 		}
 	}
 	return nil
+}
+
+func (e *Engine) releaseDeepDiveClaim(taskID string, intentID int64) {
+	e.deepDiveMu.Lock()
+	if e.deepDiveActive[taskID] == intentID {
+		delete(e.deepDiveActive, taskID)
+	}
+	e.deepDiveMu.Unlock()
+}
+
+func intentRequestsDeepDive(in *db.Node) bool {
+	if in == nil {
+		return false
+	}
+	var p struct {
+		DeepDive bool `json:"deep_dive"`
+	}
+	if err := json.Unmarshal(in.Payload, &p); err != nil {
+		return false
+	}
+	return p.DeepDive
 }

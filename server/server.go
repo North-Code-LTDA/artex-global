@@ -209,6 +209,8 @@ type Server struct {
 	// campaignEnabledFlag caches the fail-closed campaign_enabled feature flag
 	// loaded at boot and updated atomically via PUT /api/settings.
 	campaignEnabledFlag atomic.Bool
+	// toolTokenMu serializes lazy creation of the internal tool-wrapper API token.
+	toolTokenMu sync.Mutex
 	// campaignEval evaluates shared campaign and per-task hard budgets for bounty tasks.
 	campaignEval   *CampaignEvaluator
 	egressEngine   *egress.Engine
@@ -1000,6 +1002,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/findings/{id}/export/download", s.downloadFindingExport)
 	mux.HandleFunc("POST /api/campaigns/{id}/export", s.exportCampaignBundle)
 	mux.HandleFunc("GET /api/campaigns/{id}/export/download", s.downloadCampaignExport)
+	// P4B recon ingestion (gated by campaign_enabled + recon_ingest_enabled).
+	mux.HandleFunc("POST /api/tasks/{id}/recon/import", s.reconImport)
+	mux.HandleFunc("GET /api/tasks/{id}/recon/queue", s.reconQueue)
+	mux.HandleFunc("GET /api/tasks/{id}/recon/imports", s.reconImports)
+	mux.HandleFunc("PATCH /api/tasks/{id}/recon/queue/{itemID}", s.reconUpdateQueueItem)
+	// P4C in-container tool wrappers (authenticated by X-ARTEX-Tool-Token, not JWT).
+	mux.HandleFunc("POST /api/toolchain/authorize", s.toolchainAuthorize)
+	mux.HandleFunc("POST /api/toolchain/ingest", s.toolchainIngest)
 
 	mux.HandleFunc("GET /api/exploration/frontier", s.frontier)
 	mux.HandleFunc("GET /api/exploration/findings", s.findings)
@@ -3618,6 +3628,12 @@ func (s *Server) settingsPayload() map[string]any {
 		"export_dir":                    func() string { v, _, _ := s.m.pg.GetSetting(settingExportDir); return v }(),
 		"finding_verification_enabled":  s.settingFindingVerificationEnabled(),
 		"bounty_nonproxy_tools_enabled": s.m.pg.GetBool(settingBountyNonProxyToolsEnabled, false),
+		// P4 feature flags (default off; never expose the internal wrapper token).
+		"deep_dive_enabled":           s.deepDiveEnabledBool(),
+		"recon_ingest_enabled":        s.reconIngestEnabledBool(),
+		"bounty_toolchain_enabled":    s.bountyToolchainEnabledBool(),
+		"bounty_active_tools_enabled": s.bountyActiveToolsEnabledBool(),
+		"bounty_passive_datasources":  strings.Join(s.passiveDatasources(), ","),
 	}
 }
 
@@ -3702,6 +3718,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		FindingVerificationEnabled *bool `json:"finding_verification_enabled"`
 		// P1.2 diagnostic opt-in for non-proxied network tools in bounty mode (default false).
 		BountyNonProxyToolsEnabled *bool `json:"bounty_nonproxy_tools_enabled"`
+		// P4 feature flags (default off).
+		DeepDiveEnabled          *bool   `json:"deep_dive_enabled"`
+		ReconIngestEnabled       *bool   `json:"recon_ingest_enabled"`
+		BountyToolchainEnabled   *bool   `json:"bounty_toolchain_enabled"`
+		BountyActiveToolsEnabled *bool   `json:"bounty_active_tools_enabled"`
+		BountyPassiveDatasources *string `json:"bounty_passive_datasources"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -3742,6 +3764,41 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.BountyNonProxyToolsEnabled != nil {
 		if err := s.m.pg.SetBool(settingBountyNonProxyToolsEnabled, *req.BountyNonProxyToolsEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.DeepDiveEnabled != nil {
+		if err := s.m.pg.SetBool(settingDeepDiveEnabled, *req.DeepDiveEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.ReconIngestEnabled != nil {
+		if err := s.m.pg.SetBool(settingReconIngestEnabled, *req.ReconIngestEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.BountyToolchainEnabled != nil {
+		if err := s.m.pg.SetBool(settingBountyToolchainEnabled, *req.BountyToolchainEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.BountyActiveToolsEnabled != nil {
+		if err := s.m.pg.SetBool(settingBountyActiveToolsEnabled, *req.BountyActiveToolsEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.BountyPassiveDatasources != nil {
+		normalized, err := normalizePassiveDatasources(*req.BountyPassiveDatasources)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if err := s.m.pg.SetSetting(settingBountyPassiveDatasources, normalized); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

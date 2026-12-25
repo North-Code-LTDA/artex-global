@@ -1,0 +1,546 @@
+#!/usr/bin/env python3
+"""ARTEX bounty toolchain wrapper (P4C).
+
+Usage: artex-bounty-tool <tool> [options]
+
+The wrapper is the ONLY supported way for a bounty agent to invoke the bundled
+recon tools. It:
+  1. asks the ARTEX server for authorization (scope/exclusions/policy, passive
+     datasource allowlist, active-tool gate, kill switch);
+  2. enforces the pinned egress proxy env/flags for HTTP tools (and strips proxy
+     env for explicitly allowed passive datasources / DNS);
+  3. runs the pinned tool with a bounded timeout/output and parses JSON output;
+  4. posts normalized assets/facts to /api/toolchain/ingest (server re-validates
+     scope, sanitizes/redacts, and never auto-creates confirmed findings).
+
+Exit codes: 0 ok, 2 usage/env, 3 denied, 4 tool failure/timeout.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+PROXY_KEYS = (
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
+)
+CA_KEYS = (
+    "SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "GIT_SSL_CAINFO",
+    "NODE_EXTRA_CA_CERTS",
+)
+TOOLS = {"subfinder", "httpx", "katana", "gau", "waybackurls", "dnsx", "ffuf", "nuclei", "sqlmap"}
+PASSIVE_TOOLS = {"subfinder", "gau", "waybackurls"}
+HTTP_TOOLS = {"httpx", "katana", "ffuf", "nuclei", "sqlmap"}
+MAX_ASSETS = 2000
+MAX_FACTS = 20
+
+
+def emit(obj: dict, code: int = 0) -> None:
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False, sort_keys=True) + "\n")
+    sys.stdout.flush()
+    if code:
+        sys.exit(code)
+
+
+def fail(message: str, code: int = 2, **extra) -> None:
+    out = {"ok": False, "error": str(message)[:500]}
+    out.update(extra)
+    emit(out, code)
+
+
+def env_required(name: str) -> str:
+    v = os.environ.get(name, "").strip()
+    if not v:
+        fail(f"missing required environment variable {name}", 2)
+    return v
+
+
+def api_post(path: str, payload: dict) -> dict:
+    base = env_required("ARTEX_API_URL").rstrip("/")
+    token = env_required("ARTEX_TOOL_TOKEN")
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        base + path, data=data, method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "X-ARTEX-Tool-Token": token,
+            "Accept": "application/json",
+        },
+    )
+    # API calls are always direct to the local ARTEX server; never route the
+    # internal token through the target egress proxy env set for tool children.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=40) as resp:
+            raw = resp.read(4 * 1024 * 1024)
+            return json.loads(raw.decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read(2048).decode("utf-8", "replace")
+        except Exception:
+            pass
+        fail(f"ARTEX API {path} failed: HTTP {e.code}: {body[:300]}", 3)
+    except Exception as e:  # network errors
+        fail(f"ARTEX API {path} unreachable: {e}", 3)
+    return {}
+
+
+def authorize(tool: str, target: str) -> dict:
+    task_id = env_required("ARTEX_TASK_ID")
+    try:
+        task_num = int(task_id)
+    except ValueError:
+        fail("ARTEX_TASK_ID must be numeric", 2)
+    resp = api_post("/api/toolchain/authorize", {"task_id": task_num, "tool": tool, "target": target})
+    if not resp.get("allowed"):
+        fail(resp.get("reason") or "denied by server policy", 3, allowed=False)
+    return resp
+
+
+def pinned_proxy() -> str:
+    proxy = (os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+             or os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy") or "").strip()
+    if not proxy:
+        fail("pinned proxy env (HTTP(S)_PROXY) is required for HTTP/active tools", 3)
+    if "127.0.0.1:1" in proxy:
+        fail("pinned proxy is unavailable (fail-closed placeholder)", 3)
+    return proxy
+
+
+def tool_env_for(proxy: str, mode: str) -> dict:
+    env = dict(os.environ)
+    if mode in ("passive", "dns"):
+        # Explicitly allowed passive datasources/DNS do not go through the
+        # Company-scoped pinned proxy: remove proxy + proxy-CA overrides so the
+        # system trust store and direct datasource connection are used.
+        for k in PROXY_KEYS + ("NO_PROXY", "no_proxy") + CA_KEYS:
+            env.pop(k, None)
+        return env
+    for k in ("NO_PROXY", "no_proxy"):
+        env.pop(k, None)
+    for k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        env[k] = proxy
+    for k in ("http_proxy", "https_proxy", "all_proxy"):
+        env[k] = proxy
+    return env
+
+
+def tool_path(tool: str) -> str:
+    bindir = os.environ.get("ARTEX_TOOL_BIN_DIR", "").strip()
+    if bindir:
+        p = os.path.join(bindir, tool)
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+        fail(f"tool binary not found in ARTEX_TOOL_BIN_DIR: {tool}", 4)
+    p = shutil.which(tool)
+    if not p:
+        fail(f"tool binary not found in PATH: {tool}", 4)
+    return p
+
+
+def run_cmd(cmd: list[str], env: dict, timeout: int, stdin_text: str | None = None) -> str:
+    try:
+        proc = subprocess.run(
+            cmd, input=stdin_text, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, errors="replace", timeout=timeout, check=False,
+        )
+    except subprocess.TimeoutExpired:
+        fail(f"tool timed out after {timeout}s", 4)
+    except OSError as e:
+        fail(f"tool execution failed: {e}", 4)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()[:300]
+        fail(f"tool exited with code {proc.returncode}: {err}", 4)
+    return proc.stdout or ""
+
+
+def json_lines(text: str):
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or not line.startswith("{"):
+            continue
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                out.append(obj)
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def trunc(s: str, n: int = 300) -> str:
+    s = " ".join(str(s or "").split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def parse_subfinder(text: str, target: str) -> tuple[list[dict], list[dict]]:
+    seen, assets = set(), []
+    for obj in json_lines(text):
+        host = str(obj.get("host") or "").strip().lower()
+        if host and host not in seen and len(assets) < MAX_ASSETS:
+            seen.add(host)
+            assets.append({"type": "subdomain", "domain": host})
+    facts = [{
+        "summary": f"subfinder passive discovery for {target}: {len(assets)} unique host(s)",
+        "detail": "Passive sources returned: " + ", ".join(sorted(seen)[:60]),
+        "evidence": f"artex-bounty-tool subfinder --target {target} -> {len(assets)} json lines parsed",
+        "confidence": "observed",
+    }]
+    return assets, facts
+
+
+def parse_httpx(text: str, target: str) -> tuple[list[dict], list[dict]]:
+    assets = []
+    for obj in json_lines(text):
+        url = str(obj.get("url") or obj.get("input") or "").strip()
+        if not url or len(assets) >= 500:
+            continue
+        asset = {"type": "service", "url": url}
+        status = obj.get("status_code")
+        if isinstance(status, int):
+            asset["status_code"] = status
+        length = obj.get("content_length")
+        if isinstance(length, int):
+            asset["content_length"] = length
+        title = obj.get("title")
+        if isinstance(title, str) and title.strip():
+            asset["page_title"] = trunc(title, 200)
+        tech = obj.get("tech")
+        if isinstance(tech, list):
+            asset["technologies"] = [trunc(str(t), 60) for t in tech[:12]]
+        assets.append(asset)
+    facts = [{
+        "summary": f"httpx probe for {target}: {len(assets)} HTTP response(s)",
+        "detail": "Status codes: " + ", ".join(sorted({str(a.get("status_code", "?")) for a in assets[:200]})),
+        "evidence": f"artex-bounty-tool httpx --target {target} (pinned proxy)",
+        "confidence": "observed",
+    }]
+    return assets, facts
+
+
+def parse_katana(text: str, target: str) -> tuple[list[dict], list[dict]]:
+    assets, seen = [], set()
+    for obj in json_lines(text):
+        endpoint = str(obj.get("endpoint") or obj.get("url") or "").strip()
+        if not endpoint or endpoint in seen or len(assets) >= 1000:
+            continue
+        seen.add(endpoint)
+        method = str(obj.get("method") or "GET").upper()
+        if method not in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"):
+            method = "GET"
+        assets.append({"type": "endpoint", "url": endpoint, "method": method})
+    facts = [{
+        "summary": f"katana crawl for {target}: {len(assets)} endpoint(s)",
+        "detail": "Crawled endpoints (first 50): " + ", ".join(sorted(seen)[:50]),
+        "evidence": f"artex-bounty-tool katana --target {target} (pinned proxy)",
+        "confidence": "observed",
+    }]
+    return assets, facts
+
+
+def parse_url_lines(text: str, target: str, source: str) -> tuple[list[dict], list[dict]]:
+    assets, seen = [], set()
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith("{"):
+            try:
+                obj = json.loads(line)
+                line = str(obj.get("url") or obj.get("input") or "").strip()
+            except json.JSONDecodeError:
+                continue
+        if not re.match(r"^https?://", line, re.I):
+            continue
+        if line in seen or len(assets) >= MAX_ASSETS:
+            continue
+        seen.add(line)
+        assets.append({"type": "endpoint", "url": line, "method": "GET"})
+    facts = [{
+        "summary": f"{source} passive URLs for {target}: {len(assets)} unique URL(s)",
+        "detail": "Historical URLs (first 40): " + ", ".join(sorted(seen)[:40]),
+        "evidence": f"artex-bounty-tool {source} --target {target} (configured passive datasource)",
+        "confidence": "observed",
+    }]
+    return assets, facts
+
+
+def parse_dnsx(text: str, target: str) -> tuple[list[dict], list[dict]]:
+    assets = []
+    seen = set()
+    record_keys = {"a": "A", "aaaa": "AAAA", "cname": "CNAME", "mx": "MX", "ns": "NS", "txt": "TXT"}
+    for obj in json_lines(text):
+        host = str(obj.get("host") or target).strip().lower()
+        for key, rtype in record_keys.items():
+            vals = obj.get(key)
+            if isinstance(vals, str):
+                vals = [vals]
+            if not isinstance(vals, list):
+                continue
+            clean = [trunc(str(v), 200) for v in vals if str(v).strip()][:20]
+            if not clean:
+                continue
+            marker = (host, rtype)
+            if marker in seen:
+                continue
+            seen.add(marker)
+            assets.append({"type": "subdomain", "domain": host, "record_type": rtype, "record_value": clean})
+    facts = [{
+        "summary": f"dnsx active resolution for {target}: {len(assets)} record set(s)",
+        "detail": "Resolved records: " + ", ".join(f"{h}/{t}" for h, t in sorted(seen)[:40]),
+        "evidence": f"artex-bounty-tool dnsx --target {target} (authorized scope, rate-limited)",
+        "confidence": "observed",
+    }]
+    return assets, facts
+
+
+def parse_ffuf(outfile: str, target: str) -> tuple[list[dict], list[dict]]:
+    assets = []
+    try:
+        with open(outfile, "r", encoding="utf-8", errors="replace") as f:
+            data = json.load(f)
+    except Exception:
+        data = {}
+    results = data.get("results") if isinstance(data, dict) else None
+    if isinstance(results, list):
+        seen = set()
+        for r in results[:500]:
+            if not isinstance(r, dict):
+                continue
+            url = str(r.get("url") or "").strip()
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            asset = {"type": "endpoint", "url": url, "method": "GET"}
+            if isinstance(r.get("status"), int):
+                asset["status_code"] = r["status"]
+            assets.append(asset)
+    facts = [{
+        "summary": f"ffuf content discovery for {target}: {len(assets)} finding(s)",
+        "detail": "Discovered URLs (first 40): " + ", ".join(a["url"] for a in assets[:40]),
+        "evidence": f"artex-bounty-tool ffuf --target {target} (pinned proxy, active tool opt-in)",
+        "confidence": "observed",
+    }]
+    return assets, facts
+
+
+def parse_nuclei(text: str, target: str) -> tuple[list[dict], list[dict]]:
+    matches = []
+    for obj in json_lines(text):
+        tid = trunc(obj.get("template-id") or obj.get("templateID") or "", 80)
+        if not tid:
+            continue
+        info = obj.get("info") if isinstance(obj.get("info"), dict) else {}
+        sev = trunc(info.get("severity") or "unknown", 20)
+        matched = trunc(obj.get("matched-at") or obj.get("host") or "", 300)
+        matches.append(f"{tid} [{sev}] {matched}")
+        if len(matches) >= 80:
+            break
+    facts = [{
+        "summary": f"nuclei candidate matches for {target}: {len(matches)} (leads only, NOT confirmed findings)",
+        "detail": "Templates/matches (must be manually verified; candidate finding must go through report_finding + independent verification): " + " | ".join(matches[:40]),
+        "evidence": f"artex-bounty-tool nuclei --target {target} (pinned proxy, active tool opt-in)",
+        "confidence": "observed",
+    }]
+    return [], facts
+
+
+def parse_sqlmap(text: str, target: str) -> tuple[list[dict], list[dict]]:
+    params = []
+    for m in re.finditer(r"Parameter:\s*([^\n]+)", text):
+        p = trunc(m.group(1), 120)
+        if p and p not in params:
+            params.append(p)
+    types = []
+    for m in re.finditer(r"Type:\s*([^\n]+)", text):
+        t = trunc(m.group(1), 120)
+        if t and t not in types:
+            types.append(t)
+    vulnerable = bool(re.search(r"is vulnerable|sqlmap identified the following injection", text, re.I))
+    summary = f"sqlmap candidate for {target}: {'possible' if (params and vulnerable) else 'no'} injection pattern(s)"
+    facts = [{
+        "summary": summary,
+        "detail": f"params={params[:10]} types={types[:10]} vulnerable_marker={vulnerable}. Leads only — verify and report via report_finding (independent verification required).",
+        "evidence": f"artex-bounty-tool sqlmap --target {target} (pinned proxy, active tool opt-in)",
+        "confidence": "observed",
+    }]
+    return [], facts
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="artex-bounty-tool", description="Authorized ARTEX bounty recon wrapper")
+    sub = parser.add_subparsers(dest="tool", required=True)
+
+    p = sub.add_parser("subfinder", help="passive subdomain discovery (configured datasources only)")
+    p.add_argument("--target", required=True)
+
+    p = sub.add_parser("httpx", help="HTTP probe through pinned proxy")
+    p.add_argument("--target", required=True)
+
+    p = sub.add_parser("katana", help="crawl through pinned proxy")
+    p.add_argument("--target", required=True)
+    p.add_argument("--depth", type=int, default=2)
+
+    p = sub.add_parser("gau", help="passive historical URLs (configured datasources only)")
+    p.add_argument("--target", required=True)
+
+    p = sub.add_parser("waybackurls", help="passive Wayback URLs (configured datasources only)")
+    p.add_argument("--target", required=True)
+
+    p = sub.add_parser("dnsx", help="active DNS resolution (in-scope, rate-limited)")
+    p.add_argument("--target", required=True)
+    p.add_argument("--record", choices=["a", "aaaa", "cname", "mx", "txt", "ns", "all"], default="a")
+
+    p = sub.add_parser("ffuf", help="content discovery (active, opt-in only)")
+    p.add_argument("--target", required=True)
+    p.add_argument("--wordlist", default="common.txt")
+
+    p = sub.add_parser("nuclei", help="template scan (active, opt-in only; leads only)")
+    p.add_argument("--target", required=True)
+
+    p = sub.add_parser("sqlmap", help="SQL injection check (active, opt-in only; leads only)")
+    p.add_argument("--target", required=True)
+    p.add_argument("--param", default="")
+
+    # argparse subparsers required=True raises SystemExit with usage on missing tool; catch to JSON.
+    try:
+        args = parser.parse_args()
+    except SystemExit as e:
+        if e.code == 0:
+            raise
+        fail("invalid arguments; use: artex-bounty-tool <tool> --target ...", 2)
+
+    tool = args.tool
+    if tool not in TOOLS:
+        fail(f"unsupported tool: {tool}", 2)
+    target = (args.target or "").strip()
+    if not target or len(target) > 2048 or any(ord(c) < 32 for c in target):
+        fail("invalid --target", 2)
+
+    auth = authorize(tool, target)
+    action = auth.get("action") or ("passive" if tool in PASSIVE_TOOLS else ("dns" if tool == "dnsx" else ("http" if tool in ("httpx", "katana") else "active")))
+    env = tool_env_for(pinned_proxy() if tool in HTTP_TOOLS else "", action)
+
+    timeout = int(os.environ.get("ARTEX_TOOL_TIMEOUT", "120"))
+    timeout = max(5, min(timeout, 300))
+
+    if tool == "subfinder":
+        sources = [s for s in auth.get("datasources", []) if re.match(r"^[a-z0-9_-]+$", s)]
+        if not sources:
+            fail("no configured passive datasource for subfinder", 3)
+        cmd = [tool_path(tool), "-d", target, "-s", ",".join(sources), "-json", "-silent"]
+        out = run_cmd(cmd, env, timeout)
+        assets, facts = parse_subfinder(out, target)
+    elif tool == "httpx":
+        proxy = env["HTTPS_PROXY"]
+        cmd = [tool_path(tool), "-u", target, "-json", "-silent", "-nc", "-proxy", proxy]
+        out = run_cmd(cmd, env, timeout)
+        assets, facts = parse_httpx(out, target)
+    elif tool == "katana":
+        proxy = env["HTTPS_PROXY"]
+        depth = max(1, min(int(args.depth), 3))
+        cmd = [tool_path(tool), "-u", target, "-jsonl", "-silent", "-proxy", proxy, "-d", str(depth)]
+        out = run_cmd(cmd, env, timeout)
+        assets, facts = parse_katana(out, target)
+    elif tool == "gau":
+        providers = [s for s in auth.get("datasources", []) if s in ("wayback", "commoncrawl", "otx", "urlscan")]
+        if not providers:
+            fail("no configured passive datasource for gau", 3)
+        cmd = [tool_path(tool), "--json", "--providers", ",".join(providers), "--threads", "2", target]
+        out = run_cmd(cmd, env, timeout)
+        assets, facts = parse_url_lines(out, target, "gau")
+    elif tool == "waybackurls":
+        if "wayback" not in auth.get("datasources", []):
+            fail("wayback datasource is not configured", 3)
+        cmd = [tool_path(tool), target]
+        out = run_cmd(cmd, env, timeout)
+        assets, facts = parse_url_lines(out, target, "waybackurls")
+    elif tool == "dnsx":
+        rate = auth.get("rate_limit") or 5
+        try:
+            rate = max(1, min(int(rate), 20))
+        except (TypeError, ValueError):
+            rate = 5
+        flags = {
+            "a": ["-a"], "aaaa": ["-aaaa"], "cname": ["-cname"], "mx": ["-mx"],
+            "txt": ["-txt"], "ns": ["-ns"], "all": ["-a", "-aaaa", "-cname", "-mx", "-txt", "-ns"],
+        }[args.record]
+        cmd = [tool_path(tool), "-silent", "-json", "-rate-limit", str(rate)] + flags
+        out = run_cmd(cmd, env, timeout, stdin_text=target + "\n")
+        assets, facts = parse_dnsx(out, target)
+    elif tool == "ffuf":
+        proxy = env["HTTPS_PROXY"]
+        wl_dir = os.environ.get("ARTEX_WORDLIST_DIR", "/usr/share/artex/wordlists")
+        wl_name = (args.wordlist or "").strip()
+        if not re.match(r"^[A-Za-z0-9._-]+$", wl_name) or ".." in wl_name:
+            fail("invalid wordlist name (basename only)", 2)
+        wl_path = os.path.join(wl_dir, wl_name)
+        if not os.path.isfile(wl_path):
+            fail(f"wordlist not found: {wl_name}", 4)
+        fd, outfile = tempfile.mkstemp(prefix="artex-ffuf-", suffix=".json")
+        os.close(fd)
+        try:
+            cmd = [tool_path(tool), "-u", target, "-w", wl_path, "-of", "json", "-o", outfile,
+                   "-x", proxy, "-t", "2", "-s"]
+            run_cmd(cmd, env, timeout)
+            assets, facts = parse_ffuf(outfile, target)
+        finally:
+            try:
+                os.unlink(outfile)
+            except OSError:
+                pass
+    elif tool == "nuclei":
+        proxy = env["HTTPS_PROXY"]
+        templates = os.environ.get("ARTEX_NUCLEI_TEMPLATES_DIR", "/opt/nuclei-templates")
+        if not os.path.isdir(templates):
+            fail("nuclei templates directory not installed (mount /opt/nuclei-templates)", 4)
+        cmd = [tool_path(tool), "-u", target, "-jsonl", "-silent", "-nc", "-duc", "-proxy", proxy, "-t", templates]
+        out = run_cmd(cmd, env, timeout)
+        assets, facts = parse_nuclei(out, target)
+    elif tool == "sqlmap":
+        proxy = env["HTTPS_PROXY"]
+        tmpdir = tempfile.mkdtemp(prefix="artex-sqlmap-")
+        try:
+            cmd = [tool_path(tool), "-u", target, "--batch", "--proxy", proxy, "--output-dir", tmpdir,
+                   "--level", "1", "--risk", "1", "--threads", "1", "--timeout", "10", "--retries", "1"]
+            if args.param and re.match(r"^[A-Za-z0-9_.\[\]-]{1,64}$", args.param):
+                cmd += ["-p", args.param]
+            out = run_cmd(cmd, env, min(timeout, 240))
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+        assets, facts = parse_sqlmap(out, target)
+    else:
+        fail(f"unsupported tool: {tool}", 2)
+        return
+
+    if len(assets) > MAX_ASSETS:
+        assets = assets[:MAX_ASSETS]
+    if len(facts) > MAX_FACTS:
+        facts = facts[:MAX_FACTS]
+    ingest_payload = {"task_id": int(env_required("ARTEX_TASK_ID")), "tool": tool, "target": target,
+                      "assets": assets, "facts": facts}
+    intent_id = os.environ.get("ARTEX_INTENT_ID", "").strip()
+    if intent_id.isdigit() and int(intent_id) > 0:
+        ingest_payload["intent_id"] = int(intent_id)
+    resp = api_post("/api/toolchain/ingest", ingest_payload)
+    emit({
+        "ok": True, "tool": tool, "target": target, "action": action,
+        "assets": len(assets), "facts": len(facts), "ingest": resp,
+        "sample_assets": assets[:5],
+    })
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        fail("interrupted", 4)

@@ -3408,6 +3408,18 @@
       "desc": "Off by default. When on (and campaign features are enabled), campaign findings are queued for a clean-context verifier that reproduces in scope, checks evidence/impact/severity/duplicates/PII, and only verified findings reach the final report or submission-ready. Verification tokens/cost/time consume the task/campaign budget; LLM unavailability fails safely.",
       "on": "On · Queues independent verification",
       "off": "Off · Existing report flow"
+    },
+    "p4Features": {
+      "title": "P4 — deep dive, recon and toolchain",
+      "desc": "Feature flags default OFF. Deep-dive hunter (extended budget + persisted scratchpad), recon ingestion queue and bounty tool wrappers.",
+      "deepDive": "Deep-dive hunter",
+      "reconIngest": "Recon ingestion",
+      "bountyToolchain": "Bounty toolchain wrappers",
+      "activeTools": "Active wrappers (ffuf/nuclei/sqlmap)",
+      "passiveLabel": "Allowed passive datasources",
+      "passivePlaceholder": "crtsh,wayback",
+      "passiveNote": "Comma-separated explicit allowlist. Passive recon (subfinder/gau/waybackurls) is denied unless a supported datasource is configured here.",
+      "note": "Browser/Playwright/MCP remain disabled in bounty mode (P1.2). Raw bundled recon binaries are blocked in bounty Bash; only artex-bounty-tool wrappers are allowed."
     }
   },
   "llmPage": {
@@ -4121,6 +4133,94 @@
         "credential_ref": "Credential reference",
         "note": "Note"
       }
+    }
+  },
+  "reconPage": {
+    "title": "Recon ingestion",
+    "subtitle": "Import subdomains, URLs, JS, OpenAPI, GraphQL and parameters with scope validation, dedup and queue",
+    "loading": "Loading…",
+    "disabledTitle": "Recon ingestion is disabled",
+    "disabledDesc": "Enable Campaigns and Recon ingestion (recon_ingest_enabled) in System Settings. Imported entries are never allowed to expand Company/Policy scope.",
+    "taskLabel": "Task",
+    "taskDesc": "Select the campaign task that will own the imported queue and provenance.",
+    "taskPlaceholder": "Select a task",
+    "selectedTask": "Task #{id} · mode {mode} · status {status}",
+    "refresh": "Refresh",
+    "importTitle": "Import recon",
+    "importDesc": "Imported content is untrusted: it is sanitized, redacted and truncated. Out-of-scope, excluded and invalid entries are rejected and counted, never turned into targets.",
+    "sourceType": "Source type",
+    "baseUrl": "Base URL (optional)",
+    "baseUrlPlaceholder": "https://app.example.com",
+    "endpoint": "GraphQL endpoint (optional)",
+    "endpointPlaceholder": "https://app.example.com/graphql",
+    "fileLabel": "Upload file",
+    "filenameLabel": "Display filename (optional)",
+    "filenamePlaceholder": "recon.txt",
+    "limitsNote": "Limits: 2 MiB, 10,000 entries, 4,096 chars/line. Archives/binaries, invalid UTF-8 and path traversal filenames are rejected.",
+    "contentLabel": "Content",
+    "contentPlaceholder": "One target per line: subdomain, URL, IP or METHOD URL…",
+    "preview": "Preview",
+    "previewing": "Previewing…",
+    "importBtn": "Import",
+    "importing": "Importing…",
+    "clear": "Clear",
+    "previewTitle": "Preview (nothing written yet)",
+    "scopeUnavailable": "No authorized campaign policy/scope is available (fail-closed):",
+    "counts": {
+      "total": "Total",
+      "new": "New",
+      "duplicate": "Duplicate",
+      "out_of_scope": "Out of scope",
+      "invalid": "Invalid",
+      "rejected": "Rejected"
+    },
+    "samples": {
+      "new": "New samples",
+      "duplicate": "Duplicate samples",
+      "out_of_scope": "Rejected by scope/exclusion",
+      "invalid": "Invalid entries"
+    },
+    "emptySamples": "No entries",
+    "queueTitle": "Untested queue",
+    "queueDesc": "Prioritized in-scope targets (highest priority first). Mark as tested/dismissed or requeue.",
+    "status": {
+      "queued": "Queued",
+      "tested": "Tested",
+      "dismissed": "Dismissed"
+    },
+    "statusAll": "All",
+    "columns": {
+      "kind": "Kind",
+      "value": "Target",
+      "priority": "Priority",
+      "status": "Status",
+      "seen": "Seen",
+      "actions": "Actions"
+    },
+    "markTested": "Tested",
+    "markDismissed": "Dismiss",
+    "requeue": "Requeue",
+    "queueEmpty": "No queue items for this filter.",
+    "importsTitle": "Import history",
+    "importsEmpty": "No imports yet.",
+    "toast": {
+      "previewDone": "Preview ready",
+      "previewFailed": "Preview failed: {error}",
+      "importDone": "Imported: {newCount} new, {duplicate} duplicate, {outOfScope} out of scope",
+      "importFailed": "Import failed: {error}",
+      "queueFailed": "Queue error: {error}",
+      "statusSaved": "Queue status updated",
+      "taskRequired": "Select a task first",
+      "contentRequired": "Provide recon content"
+    },
+    "sourceTypes": {
+      "text": "Text / auto",
+      "urls": "URLs",
+      "subdomains": "Subdomains",
+      "params": "Parameters",
+      "js": "JavaScript",
+      "openapi": "OpenAPI",
+      "graphql": "GraphQL"
     }
   }
 }

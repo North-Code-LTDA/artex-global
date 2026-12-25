@@ -3408,6 +3408,18 @@
       "desc": "기본적으로 꺼져 있습니다. 캠페인 기능과 함께 켜면 캠페인 취약점이 클린 컨텍스트 검증자에게 대기열로 전달되어 범위 내 재현과 증거/영향/심각도/중복/PII를 확인합니다. 검증됨 판정만 최종 보고서나 제출 준비로 진행됩니다. 검증 토큰/비용/시간은 작업/캠페인 예산을 소모하며 LLM을 사용할 수 없으면 안전하게 실패합니다.",
       "on": "켜짐 · 독립 검증 대기열 등록",
       "off": "꺼짐 · 기존 보고서 흐름"
+    },
+    "p4Features": {
+      "title": "P4 — 딥다이브, 정찰 및 도구 체인",
+      "desc": "기능 플래그 기본값 OFF. 딥다이브 헌터(확장 예산 + 영속 스크래치패드), 정찰 수집 대기열, 바운티 도구 래퍼.",
+      "deepDive": "딥다이브 헌터",
+      "reconIngest": "정찰 수집",
+      "bountyToolchain": "바운티 도구 체인 래퍼",
+      "activeTools": "능동 래퍼 (ffuf/nuclei/sqlmap)",
+      "passiveLabel": "허용된 패시브 데이터소스",
+      "passivePlaceholder": "crtsh,wayback",
+      "passiveNote": "쉼표로 구분한 명시적 허용 목록. 지원되는 데이터소스를 여기에 설정하지 않으면 패시브 정찰(subfinder/gau/waybackurls)은 거부됩니다.",
+      "note": "브라우저/Playwright/MCP는 바운티 모드에서 계속 비활성화됩니다(P1.2). 바운티 Bash에서 번들 정찰 바이너리 직접 실행은 차단되며 artex-bounty-tool 래퍼만 허용됩니다."
     }
   },
   "llmPage": {
@@ -4121,6 +4133,94 @@
         "credential_ref": "자격 증명 참조",
         "note": "메모"
       }
+    }
+  },
+  "reconPage": {
+    "title": "정찰 수집",
+    "subtitle": "범위 검증·중복 제거·대기열과 함께 서브도메인/URL/JS/OpenAPI/GraphQL/파라미터 가져오기",
+    "loading": "로딩 중…",
+    "disabledTitle": "정찰 수집이 비활성화됨",
+    "disabledDesc": "시스템 설정에서 캠페인과 정찰 수집(recon_ingest_enabled)을 활성화하세요. 가져온 항목은 Company/Policy 범위를 확장할 수 없습니다.",
+    "taskLabel": "작업",
+    "taskDesc": "가져온 대기열과 출처를 소유할 캠페인 작업을 선택하세요.",
+    "taskPlaceholder": "작업 선택",
+    "selectedTask": "작업 #{id} · 모드 {mode} · 상태 {status}",
+    "refresh": "새로고침",
+    "importTitle": "정찰 가져오기",
+    "importDesc": "가져온 내용은 신뢰할 수 없으므로 소독·마스킹·절단됩니다. 범위 밖/제외/잘못된 항목은 거부·집계되며 대상으로 변환되지 않습니다.",
+    "sourceType": "소스 유형",
+    "baseUrl": "기본 URL (선택)",
+    "baseUrlPlaceholder": "https://app.example.com",
+    "endpoint": "GraphQL 엔드포인트 (선택)",
+    "endpointPlaceholder": "https://app.example.com/graphql",
+    "fileLabel": "파일 업로드",
+    "filenameLabel": "표시 파일명 (선택)",
+    "filenamePlaceholder": "recon.txt",
+    "limitsNote": "제한: 2 MiB, 10,000개 항목, 줄당 4,096자. 압축/바이너리, 잘못된 UTF-8, 경로 순회 파일명은 거부됩니다.",
+    "contentLabel": "내용",
+    "contentPlaceholder": "한 줄에 하나: 서브도메인, URL, IP 또는 METHOD URL…",
+    "preview": "미리보기",
+    "previewing": "미리보기 중…",
+    "importBtn": "가져오기",
+    "importing": "가져오는 중…",
+    "clear": "지우기",
+    "previewTitle": "미리보기 (아직 저장되지 않음)",
+    "scopeUnavailable": "승인된 캠페인 정책/범위가 없습니다(fail-closed):",
+    "counts": {
+      "total": "합계",
+      "new": "신규",
+      "duplicate": "중복",
+      "out_of_scope": "범위 밖",
+      "invalid": "잘못됨",
+      "rejected": "거부됨"
+    },
+    "samples": {
+      "new": "신규 샘플",
+      "duplicate": "중복 샘플",
+      "out_of_scope": "범위/제외로 거부됨",
+      "invalid": "잘못된 항목"
+    },
+    "emptySamples": "항목 없음",
+    "queueTitle": "미테스트 대기열",
+    "queueDesc": "우선순위가 높은 범위 내 대상(높은 우선순위 먼저). 테스트/제외 표시 또는 재대기.",
+    "status": {
+      "queued": "대기",
+      "tested": "테스트됨",
+      "dismissed": "제외됨"
+    },
+    "statusAll": "전체",
+    "columns": {
+      "kind": "유형",
+      "value": "대상",
+      "priority": "우선순위",
+      "status": "상태",
+      "seen": "조회",
+      "actions": "작업"
+    },
+    "markTested": "테스트됨",
+    "markDismissed": "제외",
+    "requeue": "재대기",
+    "queueEmpty": "이 필터의 대기열 항목이 없습니다.",
+    "importsTitle": "가져오기 기록",
+    "importsEmpty": "아직 가져온 기록이 없습니다.",
+    "toast": {
+      "previewDone": "미리보기 준비됨",
+      "previewFailed": "미리보기 실패: {error}",
+      "importDone": "가져옴: 신규 {newCount}, 중복 {duplicate}, 범위 밖 {outOfScope}",
+      "importFailed": "가져오기 실패: {error}",
+      "queueFailed": "대기열 오류: {error}",
+      "statusSaved": "대기열 상태 저장됨",
+      "taskRequired": "먼저 작업을 선택하세요",
+      "contentRequired": "정찰 내용을 입력하세요"
+    },
+    "sourceTypes": {
+      "text": "텍스트 / 자동",
+      "urls": "URL",
+      "subdomains": "서브도메인",
+      "params": "파라미터",
+      "js": "JavaScript",
+      "openapi": "OpenAPI",
+      "graphql": "GraphQL"
     }
   }
 }

@@ -3408,6 +3408,18 @@
       "desc": "Desactivada por defecto. Al activarla (con las funciones de campaña habilitadas), los hallazgos de campaña se envían a un verificador en contexto limpio que reproduce dentro del alcance y valida evidencia/impacto/severidad/duplicados/PII; solo los veredictos verificados llegan al informe final o a listo para enviar. Los tokens/costo/tiempo de verificación consumen el presupuesto de la tarea/campaña; si el LLM no está disponible falla de forma segura.",
       "on": "Activada · Encola verificación independiente",
       "off": "Desactivada · Flujo de informe actual"
+    },
+    "p4Features": {
+      "title": "P4 — deep dive, recon y toolchain",
+      "desc": "Flags desactivados por defecto. Hunter deep-dive (presupuesto extendido + scratchpad persistente), cola de ingesta de recon y wrappers de herramientas de bounty.",
+      "deepDive": "Hunter deep-dive",
+      "reconIngest": "Ingesta de recon",
+      "bountyToolchain": "Wrappers de toolchain de bounty",
+      "activeTools": "Wrappers activos (ffuf/nuclei/sqlmap)",
+      "passiveLabel": "Fuentes pasivas permitidas",
+      "passivePlaceholder": "crtsh,wayback",
+      "passiveNote": "Lista blanca explícita separada por comas. El recon pasivo (subfinder/gau/waybackurls) se rechaza salvo que configures aquí una fuente soportada.",
+      "note": "Browser/Playwright/MCP siguen deshabilitados en modo bounty (P1.2). Los binarios de recon incluidos se bloquean en Bash de bounty; solo se permiten los wrappers artex-bounty-tool."
     }
   },
   "llmPage": {
@@ -4121,6 +4133,94 @@
         "credential_ref": "Referencia de credencial",
         "note": "Nota"
       }
+    }
+  },
+  "reconPage": {
+    "title": "Ingesta de recon",
+    "subtitle": "Importa subdominios, URLs, JS, OpenAPI, GraphQL y parámetros con validación de alcance, deduplicación y cola",
+    "loading": "Cargando…",
+    "disabledTitle": "La ingesta de recon está desactivada",
+    "disabledDesc": "Activa Campañas e Ingesta de recon (recon_ingest_enabled) en Ajustes del sistema. Lo importado nunca puede ampliar el alcance Company/Policy.",
+    "taskLabel": "Tarea",
+    "taskDesc": "Selecciona la tarea de campaña que tendrá la cola y la procedencia.",
+    "taskPlaceholder": "Seleccionar tarea",
+    "selectedTask": "Tarea #{id} · modo {mode} · estado {status}",
+    "refresh": "Actualizar",
+    "importTitle": "Importar recon",
+    "importDesc": "El contenido importado no es confiable: se sanea, redacta y trunca. Las entradas fuera de alcance, excluidas o inválidas se rechazan y cuentan, nunca se convierten en objetivos.",
+    "sourceType": "Tipo de origen",
+    "baseUrl": "URL base (opcional)",
+    "baseUrlPlaceholder": "https://app.example.com",
+    "endpoint": "Endpoint GraphQL (opcional)",
+    "endpointPlaceholder": "https://app.example.com/graphql",
+    "fileLabel": "Subir archivo",
+    "filenameLabel": "Nombre visible (opcional)",
+    "filenamePlaceholder": "recon.txt",
+    "limitsNote": "Límites: 2 MiB, 10.000 entradas, 4.096 caracteres/línea. Se rechazan archivos comprimidos/binarios, UTF-8 inválido y nombres con path traversal.",
+    "contentLabel": "Contenido",
+    "contentPlaceholder": "Un objetivo por línea: subdominio, URL, IP o METHOD URL…",
+    "preview": "Vista previa",
+    "previewing": "Previsualizando…",
+    "importBtn": "Importar",
+    "importing": "Importando…",
+    "clear": "Limpiar",
+    "previewTitle": "Vista previa (aún sin escribir)",
+    "scopeUnavailable": "No hay política/alcance de campaña autorizado (fail-closed):",
+    "counts": {
+      "total": "Total",
+      "new": "Nuevos",
+      "duplicate": "Duplicados",
+      "out_of_scope": "Fuera de alcance",
+      "invalid": "Inválidos",
+      "rejected": "Rechazados"
+    },
+    "samples": {
+      "new": "Muestras nuevas",
+      "duplicate": "Muestras duplicadas",
+      "out_of_scope": "Rechazados por alcance/exclusión",
+      "invalid": "Entradas inválidas"
+    },
+    "emptySamples": "Sin entradas",
+    "queueTitle": "Cola sin probar",
+    "queueDesc": "Objetivos priorizados dentro de alcance (mayor prioridad primero). Marca como probado/descartado o reencola.",
+    "status": {
+      "queued": "En cola",
+      "tested": "Probado",
+      "dismissed": "Descartado"
+    },
+    "statusAll": "Todos",
+    "columns": {
+      "kind": "Tipo",
+      "value": "Objetivo",
+      "priority": "Prioridad",
+      "status": "Estado",
+      "seen": "Visto",
+      "actions": "Acciones"
+    },
+    "markTested": "Probado",
+    "markDismissed": "Descartar",
+    "requeue": "Reencolar",
+    "queueEmpty": "No hay elementos en la cola para este filtro.",
+    "importsTitle": "Historial de importaciones",
+    "importsEmpty": "Aún no hay importaciones.",
+    "toast": {
+      "previewDone": "Vista previa lista",
+      "previewFailed": "Error en vista previa: {error}",
+      "importDone": "Importado: {newCount} nuevos, {duplicate} duplicados, {outOfScope} fuera de alcance",
+      "importFailed": "Error al importar: {error}",
+      "queueFailed": "Error de cola: {error}",
+      "statusSaved": "Estado de cola actualizado",
+      "taskRequired": "Selecciona una tarea primero",
+      "contentRequired": "Proporciona contenido de recon"
+    },
+    "sourceTypes": {
+      "text": "Texto / auto",
+      "urls": "URLs",
+      "subdomains": "Subdominios",
+      "params": "Parámetros",
+      "js": "JavaScript",
+      "openapi": "OpenAPI",
+      "graphql": "GraphQL"
     }
   }
 }

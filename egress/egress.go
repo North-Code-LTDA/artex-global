@@ -385,6 +385,143 @@ func resolveHost(ctx context.Context, r Resolver, host string) ([]net.IP, error)
 	return ips, nil
 }
 
+// CheckTargetScope validates a candidate host/domain/IP/URL against the
+// policy's positive scope + exclusions without DNS resolution or rate limits.
+// It is used by recon ingestion (preview/commit) and toolchain authorization to
+// ensure imported or tool-reported targets never expand the authorized scope.
+// For hostnames only the literal host is checked (the pinned egress proxy still
+// resolves and validates every IP before any actual request). For literal IPs
+// the IP must be explicitly in scope and allowed.
+func (p *Policy) CheckTargetScope(host, path, rawURL string, ip net.IP) error {
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if ip == nil && host != "" {
+		if literal := net.ParseIP(strings.Trim(host, "[]")); literal != nil {
+			ip = literal
+		}
+	}
+	if ip != nil {
+		return p.CheckTargetScopeResolved(host, path, rawURL, []net.IP{ip})
+	}
+	return p.CheckTargetScopeResolved(host, path, rawURL, nil)
+}
+
+// CheckTargetScopeResolved is CheckTargetScope with optional best-effort DNS
+// answers. When ips is empty only the literal host/path is validated; when
+// resolved IPs are supplied, IP/CIDR exclusions and forbidden-address checks
+// are evaluated against them too (domain-in-scope still allows an in-scope
+// host whose resolved IP is outside unless excluded/forbidden).
+func (p *Policy) CheckTargetScopeResolved(host, path, rawURL string, ips []net.IP) error {
+	if p == nil {
+		return fmt.Errorf("egress: no campaign policy/scope available")
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if host == "" && len(ips) > 0 && ips[0] != nil {
+		host = ips[0].String()
+	}
+	if host == "" {
+		return fmt.Errorf("egress: target has no host")
+	}
+	literalIP := net.ParseIP(strings.Trim(host, "[]"))
+	if literalIP != nil {
+		ips = []net.IP{literalIP}
+	}
+	if len(ips) == 0 {
+		for _, ex := range p.Exclusions {
+			if exclusionMatches(ex, host, path, rawURL, nil) {
+				return fmt.Errorf("egress: target %s matches policy exclusion (%s)", host, ex.Type)
+			}
+		}
+		domainAllowed := false
+		for _, h := range p.Scope.Hosts {
+			if host == h {
+				domainAllowed = true
+				break
+			}
+		}
+		if !domainAllowed {
+			for _, d := range p.Scope.Domains {
+				if host == d || strings.HasSuffix(host, "."+d) {
+					domainAllowed = true
+					break
+				}
+			}
+		}
+		if !domainAllowed {
+			return fmt.Errorf("egress: target %s is outside the authorized Company scope", host)
+		}
+		return nil
+	}
+	cleanIPs := make([]net.IP, 0, len(ips))
+	for _, ip := range ips {
+		if ip != nil {
+			cleanIPs = append(cleanIPs, ip)
+		}
+	}
+	if len(cleanIPs) == 0 {
+		return p.CheckTargetScopeResolved(host, path, rawURL, nil)
+	}
+	for _, ex := range p.Exclusions {
+		if exclusionMatches(ex, host, path, rawURL, cleanIPs) {
+			return fmt.Errorf("egress: target %s matches policy exclusion (%s)", host, ex.Type)
+		}
+	}
+	if literalIP != nil {
+		ip := cleanIPs[0]
+		if isForbiddenIP(ip) && !ipInScope(ip, p.Scope) {
+			return fmt.Errorf("egress: target %s is a forbidden address", host)
+		}
+		if !ipInScope(ip, p.Scope) {
+			return fmt.Errorf("egress: target %s is outside the authorized Company scope", host)
+		}
+		return nil
+	}
+	domainAllowed := false
+	for _, h := range p.Scope.Hosts {
+		if host == h {
+			domainAllowed = true
+			break
+		}
+	}
+	if !domainAllowed {
+		for _, d := range p.Scope.Domains {
+			if host == d || strings.HasSuffix(host, "."+d) {
+				domainAllowed = true
+				break
+			}
+		}
+	}
+	allIPsInScope := true
+	for _, ip := range cleanIPs {
+		if !ipInScope(ip, p.Scope) {
+			allIPsInScope = false
+			break
+		}
+	}
+	if !domainAllowed && !allIPsInScope {
+		return fmt.Errorf("egress: target %s is outside the authorized Company scope", host)
+	}
+	for _, ip := range cleanIPs {
+		if isForbiddenIP(ip) && !ipInScope(ip, p.Scope) {
+			return fmt.Errorf("egress: target %s resolves to forbidden address %s", host, ip)
+		}
+	}
+	return nil
+}
+
+// HasIPExclusions reports whether the policy has IP/CIDR exclusions whose
+// evaluation requires resolved addresses.
+func (p *Policy) HasIPExclusions() bool {
+	if p == nil {
+		return false
+	}
+	for _, ex := range p.Exclusions {
+		if ex.Type == "ip" || ex.Type == "cidr" {
+			return true
+		}
+	}
+	return false
+}
+
 func ipInScope(ip net.IP, s Scope) bool {
 	for _, x := range s.IPs {
 		if x.Equal(ip) {

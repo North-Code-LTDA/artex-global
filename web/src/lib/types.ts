@@ -1083,6 +1083,106 @@ export interface Settings {
   // 사용자 대면 출력 언어(en/ko/zh/es/ja). 에이전트가 생성하는 리포트·요약·대화 응답이
   // 이 언어를 따른다. 설정 화면의 "표시 언어" 선택기가 UI 언어와 함께 이 값도 저장한다.
   output_language?: string;
+  // P4 feature flags (default off).
+  deep_dive_enabled?: boolean;
+  recon_ingest_enabled?: boolean;
+  bounty_toolchain_enabled?: boolean;
+  bounty_active_tools_enabled?: boolean;
+  bounty_passive_datasources?: string;
+}
+
+// ---- P4 recon ingestion ----
+export interface ReconSampleItem {
+  kind?: string;
+  method?: string;
+  value: string;
+  priority?: number;
+  params?: string[];
+  reason?: string;
+  source_ref?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface ReconCounts {
+  total: number;
+  new: number;
+  duplicate: number;
+  out_of_scope: number;
+  invalid: number;
+  rejected: number;
+}
+
+export interface ReconPreview {
+  preview: boolean;
+  source_type: string;
+  filename?: string;
+  bytes: number;
+  counts: ReconCounts;
+  scope_available: boolean;
+  scope_error?: string;
+  samples: {
+    new: ReconSampleItem[];
+    duplicate: ReconSampleItem[];
+    out_of_scope: ReconSampleItem[];
+    invalid: ReconSampleItem[];
+  };
+}
+
+export interface ReconImportInput {
+  source_type: string;
+  content: string;
+  filename?: string;
+  base_url?: string;
+  endpoint?: string;
+}
+
+export interface ReconImport {
+  id: number;
+  task_id: number;
+  source_type: string;
+  filename?: string;
+  bytes: number;
+  total_items: number;
+  new_count: number;
+  duplicate_count: number;
+  out_of_scope_count: number;
+  invalid_count: number;
+  rejected_count: number;
+  created_at: string;
+}
+
+export interface ReconQueueCounts {
+  queued: number;
+  tested: number;
+  dismissed: number;
+  total: number;
+}
+
+export interface ReconTarget {
+  id: number;
+  task_id: number;
+  kind: string;
+  value: string;
+  asset_id?: number;
+  priority: number;
+  status: "queued" | "tested" | "dismissed";
+  source_type?: string;
+  import_id?: number;
+  provenance?: Record<string, unknown>;
+  seen_count: number;
+  first_seen_at: string;
+  last_seen_at: string;
+}
+
+export interface ReconQueueResponse {
+  items: ReconTarget[];
+  total: number;
+  counts: ReconQueueCounts;
+}
+
+export interface ReconImportResponse {
+  import: ReconImport;
+  queue_counts: ReconQueueCounts;
 }
 
 // ---- 漏洞 IM 推送 ----

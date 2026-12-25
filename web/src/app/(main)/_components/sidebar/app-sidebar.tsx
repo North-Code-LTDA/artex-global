@@ -28,19 +28,30 @@ import { SidebarSupportCard } from "./sidebar-support-card";
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const currentUser = useCurrentUser();
   const [campaignEnabled, setCampaignEnabled] = React.useState(false);
+  const [reconEnabled, setReconEnabled] = React.useState(false);
   React.useEffect(() => {
     api
       .settings()
-      .then((s) => setCampaignEnabled(!!s.campaign_enabled))
-      .catch(() => setCampaignEnabled(false));
+      .then((s) => {
+        setCampaignEnabled(!!s.campaign_enabled);
+        setReconEnabled(!!s.recon_ingest_enabled);
+      })
+      .catch(() => {
+        setCampaignEnabled(false);
+        setReconEnabled(false);
+      });
   }, []);
   const navItems = React.useMemo(
     () =>
       sidebarItems.map((group) => ({
         ...group,
-        items: group.items.filter((item) => item.id !== "campaigns" || campaignEnabled),
+        items: group.items.filter((item) => {
+          if (item.id === "campaigns") return campaignEnabled;
+          if (item.id === "recon") return campaignEnabled && reconEnabled;
+          return true;
+        }),
       })),
-    [campaignEnabled],
+    [campaignEnabled, reconEnabled],
   );
   const { sidebarVariant, sidebarCollapsible, isSynced } = usePreferencesStore(
     useShallow((s) => ({

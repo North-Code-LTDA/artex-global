@@ -10,8 +10,30 @@
 #   mkdir -p server/webui && cp -r web/out server/webui/dist
 #   CGO_ENABLED=0 GOARCH=amd64 go build -tags embedui -o dist/amd64/artex ./cmd/artex
 #   docker build -t artex:local .
+# P4C: pinned bug-bounty CLI toolchain (checksum-verified releases).
+FROM debian:bookworm-slim AS bounty-tools
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip tar gzip coreutils \
+    && rm -rf /var/lib/apt/lists/*
+ARG TARGETARCH
+COPY scripts/toolchain/install-toolchain.sh /tmp/install-toolchain.sh
+RUN chmod +x /tmp/install-toolchain.sh && /tmp/install-toolchain.sh "${TARGETARCH:-amd64}" /out
+
+# waybackurls has no official arm64 release binary; build the pinned module.
+FROM golang:1.26-bookworm AS wayback-builder
+ARG TARGETARCH
+RUN CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH:-amd64}" GOBIN=/out \
+    go install github.com/tomnomnom/waybackurls@v0.1.0
+
 FROM python:3.12-slim-bookworm
 ARG TARGETARCH
+# P4C: bounded offline wordlist + wrapper + pinned binaries.
+COPY --from=bounty-tools /out/subfinder /out/httpx /out/katana /out/dnsx /out/nuclei /out/ffuf /out/gau /usr/local/bin/
+COPY --from=bounty-tools /opt/sqlmap /opt/sqlmap
+COPY --from=wayback-builder /out/waybackurls /usr/local/bin/waybackurls
+COPY scripts/toolchain/artex-bounty-tool /usr/local/bin/artex-bounty-tool
+COPY scripts/toolchain/wordlists/ /usr/share/artex/wordlists/
+RUN ln -sf /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap \
+    && chmod 0755 /usr/local/bin/artex-bounty-tool /usr/local/bin/waybackurls /usr/local/bin/sqlmap /opt/sqlmap/sqlmap.py
 # 상용 도구: ripgrep / curl / vim 에 더해 recon 에 자주 쓰는 도구 묶음(필요에 따라 추가·삭제).
 # Node 는 NodeSource 에서 20.x 를 설치한다: bookworm 기본 apt nodejs 는 18 이고, Playwright 는 >=20 을 요구한다.
 RUN apt-get update && apt-get install -y --no-install-recommends \
