@@ -1528,6 +1528,96 @@
         "paid": "已付款",
         "withdrawn": "已撤回"
       }
+    },
+    "verification": {
+      "title": "独立验证",
+      "desc": "干净上下文的验证器检查范围、可复现性、证据、影响、严重程度、重复项及 PII/密钥。只有已验证的漏洞才能进入最终报告或可提交状态。",
+      "disabled": "独立验证已在系统设置中关闭。",
+      "statusLabel": "验证",
+      "request": "请求验证",
+      "retry": "重试验证",
+      "requested": "验证已排队",
+      "alreadyActive": "验证已排队或正在运行",
+      "requestFailed": "请求验证失败：{error}",
+      "loadFailed": "加载验证历史失败：{error}",
+      "retryLoad": "重试",
+      "refresh": "刷新",
+      "emptyTitle": "尚无验证记录",
+      "emptyDesc": "请求独立验证以在干净会话中复现该漏洞。",
+      "viewSession": "打开验证会话",
+      "running": "验证中",
+      "historyTitle": "验证历史（{count}）",
+      "manualDecision": "人工审计判定",
+      "manualDecisionDesc": "仅在验证器不可用或需人工裁决时使用。所有人工判定都会记录在审计历史中。",
+      "decisionVerdict": "判定",
+      "decisionSeverity": "严重程度判定",
+      "decisionSummary": "摘要",
+      "decisionRationale": "理由",
+      "decisionDuplicateOf": "重复目标漏洞 ID",
+      "decisionSubmit": "保存人工判定",
+      "decisionSaved": "人工判定已记录",
+      "decisionFailed": "保存人工判定失败：{error}",
+      "decisionRequired": "判定、摘要和理由均为必填",
+      "decisionSeverityRequired": "判定为已验证时必须填写严重程度",
+      "decisionDuplicateRequired": "判定为重复时必须填写重复目标漏洞 ID",
+      "summary": "摘要",
+      "rationale": "理由",
+      "evidence": "证据",
+      "piiSecrets": "发现的 PII / 密钥",
+      "severityVerdict": "严重程度判定",
+      "duplicateOf": "重复于",
+      "usageText": "{llmCalls} 次 LLM 调用 · {tokens} tokens · {toolCalls} 次工具调用（网络 {networkCalls} 次） · {duration}",
+      "durationMs": "{ms} 毫秒",
+      "durationSec": "{s} 秒",
+      "draftBadge": "草稿 · 未最终确定",
+      "draftNote": "此报告在独立验证前编写，仅在判定为已验证后成为最终报告。",
+      "finalBadge": "最终报告",
+      "kind": {
+        "auto": "自动",
+        "manual": "人工请求",
+        "retry": "重试",
+        "decision": "人工判定"
+      },
+      "statuses": {
+        "unverified": "未验证",
+        "queued": "排队中",
+        "verifying": "验证中",
+        "verified": "已验证",
+        "needs_evidence": "证据不足",
+        "rejected": "已拒绝",
+        "duplicate": "重复",
+        "error": "验证错误"
+      },
+      "jobStatuses": {
+        "queued": "排队中",
+        "running": "运行中",
+        "completed": "已完成",
+        "failed": "失败",
+        "stopped": "已停止"
+      },
+      "verdicts": {
+        "verified": "已验证",
+        "needs_evidence": "证据不足",
+        "rejected": "已拒绝",
+        "duplicate": "重复"
+      },
+      "checkLabels": {
+        "scope_ok": "范围符合",
+        "reproducible": "可复现",
+        "evidence_ok": "证据合格",
+        "impact_ok": "影响明确",
+        "severity_ok": "严重度符合",
+        "duplicate_checked": "已检查重复",
+        "pii_checked": "已检查 PII/密钥"
+      },
+      "severities": {
+        "critical": "严重",
+        "high": "高危",
+        "medium": "中危",
+        "low": "低危",
+        "info": "信息",
+        "none": "无"
+      }
     }
   },
   "copyButton": {
@@ -3165,7 +3255,8 @@
       "globalProxyCleared": "已清除全局代理（改为直连）",
       "testSuccess": "搜索测试成功 · {backend} 返回 {count} 条结果",
       "testFailed": "搜索测试失败：{error}",
-      "testUnknownError": "未知错误"
+      "testUnknownError": "未知错误",
+      "saved": "设置已保存"
     },
     "trafficCapture": {
       "title": "流量捕获",
@@ -3308,7 +3399,15 @@
       "savedGuard": "出口防护设置已保存",
       "savedExport": "导出目录已保存",
       "proxyActive": "固定 IP 出口代理：已启用（P1.1）",
-      "proxyInactive": "固定 IP 出口代理：不可用（受保护任务 fail-closed）"
+      "proxyInactive": "固定 IP 出口代理：不可用（受保护任务 fail-closed）",
+      "nonProxyLabel": "在 bounty 中允许非代理网络工具（诊断）",
+      "nonProxyNote": "默认关闭。已授权活动请保持关闭：MCP/浏览器/网页搜索工具会绕过固定出口代理。开启仅用于诊断。"
+    },
+    "findingVerification": {
+      "title": "漏洞独立验证",
+      "desc": "默认关闭。启用（且活动功能开启）后，活动漏洞会排队交给干净上下文的验证器，在范围内复现并检查证据/影响/严重程度/重复/PII；只有已验证的判定才能进入最终报告或可提交状态。验证消耗任务/活动预算中的 tokens/成本/时间；LLM 不可用时安全失败。",
+      "on": "开启 · 排队独立验证",
+      "off": "关闭 · 使用现有报告流程"
     }
   },
   "llmPage": {

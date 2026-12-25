@@ -47,6 +47,10 @@ func TestCampaignSchemaLegacyMigrationAndIdempotency(t *testing.T) {
 
 	// 1. Roll the schema back to its pre-T1 legacy state inside this transaction.
 	rollbackLegacyDDL := `
+DROP TABLE IF EXISTS finding_verifications;
+ALTER TABLE findings DROP COLUMN IF EXISTS report_final;
+ALTER TABLE findings DROP COLUMN IF EXISTS verified_at;
+ALTER TABLE findings DROP COLUMN IF EXISTS verification_status;
 DROP TABLE IF EXISTS submissions;
 DROP TABLE IF EXISTS program_memory;
 ALTER TABLE findings DROP COLUMN IF EXISTS possible_duplicate_of_id;

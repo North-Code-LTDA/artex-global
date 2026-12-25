@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	settingEgressGuardEnabled = "egress_guard_enabled"
-	settingEgressKillSwitch   = "egress_kill_switch"
+	settingEgressGuardEnabled         = "egress_guard_enabled"
+	settingEgressKillSwitch           = "egress_kill_switch"
+	settingBountyNonProxyToolsEnabled = "bounty_nonproxy_tools_enabled"
 )
 
 // checkEgress is the deterministic RoE/scope/rate/window/method guard wired

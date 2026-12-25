@@ -13,6 +13,7 @@ import { CopyButton } from "@/components/copy-button";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingSubmissionsPanel } from "@/components/finding-submissions-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
+import { FindingVerificationPanel } from "@/components/finding-verification-panel";
 import { Markdown } from "@/components/markdown";
 import { StatusBadge } from "@/components/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -217,6 +218,13 @@ function FindingDetailInner() {
                   </p>
                 </CardContent>
               </Card>
+              <FindingVerificationPanel
+                key={finding.finding_id || id}
+                findingId={finding.finding_id || id}
+                findingStatus={finding.status}
+                readOnly={finding.inherited}
+                onCompleted={load}
+              />
               <FindingRetestPanel key={id} findingId={id} readOnly={finding.inherited} onCompleted={load} />
               <Card>
                 <CardHeader>
@@ -244,14 +252,27 @@ function FindingDetailInner() {
               )}
               {/* 证据下方：详细报告(Markdown 渲染) */}
               <Card>
-                <CardHeader className="flex-row items-center justify-between">
-                  <CardTitle className="text-sm">{t("table.detailReport")}</CardTitle>
+                <CardHeader className="flex-row items-center justify-between gap-2">
+                  <CardTitle className="flex items-center gap-2 text-sm">
+                    {t("table.detailReport")}
+                    {finding.report && !finding.report_final ? (
+                      <Badge variant="outline">{t("verification.draftBadge")}</Badge>
+                    ) : null}
+                    {finding.report && finding.report_final ? (
+                      <Badge variant="outline">{t("verification.finalBadge")}</Badge>
+                    ) : null}
+                  </CardTitle>
                   {finding.report && <CopyButton text={finding.report} successMessage={t("table.reportCopied")} />}
                 </CardHeader>
                 <CardContent>
                   {finding.report_stale ? (
                     <Alert>
                       <AlertDescription>{t("detail.reportStale")}</AlertDescription>
+                    </Alert>
+                  ) : null}
+                  {finding.report && !finding.report_final ? (
+                    <Alert>
+                      <AlertDescription>{t("verification.draftNote")}</AlertDescription>
                     </Alert>
                   ) : null}
                   {finding.report ? (
@@ -318,6 +339,16 @@ function FindingDetailInner() {
                       </SelectContent>
                     </Select>
                   )}
+                </FieldRow>
+
+                {/* P3 independent verification status */}
+                <FieldRow label={t("verification.statusLabel")}>
+                  <Badge variant="outline">
+                    {t(`verification.statuses.${finding.verification_status || "unverified"}`)}
+                  </Badge>
+                  {finding.verified_at ? (
+                    <span className="text-muted-foreground text-xs">{fmtTime(finding.verified_at)}</span>
+                  ) : null}
                 </FieldRow>
 
                 {/* P2 fingerprint/dedup/known-issue */}

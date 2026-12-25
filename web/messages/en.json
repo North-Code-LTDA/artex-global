@@ -1528,6 +1528,96 @@
         "paid": "Paid",
         "withdrawn": "Withdrawn"
       }
+    },
+    "verification": {
+      "title": "Independent verification",
+      "desc": "Clean-context verifier checks scope, reproduction, evidence, impact, severity, duplicates and PII/secrets. Only verified findings may proceed to a final report or submission-ready.",
+      "disabled": "Independent verification is disabled in System settings.",
+      "statusLabel": "Verification",
+      "request": "Request verification",
+      "retry": "Retry verification",
+      "requested": "Verification queued",
+      "alreadyActive": "Verification is already queued or running",
+      "requestFailed": "Failed to request verification: {error}",
+      "loadFailed": "Failed to load verification history: {error}",
+      "retryLoad": "Retry",
+      "refresh": "Refresh",
+      "emptyTitle": "No verification runs yet",
+      "emptyDesc": "Request an independent verification to reproduce the finding in a clean session.",
+      "viewSession": "Open verification session",
+      "running": "Verifying",
+      "historyTitle": "Verification history ({count})",
+      "manualDecision": "Manual audited decision",
+      "manualDecisionDesc": "Use only when the verifier is unavailable or a human reviewer must decide. Every manual decision is recorded in the audit history.",
+      "decisionVerdict": "Decision",
+      "decisionSeverity": "Severity verdict",
+      "decisionSummary": "Summary",
+      "decisionRationale": "Rationale",
+      "decisionDuplicateOf": "Duplicate of finding ID",
+      "decisionSubmit": "Save manual decision",
+      "decisionSaved": "Manual decision recorded",
+      "decisionFailed": "Failed to save manual decision: {error}",
+      "decisionRequired": "Verdict, summary and rationale are required",
+      "decisionSeverityRequired": "Severity verdict is required for verified",
+      "decisionDuplicateRequired": "Duplicate finding ID is required for duplicate",
+      "summary": "Summary",
+      "rationale": "Rationale",
+      "evidence": "Evidence",
+      "piiSecrets": "PII / secrets noted",
+      "severityVerdict": "Severity verdict",
+      "duplicateOf": "Duplicate of",
+      "usageText": "{llmCalls} LLM calls · {tokens} tokens · {toolCalls} tool calls ({networkCalls} network) · {duration}",
+      "durationMs": "{ms} ms",
+      "durationSec": "{s} s",
+      "draftBadge": "Draft · not final",
+      "draftNote": "This report was written before independent verification. It only becomes final after a verified verdict.",
+      "finalBadge": "Final report",
+      "kind": {
+        "auto": "Automatic",
+        "manual": "Manual request",
+        "retry": "Retry",
+        "decision": "Manual decision"
+      },
+      "statuses": {
+        "unverified": "Unverified",
+        "queued": "Queued",
+        "verifying": "Verifying",
+        "verified": "Verified",
+        "needs_evidence": "Needs evidence",
+        "rejected": "Rejected",
+        "duplicate": "Duplicate",
+        "error": "Verification error"
+      },
+      "jobStatuses": {
+        "queued": "Queued",
+        "running": "Running",
+        "completed": "Completed",
+        "failed": "Failed",
+        "stopped": "Stopped"
+      },
+      "verdicts": {
+        "verified": "Verified",
+        "needs_evidence": "Needs evidence",
+        "rejected": "Rejected",
+        "duplicate": "Duplicate"
+      },
+      "checkLabels": {
+        "scope_ok": "Scope OK",
+        "reproducible": "Reproducible",
+        "evidence_ok": "Evidence OK",
+        "impact_ok": "Impact OK",
+        "severity_ok": "Severity OK",
+        "duplicate_checked": "Duplicate checked",
+        "pii_checked": "PII / secrets checked"
+      },
+      "severities": {
+        "critical": "Critical",
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low",
+        "info": "Informational",
+        "none": "None"
+      }
     }
   },
   "copyButton": {
@@ -3165,7 +3255,8 @@
       "globalProxyCleared": "Cleared the global proxy (switched to direct connection)",
       "testSuccess": "Search test succeeded · {backend} returned {count} results",
       "testFailed": "Search test failed: {error}",
-      "testUnknownError": "Unknown error"
+      "testUnknownError": "Unknown error",
+      "saved": "Settings saved"
     },
     "trafficCapture": {
       "title": "Traffic Capture",
@@ -3308,7 +3399,15 @@
       "savedGuard": "Egress guard settings saved",
       "savedExport": "Export directory saved",
       "proxyActive": "Pinned-IP egress proxy: active (P1.1)",
-      "proxyInactive": "Pinned-IP egress proxy: unavailable (fail-closed for guarded tasks)"
+      "proxyInactive": "Pinned-IP egress proxy: unavailable (fail-closed for guarded tasks)",
+      "nonProxyLabel": "Allow non-proxied network tools in bounty (diagnostic)",
+      "nonProxyNote": "Default off. Keep off for authorized campaigns: MCP/browser/web-search tools bypass the pinned egress proxy. Enabling is diagnostic only."
+    },
+    "findingVerification": {
+      "title": "Independent Finding Verification",
+      "desc": "Off by default. When on (and campaign features are enabled), campaign findings are queued for a clean-context verifier that reproduces in scope, checks evidence/impact/severity/duplicates/PII, and only verified findings reach the final report or submission-ready. Verification tokens/cost/time consume the task/campaign budget; LLM unavailability fails safely.",
+      "on": "On · Queues independent verification",
+      "off": "Off · Existing report flow"
     }
   },
   "llmPage": {

@@ -195,15 +195,39 @@ func (t *ToolSet) isBountyMode() bool {
 // bounty mode (goal_met would terminate the campaign by goal satisfaction).
 var bountyDisallowedTools = map[string]bool{"goal_met": true}
 
+// BountyAllowNonProxyTools gates non-proxied network surfaces (MCP/browser/
+// web_search) in bounty mode. Default false (P1.2 gate): they are removed from
+// the model tool list unless explicitly enabled. Server wires this to setting
+// bounty_nonproxy_tools_enabled. Direct-socket scripts via Bash remain a
+// documented residual covered by the deterministic pre-tool guard.
+var BountyAllowNonProxyTools func() bool
+
+func isNonProxyNetworkTool(name string) bool {
+	l := strings.ToLower(strings.TrimSpace(name))
+	return strings.HasPrefix(l, "mcp__") || l == "web_search" || l == "websearch" ||
+		strings.HasPrefix(l, "browser_") || strings.HasPrefix(l, "playwright_") ||
+		strings.Contains(l, "playwright") || strings.Contains(l, "chromium") ||
+		strings.Contains(l, "browser")
+}
+
+func bountyAllowsNonProxyTools() bool {
+	return BountyAllowNonProxyTools != nil && BountyAllowNonProxyTools()
+}
+
 // filterModeDisallowedTools removes tools forbidden for mode. Pentest, redteam,
 // empty, and unknown modes return tools unchanged.
 func filterModeDisallowedTools(mode string, tools []actool.CoreTool) []actool.CoreTool {
 	if ResolvePromptMode(mode) != db.EngagementModeBounty {
 		return tools
 	}
+	allowNonProxy := bountyAllowsNonProxyTools()
 	out := make([]actool.CoreTool, 0, len(tools))
 	for _, tool := range tools {
-		if bountyDisallowedTools[tool.Name()] {
+		name := tool.Name()
+		if bountyDisallowedTools[name] {
+			continue
+		}
+		if !allowNonProxy && isNonProxyNetworkTool(name) {
 			continue
 		}
 		out = append(out, tool)

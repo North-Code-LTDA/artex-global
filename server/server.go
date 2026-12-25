@@ -198,9 +198,10 @@ type Server struct {
 
 	// Cold task archives run through one persistent FIFO worker. The buffered wake
 	// channel coalesces enqueue bursts; the database remains the source of truth.
-	archiveWake chan struct{}
-	archiveWG   sync.WaitGroup
-	side        *sideQuestionState
+	archiveWake      chan struct{}
+	archiveWG        sync.WaitGroup
+	verificationWake chan struct{} // wakes the independent finding verification dispatcher
+	side             *sideQuestionState
 	// outputLang caches the resolved user-facing output language (string). Every
 	// writeErr, label and agent turn reads it, so it must not hit the settings
 	// table or config.json per call; putSettings refreshes it on change.
@@ -233,6 +234,7 @@ type triggeredRun struct {
 	taskDesc  string // 任务描述(任务级,同任务相同);合并时只渲染一次
 	taskGoal  string // 任务目标(任务级,同任务相同);合并时只渲染一次
 	mergeable bool   // true for finding/goal event triggers (merge by taskID)
+	bounty    bool   // source task is a bounty campaign task (never merge across tasks/modes)
 }
 
 func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDir string) *Server {
@@ -245,7 +247,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
-		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
+		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
+		verificationWake: make(chan struct{}, 1)}
 	s.egressEngine = egress.NewEngine()
 	m.SetEgressCheck(s.checkEgress)
 	proxyDir := dataDir
@@ -387,6 +390,13 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
+		if err := s.seedFindingVerifier(); err != nil {
+			log.Printf("[verifier] seed: %v", err)
+		}
+		if err := s.m.pg.RecoverFindingVerifications(s.ctx); err != nil {
+			log.Printf("[verifier] recover: %v", err)
+		}
+		go s.runVerificationDispatcher(s.ctx)
 		go s.evidenceStore().RunGC(s.ctx)
 		s.seedPythonInterpreter()     // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
 		go newScheduler(s).Run(s.ctx) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
@@ -996,6 +1006,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/exploration/findings/{id}/retests", s.listFindingRetests)
 	mux.HandleFunc("GET /api/exploration/findings/retests/active", s.listActiveFindingRetests)
 	mux.HandleFunc("POST /api/exploration/findings/{id}/retests", s.startFindingRetest)
+	// P3: independent finding verification/triage (gated by campaign_enabled; actions also require finding_verification_enabled)
+	mux.HandleFunc("GET /api/exploration/findings/{id}/verifications", s.listFindingVerification)
+	mux.HandleFunc("POST /api/exploration/findings/{id}/verifications", s.requestFindingVerification)
+	mux.HandleFunc("POST /api/exploration/findings/{id}/verifications/decision", s.manualFindingVerificationDecision)
 	mux.HandleFunc("PATCH /api/exploration/findings/{id}", s.patchFinding)
 	mux.HandleFunc("DELETE /api/exploration/findings/{id}", s.deleteFinding)
 	mux.HandleFunc("GET /api/exploration/intents", s.intents)
@@ -3586,14 +3600,16 @@ func (s *Server) settingsPayload() map[string]any {
 		"noa_compaction": s.m.NoaCompactionEnabled(),
 		// 漏洞 IM 推送的全局项。渠道本身是独立资源，走 /api/notify/* 管理；
 		// 这里只放「作用于全部渠道」的三项。
-		"notify_enabled":             s.m.pg.GetBool(settingNotifyEnabled, true),
-		"notify_public_base_url":     notifyPublicBaseURL(s.m.pg),
-		"notify_digest_interval_min": notifyDigestIntervalMin(s.m.pg),
-		"campaign_enabled":           s.campaignEnabled(),
-		"egress_guard_enabled":       s.m.pg.GetBool(settingEgressGuardEnabled, true),
-		"egress_kill_switch":         s.m.pg.GetBool(settingEgressKillSwitch, false),
-		"egress_proxy_active":        s.egressProxy != nil,
-		"export_dir":                 func() string { v, _, _ := s.m.pg.GetSetting(settingExportDir); return v }(),
+		"notify_enabled":                s.m.pg.GetBool(settingNotifyEnabled, true),
+		"notify_public_base_url":        notifyPublicBaseURL(s.m.pg),
+		"notify_digest_interval_min":    notifyDigestIntervalMin(s.m.pg),
+		"campaign_enabled":              s.campaignEnabled(),
+		"egress_guard_enabled":          s.m.pg.GetBool(settingEgressGuardEnabled, true),
+		"egress_kill_switch":            s.m.pg.GetBool(settingEgressKillSwitch, false),
+		"egress_proxy_active":           s.egressProxy != nil,
+		"export_dir":                    func() string { v, _, _ := s.m.pg.GetSetting(settingExportDir); return v }(),
+		"finding_verification_enabled":  s.settingFindingVerificationEnabled(),
+		"bounty_nonproxy_tools_enabled": s.m.pg.GetBool(settingBountyNonProxyToolsEnabled, false),
 	}
 }
 
@@ -3674,6 +3690,10 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		EgressGuardEnabled *bool   `json:"egress_guard_enabled"`
 		EgressKillSwitch   *bool   `json:"egress_kill_switch"`
 		ExportDir          *string `json:"export_dir"`
+		// P3 independent verification feature flag (default false).
+		FindingVerificationEnabled *bool `json:"finding_verification_enabled"`
+		// P1.2 diagnostic opt-in for non-proxied network tools in bounty mode (default false).
+		BountyNonProxyToolsEnabled *bool `json:"bounty_nonproxy_tools_enabled"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -3699,6 +3719,18 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.EgressKillSwitch != nil {
 		if err := s.m.pg.SetBool(settingEgressKillSwitch, *req.EgressKillSwitch); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.FindingVerificationEnabled != nil {
+		if err := s.m.pg.SetBool(db.SettingFindingVerificationEnabled, *req.FindingVerificationEnabled); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.BountyNonProxyToolsEnabled != nil {
+		if err := s.m.pg.SetBool(settingBountyNonProxyToolsEnabled, *req.BountyNonProxyToolsEnabled); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

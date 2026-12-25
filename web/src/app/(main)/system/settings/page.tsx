@@ -10,6 +10,7 @@ import {
   RadioTowerIcon,
   SearchIcon,
   ShieldAlertIcon,
+  ShieldCheckIcon,
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
@@ -37,6 +38,8 @@ export default function SystemSettingsPage() {
   };
   const [trafficCapture, setTrafficCapture] = React.useState(false);
   const [campaignEnabled, setCampaignEnabled] = React.useState(false);
+  const [findingVerification, setFindingVerification] = React.useState(false);
+  const [bountyNonProxyTools, setBountyNonProxyTools] = React.useState(false);
   const [egressGuardEnabled, setEgressGuardEnabled] = React.useState(true);
   const [egressKillSwitch, setEgressKillSwitch] = React.useState(false);
   const [egressProxyActive, setEgressProxyActive] = React.useState(false);
@@ -76,6 +79,8 @@ export default function SystemSettingsPage() {
   const apply = React.useCallback((s: Settings) => {
     setTrafficCapture(!!s.traffic_capture);
     setCampaignEnabled(!!s.campaign_enabled);
+    setFindingVerification(!!s.finding_verification_enabled);
+    setBountyNonProxyTools(!!s.bounty_nonproxy_tools_enabled);
     setEgressGuardEnabled(s.egress_guard_enabled !== false);
     setEgressKillSwitch(!!s.egress_kill_switch);
     setEgressProxyActive(!!s.egress_proxy_active);
@@ -168,6 +173,38 @@ export default function SystemSettingsPage() {
       .then(apply)
       .catch(() => setCampaignEnabled(!v))
       .finally(() => setSaving(false));
+  };
+
+  const toggleFindingVerification = (v: boolean) => {
+    setFindingVerification(v);
+    setSavingGuard(true);
+    api
+      .setSettings({ finding_verification_enabled: v })
+      .then((s) => {
+        apply(s);
+        toast.success(t("toast.saved"));
+      })
+      .catch((e) => {
+        setFindingVerification(!v);
+        toast.error(t("toast.saveFailed", { error: (e as Error).message }));
+      })
+      .finally(() => setSavingGuard(false));
+  };
+
+  const toggleBountyNonProxyTools = (v: boolean) => {
+    setBountyNonProxyTools(v);
+    setSavingGuard(true);
+    api
+      .setSettings({ bounty_nonproxy_tools_enabled: v })
+      .then((s) => {
+        apply(s);
+        toast.success(t("toast.saved"));
+      })
+      .catch((e) => {
+        setBountyNonProxyTools(!v);
+        toast.error(t("toast.saveFailed", { error: (e as Error).message }));
+      })
+      .finally(() => setSavingGuard(false));
   };
 
   const saveGuardSetting = (patch: Partial<Settings>, okKey: string) => {
@@ -376,6 +413,27 @@ export default function SystemSettingsPage() {
         <Card className="mb-4 break-inside-avoid md:mb-6">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
+              <ShieldCheckIcon className="size-4" />
+              {t("findingVerification.title")}
+            </CardTitle>
+            <CardDescription>{t("findingVerification.desc")}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex items-center justify-between gap-4">
+            <Label htmlFor="finding-verification-enabled" className="text-sm font-normal text-muted-foreground">
+              {findingVerification ? t("findingVerification.on") : t("findingVerification.off")}
+            </Label>
+            <Switch
+              id="finding-verification-enabled"
+              checked={findingVerification}
+              disabled={!loaded || savingGuard}
+              onCheckedChange={toggleFindingVerification}
+            />
+          </CardContent>
+        </Card>
+
+        <Card className="mb-4 break-inside-avoid md:mb-6">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2 text-base">
               <ShieldAlertIcon className="size-4" />
               {t("guardExport.title")}
             </CardTitle>
@@ -404,6 +462,18 @@ export default function SystemSettingsPage() {
                 onCheckedChange={toggleEgressKillSwitch}
               />
             </div>
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="bounty-nonproxy-tools" className="text-sm font-normal text-muted-foreground">
+                {t("guardExport.nonProxyLabel")} · {bountyNonProxyTools ? t("onSuffix") : t("offSuffix")}
+              </Label>
+              <Switch
+                id="bounty-nonproxy-tools"
+                checked={bountyNonProxyTools}
+                disabled={!loaded || savingGuard}
+                onCheckedChange={toggleBountyNonProxyTools}
+              />
+            </div>
+            <p className="text-muted-foreground text-xs">{t("guardExport.nonProxyNote")}</p>
             <p className="text-muted-foreground text-xs">
               {egressProxyActive ? t("guardExport.proxyActive") : t("guardExport.proxyInactive")}
             </p>

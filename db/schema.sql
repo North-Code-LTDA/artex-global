@@ -1641,3 +1641,58 @@ CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions(status, id DESC
 DROP TRIGGER IF EXISTS trg_submissions_upd ON submissions;
 CREATE TRIGGER trg_submissions_upd BEFORE UPDATE ON submissions
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- =====================================================================
+-- P3 — Independent finding verification/triage lifecycle (additive/idempotent)
+-- =====================================================================
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS verification_status TEXT NOT NULL DEFAULT 'unverified';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_final BOOLEAN NOT NULL DEFAULT false;
+
+CREATE TABLE IF NOT EXISTS finding_verifications (
+    id             BIGSERIAL PRIMARY KEY,
+    finding_id     BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    task_id        BIGINT REFERENCES tasks(id) ON DELETE SET NULL,
+    program_id     BIGINT REFERENCES programs(id) ON DELETE SET NULL,
+    campaign_id    BIGINT REFERENCES campaigns(id) ON DELETE SET NULL,
+    conversation_id BIGINT UNIQUE REFERENCES conversations(id) ON DELETE SET NULL,
+    kind           TEXT NOT NULL DEFAULT 'auto' CHECK (kind IN ('auto','manual','retry','decision')),
+    status         TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','running','completed','failed','stopped')),
+    verdict        TEXT NOT NULL DEFAULT '' CHECK (verdict IN ('','verified','needs_evidence','rejected','duplicate')),
+    summary        TEXT NOT NULL DEFAULT '',
+    rationale      TEXT NOT NULL DEFAULT '',
+    evidence       TEXT NOT NULL DEFAULT '',
+    checks         JSONB NOT NULL DEFAULT '{}'::jsonb,
+    severity_verdict TEXT NOT NULL DEFAULT '',
+    duplicate_of_id BIGINT REFERENCES findings(id) ON DELETE SET NULL,
+    pii_secrets    JSONB NOT NULL DEFAULT '[]'::jsonb,
+    usage          JSONB NOT NULL DEFAULT '{}'::jsonb,
+    snapshot       JSONB NOT NULL DEFAULT '{}'::jsonb,
+    agent_key      TEXT NOT NULL DEFAULT 'verifier',
+    error          TEXT NOT NULL DEFAULT '',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    started_at     TIMESTAMPTZ,
+    finished_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_finding_verifications_history ON finding_verifications(finding_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_finding_verifications_queue ON finding_verifications(status, id) WHERE status='queued';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_finding_verifications_active ON finding_verifications(finding_id)
+    WHERE status IN ('queued','running');
+
+CREATE OR REPLACE FUNCTION stop_deleted_conversation_verification() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    changed INT;
+BEGIN
+    UPDATE finding_verifications SET status='stopped', error='verification conversation deleted', finished_at=now()
+    WHERE conversation_id=OLD.id AND status IN ('queued','running');
+    GET DIAGNOSTICS changed = ROW_COUNT;
+    IF changed > 0 THEN
+        UPDATE findings f SET verification_status='error', report_final=false
+        WHERE f.id IN (SELECT finding_id FROM finding_verifications WHERE conversation_id=OLD.id);
+    END IF;
+    RETURN OLD;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_conversation_verification_delete ON conversations;
+CREATE TRIGGER trg_conversation_verification_delete BEFORE DELETE ON conversations
+    FOR EACH ROW EXECUTE FUNCTION stop_deleted_conversation_verification();

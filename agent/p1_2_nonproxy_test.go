@@ -1,0 +1,73 @@
+package agent
+
+import (
+	"context"
+	"testing"
+
+	"github.com/Autumn-27/artex/db"
+	actool "github.com/Autumn-27/norma/tool"
+)
+
+func TestBountyNonProxyToolsDisabledByDefault(t *testing.T) {
+	oldAllow, oldAugment, oldResolve := BountyAllowNonProxyTools, ToolAugment, ToolResolve
+	t.Cleanup(func() { BountyAllowNonProxyTools, ToolAugment, ToolResolve = oldAllow, oldAugment, oldResolve })
+
+	BountyAllowNonProxyTools = nil // default: non-proxied network tools hidden in bounty
+	names := []string{"Bash", "WebFetch", "web_search", "mcp__browser__navigate", "playwright_click", "browser_eval", "report_finding"}
+	tools := make([]actool.CoreTool, 0, len(names))
+	for _, n := range names {
+		tools = append(tools, staticTestTool(n))
+	}
+	got := map[string]bool{}
+	for _, tool := range filterModeDisallowedTools(db.EngagementModeBounty, tools) {
+		got[tool.Name()] = true
+	}
+	for _, want := range []string{"Bash", "WebFetch", "report_finding"} {
+		if !got[want] {
+			t.Fatalf("bounty default dropped proxied/non-network tool %s: %v", want, got)
+		}
+	}
+	for _, deny := range []string{"web_search", "mcp__browser__navigate", "playwright_click", "browser_eval"} {
+		if got[deny] {
+			t.Fatalf("bounty default exposed non-proxied tool %s: %v", deny, got)
+		}
+	}
+	// Pentest keeps all tools unchanged.
+	if len(filterModeDisallowedTools(db.EngagementModePentest, tools)) != len(tools) {
+		t.Fatal("pentest mode must not filter non-proxy tools")
+	}
+	// Diagnostic opt-in restores them.
+	BountyAllowNonProxyTools = func() bool { return true }
+	if len(filterModeDisallowedTools(db.EngagementModeBounty, tools)) != len(tools) {
+		t.Fatal("explicit opt-in should keep non-proxy tools")
+	}
+
+	// AugmentTools must also strip MCP names from deferred/global listings.
+	BountyAllowNonProxyTools = nil
+	ToolAugment = func(context.Context, string) ([]actool.CoreTool, DeferredInfo, func()) {
+		return []actool.CoreTool{staticTestTool("mcp__browser__navigate"), staticTestTool("mcp__other__read")}, DeferredInfo{
+			Deferred:    []string{"mcp__browser__navigate", "mcp__other__read"},
+			GlobalNames: []string{"mcp__browser__navigate", "mcp__other__read"},
+		}, nil
+	}
+	ToolResolve = func(_ context.Context, _ string, in []actool.CoreTool) []actool.CoreTool { return in }
+	ctx := WithRunInfo(context.Background(), RunInfo{EngagementMode: db.EngagementModeBounty})
+	out, def, cleanup := AugmentTools(ctx, "worker", []actool.CoreTool{staticTestTool("Bash")})
+	if cleanup != nil {
+		cleanup()
+	}
+	for _, tool := range out {
+		if isNonProxyNetworkTool(tool.Name()) {
+			t.Fatalf("AugmentTools exposed non-proxy tool %s", tool.Name())
+		}
+	}
+	for _, n := range append(def.Deferred, def.GlobalNames...) {
+		if isNonProxyNetworkTool(n) {
+			t.Fatalf("AugmentTools advertised non-proxy deferred name %s", n)
+		}
+	}
+	// Verify the filter helper leaves structural names intact.
+	if got := filterNonProxyNames([]string{"Bash", "mcp__x", "web_search"}); len(got) != 1 || got[0] != "Bash" {
+		t.Fatalf("filterNonProxyNames=%v", got)
+	}
+}

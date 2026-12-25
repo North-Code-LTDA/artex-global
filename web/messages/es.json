@@ -1528,6 +1528,96 @@
         "paid": "Pagado",
         "withdrawn": "Retirado"
       }
+    },
+    "verification": {
+      "title": "Verificación independiente",
+      "desc": "El verificador en contexto limpio comprueba alcance, reproducción, evidencia, impacto, severidad, duplicados y PII/secretos. Solo los hallazgos verificados pueden pasar al informe final o a listo para enviar.",
+      "disabled": "La verificación independiente está desactivada en Ajustes del sistema.",
+      "statusLabel": "Verificación",
+      "request": "Solicitar verificación",
+      "retry": "Reintentar verificación",
+      "requested": "Verificación en cola",
+      "alreadyActive": "La verificación ya está en cola o ejecutándose",
+      "requestFailed": "No se pudo solicitar la verificación: {error}",
+      "loadFailed": "No se pudo cargar el historial de verificación: {error}",
+      "retryLoad": "Reintentar",
+      "refresh": "Actualizar",
+      "emptyTitle": "Aún no hay verificaciones",
+      "emptyDesc": "Solicita una verificación independiente para reproducir el hallazgo en una sesión limpia.",
+      "viewSession": "Abrir sesión de verificación",
+      "running": "Verificando",
+      "historyTitle": "Historial de verificación ({count})",
+      "manualDecision": "Decisión manual auditada",
+      "manualDecisionDesc": "Úsala solo cuando el verificador no esté disponible o un revisor humano deba decidir. Cada decisión manual queda registrada en el historial de auditoría.",
+      "decisionVerdict": "Decisión",
+      "decisionSeverity": "Veredicto de severidad",
+      "decisionSummary": "Resumen",
+      "decisionRationale": "Justificación",
+      "decisionDuplicateOf": "ID del hallazgo duplicado",
+      "decisionSubmit": "Guardar decisión manual",
+      "decisionSaved": "Decisión manual registrada",
+      "decisionFailed": "No se pudo guardar la decisión manual: {error}",
+      "decisionRequired": "La decisión, el resumen y la justificación son obligatorios",
+      "decisionSeverityRequired": "El veredicto de severidad es obligatorio para verificado",
+      "decisionDuplicateRequired": "El ID del hallazgo duplicado es obligatorio para duplicado",
+      "summary": "Resumen",
+      "rationale": "Justificación",
+      "evidence": "Evidencia",
+      "piiSecrets": "PII / secretos detectados",
+      "severityVerdict": "Veredicto de severidad",
+      "duplicateOf": "Duplicado de",
+      "usageText": "{llmCalls} llamadas LLM · {tokens} tokens · {toolCalls} llamadas a herramientas ({networkCalls} de red) · {duration}",
+      "durationMs": "{ms} ms",
+      "durationSec": "{s} s",
+      "draftBadge": "Borrador · no final",
+      "draftNote": "Este informe se escribió antes de la verificación independiente. Solo pasa a final tras un veredicto verificado.",
+      "finalBadge": "Informe final",
+      "kind": {
+        "auto": "Automática",
+        "manual": "Solicitud manual",
+        "retry": "Reintento",
+        "decision": "Decisión manual"
+      },
+      "statuses": {
+        "unverified": "Sin verificar",
+        "queued": "En cola",
+        "verifying": "Verificando",
+        "verified": "Verificado",
+        "needs_evidence": "Falta evidencia",
+        "rejected": "Rechazado",
+        "duplicate": "Duplicado",
+        "error": "Error de verificación"
+      },
+      "jobStatuses": {
+        "queued": "En cola",
+        "running": "En ejecución",
+        "completed": "Completada",
+        "failed": "Fallida",
+        "stopped": "Detenida"
+      },
+      "verdicts": {
+        "verified": "Verificado",
+        "needs_evidence": "Falta evidencia",
+        "rejected": "Rechazado",
+        "duplicate": "Duplicado"
+      },
+      "checkLabels": {
+        "scope_ok": "Alcance OK",
+        "reproducible": "Reproducible",
+        "evidence_ok": "Evidencia OK",
+        "impact_ok": "Impacto OK",
+        "severity_ok": "Severidad OK",
+        "duplicate_checked": "Duplicados comprobados",
+        "pii_checked": "PII / secretos comprobados"
+      },
+      "severities": {
+        "critical": "Crítica",
+        "high": "Alta",
+        "medium": "Media",
+        "low": "Baja",
+        "info": "Informativa",
+        "none": "Ninguna"
+      }
     }
   },
   "copyButton": {
@@ -3165,7 +3255,8 @@
       "globalProxyCleared": "Se borró el proxy global (se cambió a conexión directa)",
       "testSuccess": "Prueba de búsqueda correcta · {backend} devolvió {count} resultados",
       "testFailed": "Prueba de búsqueda fallida: {error}",
-      "testUnknownError": "Error desconocido"
+      "testUnknownError": "Error desconocido",
+      "saved": "Ajustes guardados"
     },
     "trafficCapture": {
       "title": "Captura de tráfico",
@@ -3308,7 +3399,15 @@
       "savedGuard": "Ajustes del guardia guardados",
       "savedExport": "Directorio de exportación guardado",
       "proxyActive": "Proxy de egreso con IP fijada: activo (P1.1)",
-      "proxyInactive": "Proxy de egreso con IP fijada: no disponible (fail-closed para tareas protegidas)"
+      "proxyInactive": "Proxy de egreso con IP fijada: no disponible (fail-closed para tareas protegidas)",
+      "nonProxyLabel": "Permitir herramientas de red sin proxy en bounty (diagnóstico)",
+      "nonProxyNote": "Desactivado por defecto. Mantener apagado en campañas autorizadas: las herramientas MCP/navegador/búsqueda web omiten el proxy de egreso fijado. Activarlo es solo para diagnóstico."
+    },
+    "findingVerification": {
+      "title": "Verificación independiente de hallazgos",
+      "desc": "Desactivada por defecto. Al activarla (con las funciones de campaña habilitadas), los hallazgos de campaña se envían a un verificador en contexto limpio que reproduce dentro del alcance y valida evidencia/impacto/severidad/duplicados/PII; solo los veredictos verificados llegan al informe final o a listo para enviar. Los tokens/costo/tiempo de verificación consumen el presupuesto de la tarea/campaña; si el LLM no está disponible falla de forma segura.",
+      "on": "Activada · Encola verificación independiente",
+      "off": "Desactivada · Flujo de informe actual"
     }
   },
   "llmPage": {

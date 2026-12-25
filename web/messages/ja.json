@@ -1528,6 +1528,96 @@
         "paid": "支払済み",
         "withdrawn": "取り下げ"
       }
+    },
+    "verification": {
+      "title": "独立検証",
+      "desc": "クリーンなコンテキストの検証者がスコープ、再現性、証拠、影響、深刻度、重複、PII/シークレットを確認します。検証済みの脆弱性のみが最終レポートや提出準備に進めます。",
+      "disabled": "独立検証はシステム設定で無効になっています。",
+      "statusLabel": "検証",
+      "request": "検証を依頼",
+      "retry": "検証を再試行",
+      "requested": "検証をキューに追加しました",
+      "alreadyActive": "検証はすでに待機中または実行中です",
+      "requestFailed": "検証の依頼に失敗しました: {error}",
+      "loadFailed": "検証履歴の読み込みに失敗しました: {error}",
+      "retryLoad": "再試行",
+      "refresh": "更新",
+      "emptyTitle": "検証履歴はまだありません",
+      "emptyDesc": "クリーンなセッションで再現するため独立検証を依頼してください。",
+      "viewSession": "検証セッションを開く",
+      "running": "検証中",
+      "historyTitle": "検証履歴（{count}）",
+      "manualDecision": "監査付き手動判定",
+      "manualDecisionDesc": "検証者が利用できない場合や人が判定する必要がある場合のみ使用してください。手動判定はすべて監査履歴に記録されます。",
+      "decisionVerdict": "判定",
+      "decisionSeverity": "深刻度判定",
+      "decisionSummary": "概要",
+      "decisionRationale": "理由",
+      "decisionDuplicateOf": "重複先の脆弱性ID",
+      "decisionSubmit": "手動判定を保存",
+      "decisionSaved": "手動判定を記録しました",
+      "decisionFailed": "手動判定の保存に失敗しました: {error}",
+      "decisionRequired": "判定・概要・理由は必須です",
+      "decisionSeverityRequired": "検証済みには深刻度判定が必要です",
+      "decisionDuplicateRequired": "重複には重複先の脆弱性IDが必要です",
+      "summary": "概要",
+      "rationale": "理由",
+      "evidence": "証拠",
+      "piiSecrets": "検出した PII / シークレット",
+      "severityVerdict": "深刻度判定",
+      "duplicateOf": "重複先",
+      "usageText": "LLM呼び出し {llmCalls} 回 · {tokens} トークン · ツール {toolCalls} 回（ネットワーク {networkCalls} 回） · {duration}",
+      "durationMs": "{ms} ミリ秒",
+      "durationSec": "{s} 秒",
+      "draftBadge": "下書き · 未確定",
+      "draftNote": "このレポートは独立検証前に作成されました。検証済み判定後にのみ最終版になります。",
+      "finalBadge": "最終レポート",
+      "kind": {
+        "auto": "自動",
+        "manual": "手動依頼",
+        "retry": "再試行",
+        "decision": "手動判定"
+      },
+      "statuses": {
+        "unverified": "未検証",
+        "queued": "待機中",
+        "verifying": "検証中",
+        "verified": "検証済み",
+        "needs_evidence": "証拠不足",
+        "rejected": "却下",
+        "duplicate": "重複",
+        "error": "検証エラー"
+      },
+      "jobStatuses": {
+        "queued": "待機中",
+        "running": "実行中",
+        "completed": "完了",
+        "failed": "失敗",
+        "stopped": "停止"
+      },
+      "verdicts": {
+        "verified": "検証済み",
+        "needs_evidence": "証拠不足",
+        "rejected": "却下",
+        "duplicate": "重複"
+      },
+      "checkLabels": {
+        "scope_ok": "スコープOK",
+        "reproducible": "再現可能",
+        "evidence_ok": "証拠OK",
+        "impact_ok": "影響OK",
+        "severity_ok": "深刻度OK",
+        "duplicate_checked": "重複確認済み",
+        "pii_checked": "PII / シークレット確認済み"
+      },
+      "severities": {
+        "critical": "Critical",
+        "high": "High",
+        "medium": "Medium",
+        "low": "Low",
+        "info": "情報",
+        "none": "なし"
+      }
     }
   },
   "copyButton": {
@@ -3165,7 +3255,8 @@
       "globalProxyCleared": "グローバルプロキシを削除しました (直接接続に切り替えました)",
       "testSuccess": "検索テスト成功 · {backend} から結果 {count} 件を取得",
       "testFailed": "検索テスト失敗: {error}",
-      "testUnknownError": "不明なエラー"
+      "testUnknownError": "不明なエラー",
+      "saved": "設定を保存しました"
     },
     "trafficCapture": {
       "title": "トラフィックキャプチャ",
@@ -3308,7 +3399,15 @@
       "savedGuard": "エグレスガード設定を保存しました",
       "savedExport": "エクスポートディレクトリを保存しました",
       "proxyActive": "固定 IP エグレスプロキシ: 有効 (P1.1)",
-      "proxyInactive": "固定 IP エグレスプロキシ: 利用不可(保護タスクは fail-closed)"
+      "proxyInactive": "固定 IP エグレスプロキシ: 利用不可(保護タスクは fail-closed)",
+      "nonProxyLabel": "bounty でプロキシ外ネットワークツールを許可（診断用）",
+      "nonProxyNote": "既定では無効です。許可されたキャンペーンでは無効のままにしてください：MCP/ブラウザ/Web検索ツールは固定エグレスプロキシを経由しません。有効化は診断専用です。"
+    },
+    "findingVerification": {
+      "title": "脆弱性の独立検証",
+      "desc": "既定では無効です。キャンペーン機能と共に有効にすると、キャンペーンの脆弱性がクリーンなコンテキストの検証者にキューされ、スコープ内再現と証拠/影響/深刻度/重複/PIIを確認します。検証済みのみが最終レポートや提出準備に進みます。検証のトークン/コスト/時間はタスク/キャンペーン予算を消費し、LLM 利用不可時は安全側に失敗します。",
+      "on": "有効 · 独立検証をキュー",
+      "off": "無効 · 既存のレポートフロー"
     }
   },
   "llmPage": {

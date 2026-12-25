@@ -134,6 +134,10 @@ func (s *Server) pgCreateConversation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.AgentKey = strings.TrimSpace(req.AgentKey)
+	if req.AgentKey == db.FindingVerifierAgentKey {
+		writeErr(w, http.StatusForbidden, "verifier sessions are system-managed; request verification from the finding detail")
+		return
+	}
 	if req.AgentKey == "" {
 		writeErr(w, 400, convErrAgentKeyEmpty)
 		return
@@ -440,6 +444,10 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
+	if c.AgentKey == db.FindingVerifierAgentKey {
+		writeErr(w, http.StatusForbidden, "verifier sessions are read-only; use the finding verification actions")
+		return
+	}
 	var req struct {
 		Message     string           `json:"message"`
 		Attachments []chatAttachment `json:"attachments,omitempty"` // 方式1 上传的文件(路径相对会话工作目录)
@@ -520,6 +528,14 @@ func (s *Server) runConversation(c *db.Conversation, msg, busyKey string, userMe
 		ctx = intercept.WithReviewContext(ctx, "", intercept.ReviewBackground{Source: intercept.BackgroundUserMessage, Text: userMessage[0]})
 	}
 	go s.runConversationTurn(ctx, cancel, c, msg, busyKey)
+}
+
+// runConversationForTask starts an internal conversation turn bound to a source
+// task (e.g. finding retest) so bounty tasks enforce the pinned egress proxy,
+// guard and shared budget on the run.
+func (s *Server) runConversationForTask(c *db.Conversation, msg, busyKey string, sourceTaskID int64) {
+	ctx, cancel := s.conversationRunContext(c.ID, busyKey)
+	go s.runConversationTurnForTask(ctx, cancel, c, msg, busyKey, sourceTaskID)
 }
 
 // runConversationSync runs ONE agent turn on a conversation and BLOCKS until the
@@ -605,22 +621,132 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 			}
 		}
 	}
+	// P3 independent verification: the conversation is system-owned, runs in a
+	// clean context with only allowed tools, pinned egress proxy/guard, shared
+	// task/campaign budget guard and strict turn/time caps. Any failure/cancel
+	// seals the job as failed/stopped and never confirms the finding.
+	isVerifier := c.AgentKey == db.FindingVerifierAgentKey
+	var (
+		verif            *db.FindingVerification
+		verifJobID       int64
+		verifAcc         = &verificationUsageAccumulator{}
+		verifStarted     = time.Now()
+		verifBudgetGuard bool
+		verifFinalStatus string
+		verifFinalReason string
+		verifExploration int64
+		verifCtx         context.Context
+	)
+	if isVerifier {
+		defer func() {
+			if verifJobID <= 0 {
+				return
+			}
+			status := db.VerificationJobCompleted
+			reason := ""
+			if ctx.Err() != nil {
+				status = db.VerificationJobStopped
+				reason = "verification stopped"
+				if cause := context.Cause(ctx); cause != nil && cause != context.Canceled {
+					reason += ": " + cause.Error()
+				}
+			} else if verifCtx != nil && errors.Is(verifCtx.Err(), context.DeadlineExceeded) {
+				status = db.VerificationJobStopped
+				reason = "verification timed out"
+			} else if !s.settingFindingVerificationEnabled() {
+				status = db.VerificationJobFailed
+				reason = "finding verification is disabled"
+			} else if finishStatus != "completed" {
+				status = db.VerificationJobFailed
+				reason = finishReason
+				if reason == "" {
+					reason = "verifier turn failed"
+				}
+			}
+			if verifFinalStatus != "" && ctx.Err() == nil {
+				status = verifFinalStatus
+				reason = verifFinalReason
+			}
+			usage := verifAcc.snapshot()
+			usage.DurationMS = time.Since(verifStarted).Milliseconds()
+			usage.BudgetAccounted = verifBudgetGuard
+			if err := s.m.pg.FinishFindingVerification(context.Background(), verifJobID, status, reason, usage); err != nil {
+				log.Printf("[verifier %d] finish: %v", verifJobID, err)
+			} else if status == db.VerificationJobCompleted {
+				if v, err := s.m.pg.FindingVerificationByID(context.Background(), verifJobID); err == nil && v != nil && v.Status == db.VerificationJobCompleted && v.Verdict == db.VerificationVerified {
+					s.triggerReporterForVerifiedFinding(v)
+				}
+			}
+		}()
+		if !s.settingFindingVerificationEnabled() {
+			if v, _ := s.m.pg.FindingVerificationForConversation(context.Background(), c.ID); v != nil && (v.Status == db.VerificationJobQueued || v.Status == db.VerificationJobRunning) {
+				verifJobID = v.ID
+			}
+			verifFinalStatus, verifFinalReason = db.VerificationJobFailed, "finding verification is disabled"
+			return
+		}
+		v, err := s.m.pg.FindingVerificationForConversation(context.Background(), c.ID)
+		if err != nil || v == nil {
+			log.Printf("[conv %d] load verification: %v", c.ID, err)
+			return
+		}
+		if v.Status == db.VerificationJobQueued {
+			started, err := s.m.pg.StartFindingVerification(context.Background(), v.ID)
+			if err != nil {
+				verifJobID = v.ID
+				verifFinalStatus, verifFinalReason = db.VerificationJobFailed, err.Error()
+				return
+			}
+			if !started {
+				v, err = s.m.pg.FindingVerificationByID(context.Background(), v.ID)
+				if err != nil || v == nil || v.Status != db.VerificationJobRunning {
+					return
+				}
+			} else {
+				v.Status = db.VerificationJobRunning
+			}
+		}
+		if v.Status != db.VerificationJobRunning {
+			return
+		}
+		verif = v
+		verifJobID = v.ID
+		if v.TaskID == nil || *v.TaskID <= 0 {
+			verifFinalStatus, verifFinalReason = db.VerificationJobFailed, "verification task missing"
+			return
+		}
+		// Verification always charges its own source task; never trust a caller override.
+		sourceTaskID = *v.TaskID
+		if err := s.verifierAgentReady(); err != nil {
+			verifFinalStatus, verifFinalReason = db.VerificationJobFailed, err.Error()
+			return
+		}
+		if _, _, _, err := s.verifierRuntime(*v.TaskID); err != nil {
+			verifFinalStatus, verifFinalReason = db.VerificationJobFailed, err.Error()
+			return
+		}
+	}
 	if ctx.Err() != nil {
 		return
 	}
 	// precedence: the conversation agent's own binding → this conversation's pin → global.
 	ca := s.resolveChatAgent(c)
 	if ca == nil {
+		if isVerifier && verifJobID > 0 {
+			verifFinalStatus, verifFinalReason = db.VerificationJobFailed, s.chatUnavailableReason()
+			return
+		}
 		finishReason = s.chatUnavailableReason()
 		return
 	}
-	// When a triggered agent (such as reporter) runs for a single bounty task,
-	// enforce the task/campaign hard LLM budget guard on its provider. Pentest,
-	// redteam, and standalone chat sessions keep the original provider untouched.
+	budgetWrapped := false
+	// When a triggered agent (such as reporter/verifier) runs for a single bounty
+	// task, enforce the task/campaign hard LLM budget guard on its provider.
+	// Pentest, redteam, and standalone chat sessions keep the original provider untouched.
 	if sourceTaskID > 0 && s.m != nil && s.m.pg != nil {
 		if pt, ptErr := s.m.pg.GetTask(sourceTaskID); ptErr == nil && pt != nil && pt.EngagementMode == db.EngagementModeBounty {
-			// Mark the source task busy while a triggered conversation (e.g. reporter)
-			// is running so stagnation can never stop it mid-LLM call.
+			// Mark the source task busy while a triggered conversation is running
+			// so stagnation can never stop it mid-LLM call.
 			if s.engine != nil {
 				sid := strconv.FormatInt(sourceTaskID, 10)
 				s.engine.BeginLLMCall(sid)
@@ -648,7 +774,25 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 						}
 					},
 				})
+				if _, ok := guarded.(*agent.BudgetGuardProvider); ok {
+					budgetWrapped = true
+				}
 				ca = ca.WithProvider(guarded)
+			}
+		}
+	}
+	if isVerifier {
+		verifBudgetGuard = budgetWrapped
+	} else if sourceTaskID > 0 && s.m != nil && s.m.pg != nil {
+		if pt, ptErr := s.m.pg.GetTask(sourceTaskID); ptErr == nil && pt != nil && pt.EngagementMode == db.EngagementModeBounty {
+			if err := s.applyTriggeredBountyRuntime(&ctx, &ca, c, pt); err != nil {
+				finishReason = err.Error()
+				if ctx.Err() == nil {
+					_, _ = s.m.pg.AppendConvActivity(c.ID, db.Activity{Worker: c.AgentKey, Kind: "text", IsError: true,
+						Summary: transcriptErrorSummary("", err.Error()), Detail: err.Error()})
+				}
+				_ = s.m.pg.TouchConversation(c.ID)
+				return
 			}
 		}
 	}
@@ -660,18 +804,90 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 		webSearch = a.WebSearch
 	}
 	sessionID := s.convBusyKey(c.ID) // "conv-<id>" transcript session
+	if isVerifier {
+		if verifFinalStatus != "" {
+			return
+		}
+		proxyURL, caCert, g, err := s.verifierRuntime(*verif.TaskID)
+		if err != nil {
+			verifFinalStatus, verifFinalReason = db.VerificationJobFailed, err.Error()
+			return
+		}
+		pt, err := pg.GetTask(*verif.TaskID)
+		if err != nil || pt == nil {
+			verifFinalStatus, verifFinalReason = db.VerificationJobFailed, "verification task not found"
+			return
+		}
+		verifExploration = pt.ExplorationID
+		ca = ca.CloneForRun(agent.ChatRunOptions{
+			ProxyAddr: proxyURL, CACert: caCert, Guard: g,
+			AllowedTools:      verifierAllowedTools,
+			DisableTranscript: true,
+		})
+		if ca == nil {
+			verifFinalStatus, verifFinalReason = db.VerificationJobFailed, "verification LLM unavailable"
+			return
+		}
+		ctx = agent.WithRunInfo(ctx, agent.RunInfo{
+			TaskID: *verif.TaskID, ExplorationID: pt.ExplorationID,
+			EngagementMode: db.EngagementModeBounty, SessionID: sessionID,
+		})
+		if maxTurns <= 0 || maxTurns > verifierMaxTurns {
+			maxTurns = verifierMaxTurns
+		}
+		if maxDuration <= 0 || maxDuration > verifierMaxDuration {
+			maxDuration = verifierMaxDuration
+		}
+		if view, err := pg.GetTaskCampaignStateView(*verif.TaskID); err == nil && view != nil && view.Usage != nil {
+			for _, rem := range []*int64{view.Usage.Task.TimeRemainingSeconds, view.Usage.Campaign.TimeRemainingSeconds} {
+				if rem == nil {
+					continue
+				}
+				remDur := time.Duration(*rem) * time.Second
+				if remDur <= 0 {
+					verifFinalStatus, verifFinalReason = db.VerificationJobFailed, "verification time budget exhausted"
+					return
+				}
+				if remDur < maxDuration {
+					maxDuration = remDur
+				}
+			}
+		}
+		webSearch = false
+	}
 	emit := func(rec db.Activity) {
+		if isVerifier {
+			verifAcc.observe(rec)
+			if rec.Kind == "tool_use" && egressLikeTool(rec.Tool) {
+				_ = pg.InsertToolUsage(&db.ToolUsage{
+					ToolKey: rec.Tool, AgentKey: db.FindingVerifierAgentKey,
+					TaskID: *verif.TaskID, ExplorationID: verifExploration, SessionID: sessionID,
+				})
+			}
+			rec.Summary = db.SanitizeVerificationText(rec.Summary, 500)
+			rec.Detail = db.SanitizeVerificationMultiline(rec.Detail, 16000)
+		}
 		if _, err := pg.AppendConvActivity(c.ID, rec); err != nil {
 			log.Printf("[conv %d] append activity failed: %v", c.ID, err)
 		}
 	}
+	chatCtx := ctx
+	var runCancel context.CancelFunc
+	if isVerifier {
+		chatCtx, runCancel = context.WithTimeout(ctx, maxDuration)
+		verifCtx = chatCtx
+	}
 	// On a manual stop ctx is cancelled; Chat already emits a clean "已手动停止"
 	// step, so skip the raw-error entry — only surface genuine failures.
-	if _, err := ca.Chat(ctx, c.AgentKey, sessionID, msg, maxTurns, maxDuration, webSearch, emit); err != nil {
-		finishReason = err.Error()
+	_, chatErr := ca.Chat(chatCtx, c.AgentKey, sessionID, msg, maxTurns, maxDuration, webSearch, emit)
+	if runCancel != nil {
+		runCancel()
+	}
+	if chatErr != nil {
+		finishReason = chatErr.Error()
 		if ctx.Err() == nil {
 			_, _ = pg.AppendConvActivity(c.ID, db.Activity{Worker: c.AgentKey, Kind: "text", IsError: true,
-				Summary: transcriptErrorSummary("", err.Error()), Detail: err.Error()})
+				Summary: transcriptErrorSummary("", chatErr.Error()), Detail: chatErr.Error()})
 		}
 	} else {
 		finishStatus, finishReason = "completed", ""
@@ -718,10 +934,16 @@ func (s *Server) StartTriggeredRun(agentKey, title, message string, taskID int64
 	if s.m.pg == nil || s.chatAgentRef() == nil {
 		return
 	}
+	isBounty := false
+	if taskID > 0 {
+		if pt, err := s.m.pg.GetTask(taskID); err == nil && pt != nil && pt.EngagementMode == db.EngagementModeBounty {
+			isBounty = true
+		}
+	}
 	cfg := s.readTriggerBehavior(agentKey) // DB read BEFORE the lock (never under queueMu)
 	s.queueMu.Lock()
 	s.triggerCfg[agentKey] = cfg
-	s.triggerQ[agentKey] = append(s.triggerQ[agentKey], triggeredRun{agentKey: agentKey, title: title, message: message, taskID: taskID, taskDesc: taskDesc, taskGoal: taskGoal, mergeable: mergeable})
+	s.triggerQ[agentKey] = append(s.triggerQ[agentKey], triggeredRun{agentKey: agentKey, title: title, message: message, taskID: taskID, taskDesc: taskDesc, taskGoal: taskGoal, mergeable: mergeable, bounty: isBounty})
 	s.pumpLocked(agentKey)
 	s.queueMu.Unlock()
 }
@@ -780,8 +1002,28 @@ func (s *Server) nextTriggerRun(agentKey string, cfg triggerBehavior) triggeredR
 		return q[0]
 	}
 	if cfg.mergeMode == "all" {
-		s.triggerQ[agentKey] = q[:0:0]
-		return mergeAllRuns(q)
+		head := q[0]
+		if len(q) == 1 {
+			s.triggerQ[agentKey] = nil
+			return head
+		}
+		// Never merge across task engagement modes, and keep bounty campaign runs
+		// bound to a single source task so the pinned egress proxy/guard and budget
+		// accounting always apply.
+		group := []triggeredRun{head}
+		rest := q[:0:0]
+		for _, it := range q[1:] {
+			if it.bounty == head.bounty && (!head.bounty || it.taskID == head.taskID) {
+				group = append(group, it)
+			} else {
+				rest = append(rest, it)
+			}
+		}
+		s.triggerQ[agentKey] = rest
+		if head.bounty {
+			return mergeTriggeredRuns(group)
+		}
+		return mergeAllRuns(group)
 	}
 	// by_task: head + same-task mergeable fires.
 	head := q[0]

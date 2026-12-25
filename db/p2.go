@@ -765,12 +765,19 @@ func RecordFindingFingerprintTx(ctx context.Context, tx *sql.Tx, findingID, task
  program_id=$9, campaign_id=$10,
  duplicate_of_id=COALESCE($11, duplicate_of_id),
  possible_duplicate_of_id=CASE WHEN $11::bigint IS NOT NULL THEN NULL ELSE COALESCE($12, possible_duplicate_of_id) END,
+ verification_status=CASE WHEN $11::bigint IS NOT NULL THEN 'duplicate' ELSE verification_status END,
+ report_final=CASE WHEN $11::bigint IS NOT NULL THEN false ELSE report_final END,
  known_issue=$14,
  status=CASE WHEN $13 <> '' THEN $13 ELSE status END
  WHERE id=$1`,
 		findingID, identity.Fingerprint, identity.Class, identity.Asset, identity.Endpoint, identity.Parameter,
 		identity.RootCause, identity.Strength, programID.Int64, campaignID, res.DuplicateOfID, res.PossibleDuplicateOfID, statusVal, res.KnownIssue); err != nil {
 		return nil, err
+	}
+	if res.DuplicateOfID == nil {
+		if err := enqueueAutoVerificationTx(ctx, tx, findingID); err != nil {
+			return nil, err
+		}
 	}
 
 	// Program memory ingestion (same program only, sanitized untrusted summary).

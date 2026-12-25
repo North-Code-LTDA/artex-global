@@ -46,6 +46,9 @@ type DBFinding struct {
 	KnownIssue            string
 	ProgramID             *int64
 	CampaignID            *int64
+	VerificationStatus    string
+	VerifiedAt            *time.Time
+	ReportFinal           bool
 }
 
 // Finding triage states (findings.status).
@@ -119,7 +122,8 @@ const findingSelectCols = `f.id, f.task_id, f.node_id, f.vulnclass, COALESCE(f.n
 	       COALESCE(t.description, '') AS task_description, f.evidence_version, f.report_evidence_version,
  (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id),
  COALESCE(f.fingerprint, ''), COALESCE(f.fp_strength, ''), COALESCE(f.fp_endpoint, ''), COALESCE(f.fp_param, ''), COALESCE(f.fp_root_cause, ''),
- f.duplicate_of_id, f.possible_duplicate_of_id, COALESCE(f.known_issue, ''), f.program_id, f.campaign_id`
+ f.duplicate_of_id, f.possible_duplicate_of_id, COALESCE(f.known_issue, ''), f.program_id, f.campaign_id,
+ COALESCE(f.verification_status, 'unverified'), f.verified_at, COALESCE(f.report_final, false)`
 
 // scanFindings materializes rows selected via findingSelectCols.
 func scanFindings(rows interface {
@@ -133,7 +137,8 @@ func scanFindings(rows interface {
 		var aidsJSON string
 		if err := rows.Scan(&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt, &f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount,
-			&f.Fingerprint, &f.FingerprintStrength, &f.FPEndpoint, &f.FPParameter, &f.FPRootCause, &f.DuplicateOfID, &f.PossibleDuplicateOfID, &f.KnownIssue, &f.ProgramID, &f.CampaignID); err != nil {
+			&f.Fingerprint, &f.FingerprintStrength, &f.FPEndpoint, &f.FPParameter, &f.FPRootCause, &f.DuplicateOfID, &f.PossibleDuplicateOfID, &f.KnownIssue, &f.ProgramID, &f.CampaignID,
+			&f.VerificationStatus, &f.VerifiedAt, &f.ReportFinal); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(aidsJSON), &f.AssetIDs)
@@ -528,6 +533,7 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, 
 			&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt,
 			&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount,
 			&f.Fingerprint, &f.FingerprintStrength, &f.FPEndpoint, &f.FPParameter, &f.FPRootCause, &f.DuplicateOfID, &f.PossibleDuplicateOfID, &f.KnownIssue, &f.ProgramID, &f.CampaignID,
+			&f.VerificationStatus, &f.VerifiedAt, &f.ReportFinal,
 			&f.Report); err != nil {
 			return nil, err
 		}
@@ -658,6 +664,7 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt,
 		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount,
 		&f.Fingerprint, &f.FingerprintStrength, &f.FPEndpoint, &f.FPParameter, &f.FPRootCause, &f.DuplicateOfID, &f.PossibleDuplicateOfID, &f.KnownIssue, &f.ProgramID, &f.CampaignID,
+		&f.VerificationStatus, &f.VerifiedAt, &f.ReportFinal,
 		&f.Report)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -786,6 +793,9 @@ type FindingMeta struct {
 	KnownIssue            string
 	ProgramID             *int64
 	CampaignID            *int64
+	VerificationStatus    string
+	VerifiedAt            *time.Time
+	ReportFinal           bool
 }
 
 // FindingMetaByNodeID maps a task's finding node ids to their standalone-row
@@ -805,7 +815,8 @@ func (d *DB) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
 	}
 	rows, err := d.Query(`SELECT node_id, id, COALESCE(status,'pending'), asset_ids, (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=findings.id),
  COALESCE(fingerprint,''), COALESCE(fp_strength,''), COALESCE(fp_endpoint,''), COALESCE(fp_param,''), COALESCE(fp_root_cause,''),
- duplicate_of_id, possible_duplicate_of_id, COALESCE(known_issue,''), program_id, campaign_id FROM findings
+ duplicate_of_id, possible_duplicate_of_id, COALESCE(known_issue,''), program_id, campaign_id,
+ COALESCE(verification_status,'unverified'), verified_at, COALESCE(report_final,false) FROM findings
 		WHERE task_id=$1 AND node_id IS NOT NULL`, taskID)
 	if err != nil {
 		return out, err
@@ -816,7 +827,8 @@ func (d *DB) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
 		var m FindingMeta
 		var aidsJSON string
 		if err := rows.Scan(&nid, &m.ID, &m.Status, &aidsJSON, &m.TrafficCount,
-			&m.Fingerprint, &m.FingerprintStrength, &m.FPEndpoint, &m.FPParameter, &m.FPRootCause, &m.DuplicateOfID, &m.PossibleDuplicateOfID, &m.KnownIssue, &m.ProgramID, &m.CampaignID); err != nil {
+			&m.Fingerprint, &m.FingerprintStrength, &m.FPEndpoint, &m.FPParameter, &m.FPRootCause, &m.DuplicateOfID, &m.PossibleDuplicateOfID, &m.KnownIssue, &m.ProgramID, &m.CampaignID,
+			&m.VerificationStatus, &m.VerifiedAt, &m.ReportFinal); err != nil {
 			return out, err
 		}
 		_ = json.Unmarshal([]byte(aidsJSON), &m.AssetIDs)

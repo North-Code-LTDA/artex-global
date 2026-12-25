@@ -707,6 +707,29 @@ export const api = {
     post<{ retest: FindingRetest; created: boolean }>(`/exploration/findings/${encodeURIComponent(id)}/retests`, {
       notes,
     }),
+  findingVerifications: (id: string | number) =>
+    get<import("./types").FindingVerificationState>(
+      `/exploration/findings/${encodeURIComponent(String(id))}/verifications`,
+    ),
+  requestFindingVerification: (id: string | number, kind: "manual" | "retry" = "manual") =>
+    post<{ verification: import("./types").FindingVerification; created: boolean }>(
+      `/exploration/findings/${encodeURIComponent(String(id))}/verifications`,
+      { kind },
+    ),
+  manualFindingVerificationDecision: (
+    id: string | number,
+    body: {
+      verdict: string;
+      summary: string;
+      rationale: string;
+      severity_verdict?: string;
+      duplicate_of_id?: number;
+    },
+  ) =>
+    post<{ verification: import("./types").FindingVerification; manual_decision: boolean }>(
+      `/exploration/findings/${encodeURIComponent(String(id))}/verifications/decision`,
+      body,
+    ),
   deepenFinding: (id: string, description: string) =>
     post<FindingDeepenResponse>(`/exploration/findings/${id}/deepen`, { description }),
   intents: (task?: string) => get<TaskNode[]>(`/exploration/intents${tq(task)}`).then(arr),

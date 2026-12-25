@@ -265,6 +265,9 @@ func (s *Server) createFindingSubmission(w http.ResponseWriter, r *http.Request)
 	if !decodeCampaignJSON(w, r, &req) {
 		return
 	}
+	if !s.submissionVerificationGate(w, fid, req.Status) {
+		return
+	}
 	out, err := pg.CreateSubmission(r.Context(), &db.Submission{
 		FindingID: fid, Platform: req.Platform, ExternalID: req.ExternalID, ExternalURL: req.ExternalURL,
 		Status: req.Status, Severity: req.Severity, Amount: req.Amount, Currency: req.Currency, Feedback: req.Feedback,
@@ -300,6 +303,20 @@ func (s *Server) updateSubmission(w http.ResponseWriter, r *http.Request) {
 	}
 	if !decodeCampaignJSON(w, r, &req) {
 		return
+	}
+	if req.Status == "ready" || req.Status == "submitted" {
+		sub, err := pg.GetSubmission(r.Context(), id)
+		if err != nil {
+			writeCampaignDBErr(w, err)
+			return
+		}
+		if sub == nil {
+			writeErr(w, 404, "submission not found")
+			return
+		}
+		if !s.submissionVerificationGate(w, sub.FindingID, req.Status) {
+			return
+		}
 	}
 	out, err := pg.UpdateSubmission(r.Context(), id, &db.Submission{
 		Platform: req.Platform, ExternalID: req.ExternalID, ExternalURL: req.ExternalURL,

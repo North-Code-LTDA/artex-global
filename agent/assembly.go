@@ -7,6 +7,7 @@ import (
 	"log"
 	"runtime/debug"
 
+	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -65,6 +66,13 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 	// (e.g. goal_met in continuous bounty mode).
 	if mode := RunInfoFrom(ctx).EngagementMode; mode != "" {
 		out = filterModeDisallowedTools(mode, out)
+		if ResolvePromptMode(mode) == db.EngagementModeBounty && !bountyAllowsNonProxyTools() {
+			def.Deferred = filterNonProxyNames(def.Deferred)
+			def.GlobalNames = filterNonProxyNames(def.GlobalNames)
+			if def.Unlock != nil {
+				def.Unlock = actool.NewUnlockSet(def.GlobalNames...)
+			}
+		}
 	}
 	out, def.FindingGuidance = findingWorkflowTools(agentKey, out)
 	// Register lowercase/snake_case aliases for the CamelCase built-ins (Bash →
@@ -76,6 +84,22 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 		out[i] = guardPanic(t)
 	}
 	return out, def, cleanup
+}
+
+// filterNonProxyNames removes non-proxied network tool names (MCP/browser/web
+// search) from deferred/global prompt listings in bounty mode unless explicitly
+// opted in (P1.2 gate).
+func filterNonProxyNames(in []string) []string {
+	if len(in) == 0 {
+		return in
+	}
+	out := make([]string, 0, len(in))
+	for _, n := range in {
+		if !isNonProxyNetworkTool(n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // guardPanic turns a panicking tool handler into an ordinary tool error. The

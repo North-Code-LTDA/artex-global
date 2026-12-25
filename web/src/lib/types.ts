@@ -522,6 +522,9 @@ export interface Finding {
   known_issue?: string;
   program_id?: number;
   campaign_id?: number;
+  verification_status?: VerificationStatus | string;
+  verified_at?: string;
+  report_final?: boolean;
   ts: string;
 }
 
@@ -563,6 +566,79 @@ export interface Submission {
 }
 
 // FindingsPage 是发现列表的服务端分页响应。
+export type VerificationStatus =
+  | "unverified"
+  | "queued"
+  | "verifying"
+  | "verified"
+  | "needs_evidence"
+  | "rejected"
+  | "duplicate"
+  | "error";
+
+export type VerificationJobStatus = "queued" | "running" | "completed" | "failed" | "stopped";
+export type VerificationVerdict = "" | "verified" | "needs_evidence" | "rejected" | "duplicate";
+
+export interface VerificationChecks {
+  scope_ok: boolean;
+  reproducible: boolean;
+  evidence_ok: boolean;
+  impact_ok: boolean;
+  severity_ok: boolean;
+  duplicate_checked: boolean;
+  pii_checked: boolean;
+  notes?: string;
+}
+
+export interface VerificationUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  llm_calls?: number;
+  tool_calls?: number;
+  network_tool_calls?: number;
+  duration_ms?: number;
+  budget_accounted?: boolean;
+  manual_decision?: boolean;
+  requests_estimated?: number;
+}
+
+export interface FindingVerification {
+  id: number;
+  finding_id: number;
+  task_id?: number;
+  program_id?: number;
+  campaign_id?: number;
+  conversation_id?: number;
+  kind: string;
+  status: VerificationJobStatus;
+  verdict: VerificationVerdict;
+  summary: string;
+  rationale: string;
+  evidence: string;
+  checks: VerificationChecks;
+  severity_verdict?: string;
+  duplicate_of_id?: number;
+  pii_secrets: string[];
+  usage: VerificationUsage;
+  agent_key: string;
+  error?: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export interface FindingVerificationState {
+  enabled: boolean;
+  finding_id: number;
+  verification_status: VerificationStatus | string;
+  verified_at?: string;
+  report_final: boolean;
+  report_is_draft: boolean;
+  latest?: FindingVerification;
+  history: FindingVerification[];
+  verification_checks: string[];
+}
+
 export interface FindingsPage {
   items: Finding[];
   total: number;
@@ -1002,6 +1078,8 @@ export interface Settings {
   egress_kill_switch?: boolean;
   egress_proxy_active?: boolean;
   export_dir?: string;
+  finding_verification_enabled?: boolean;
+  bounty_nonproxy_tools_enabled?: boolean;
   // 사용자 대면 출력 언어(en/ko/zh/es/ja). 에이전트가 생성하는 리포트·요약·대화 응답이
   // 이 언어를 따른다. 설정 화면의 "표시 언어" 선택기가 UI 언어와 함께 이 값도 저장한다.
   output_language?: string;

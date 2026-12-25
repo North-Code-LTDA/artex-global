@@ -31,10 +31,12 @@ type ChatAgent struct {
 	proxyAddr      string
 	proxyCACert    string
 	webSearch      WebSearchOpts
-	guard          *guard.Guard // optional; nil disables intercept hooks for chat
-	nonStreamingFn func() bool  // resolver: use non-streaming (Complete) path? (nil = streaming)
-	noaEnabledFn   func() bool  // resolver: use experimental noa compaction? (nil = off)
-	maxTokensFn    func() int   // resolver: per-reply output cap (nil/0 = send no cap)
+	guard          *guard.Guard    // optional; nil disables intercept hooks for chat
+	nonStreamingFn func() bool     // resolver: use non-streaming (Complete) path? (nil = streaming)
+	noaEnabledFn   func() bool     // resolver: use experimental noa compaction? (nil = off)
+	maxTokensFn    func() int      // resolver: per-reply output cap (nil/0 = send no cap)
+	allowedTools   map[string]bool // optional strict tool allowlist (e.g. verifier clean run)
+	noTranscript   bool            // do not persist raw transcript (verifier clean run)
 }
 
 func NewChatAgent(prov llm.Provider, model, workDir string, tx *transcript.Store, window int) *ChatAgent {
@@ -94,6 +96,38 @@ func (c *ChatAgent) SetWebSearch(o WebSearchOpts) { c.webSearch = o }
 // agent. Must be called before Chat; safe to call multiple times.
 func (c *ChatAgent) SetGuard(g *guard.Guard) { c.guard = g }
 
+// ChatRunOptions controls a per-run clone of a shared ChatAgent: pinned
+// egress proxy/CA, strict guard, optional strict tool allowlist and an
+// optional tool decorator (used for verifier tool usage metering).
+type ChatRunOptions struct {
+	ProxyAddr         string
+	CACert            string
+	Guard             *guard.Guard
+	AllowedTools      []string
+	DisableTranscript bool
+}
+
+// CloneForRun returns a shallow copy with per-run settings. Used for
+// independent verifier sessions without mutating the shared chat agent.
+func (c *ChatAgent) CloneForRun(opts ChatRunOptions) *ChatAgent {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	cp.proxyAddr, cp.proxyCACert = opts.ProxyAddr, opts.CACert
+	cp.guard = opts.Guard
+	cp.noTranscript = opts.DisableTranscript
+	if len(opts.AllowedTools) > 0 {
+		cp.allowedTools = map[string]bool{}
+		for _, name := range opts.AllowedTools {
+			cp.allowedTools[name] = true
+		}
+	} else {
+		cp.allowedTools = nil
+	}
+	return &cp
+}
+
 // chatWorkDirSpec returns a working-directory notice appended to every chat
 // agent's system prompt. Mirrors artifactSpec but without pentest-specific
 // wording ("payload", "抓响应体") that would be odd in a general assistant.
@@ -139,10 +173,29 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	// visible skills/MCP and lets the DB tools table filter/override. DefaultTools
 	// have no tools-table rows, so they always pass through.
 	base := actool.DefaultTools()
-	ctx = WithRunInfo(ctx, RunInfo{SessionID: sessionID})
+	ri := RunInfoFrom(ctx)
+	ri.SessionID = sessionID
+	ctx = WithRunInfo(ctx, ri)
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()
+	if len(c.allowedTools) > 0 {
+		filtered := make([]actool.CoreTool, 0, len(tools))
+		for _, t := range tools {
+			if c.allowedTools[t.Name()] {
+				filtered = append(filtered, t)
+			}
+		}
+		tools = filtered
+		def = DeferredInfo{}
+	}
 
+	strictTools := len(c.allowedTools) > 0
+	enableWebFetch := !strictTools || c.allowedTools["WebFetch"]
+	enableWebSearch := ws.Enabled && (!strictTools || c.allowedTools["web_search"] || c.allowedTools["websearch"])
+	var todos *actool.TodoStore
+	if !strictTools {
+		todos = actool.NewTodoStore()
+	}
 	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
 	opts := agentcore.Options{
 		Provider:        c.prov,
@@ -152,25 +205,26 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
-		EnableWebFetch:  true, // 走记录代理留痕；载入代理 CA 验证 MITM 重签的 HTTPS 证书
+		EnableWebFetch:  enableWebFetch, // 走记录代理留痕；载入代理 CA 验证 MITM 重签的 HTTPS 证书
 		WebFetchProxy:   c.proxyAddr,
 		WebFetchCACert:  c.proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
 		// WebSearchProxy 是独立出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
-		EnableWebSearch:       ws.Enabled,
-		WebSearchBackend:      ws.Backend,
-		BraveSearchAPIKey:     ws.BraveKey,
-		TavilySearchAPIKey:    ws.TavilyKey,
-		DeepSeekSearchBaseURL: ws.DeepSeekBaseURL,
-		DeepSeekSearchAPIKey:  ws.DeepSeekAPIKey,
-		DeepSeekSearchModel:   ws.DeepSeekModel,
-		WebSearchProxy:        ws.Proxy,
-		BashEnv:               proxyEnv(c.proxyAddr, c.proxyCACert), // Bash 子命令默认走代理+信任 CA
-		WorkingDir:            sessionWorkDir,
-		MaxTurns:              maxTurns,
-		MaxDuration:           maxDuration,
-		Compaction:            compactionConfig(c.window),
-		Todos:                 actool.NewTodoStore(),
+		EnableWebSearch:        enableWebSearch,
+		WebSearchBackend:       ws.Backend,
+		BraveSearchAPIKey:      ws.BraveKey,
+		TavilySearchAPIKey:     ws.TavilyKey,
+		DeepSeekSearchBaseURL:  ws.DeepSeekBaseURL,
+		DeepSeekSearchAPIKey:   ws.DeepSeekAPIKey,
+		DeepSeekSearchModel:    ws.DeepSeekModel,
+		WebSearchProxy:         ws.Proxy,
+		BashEnv:                proxyEnv(c.proxyAddr, c.proxyCACert), // Bash 子命令默认走代理+信任 CA
+		WorkingDir:             sessionWorkDir,
+		MaxTurns:               maxTurns,
+		MaxDuration:            maxDuration,
+		Compaction:             compactionConfig(c.window),
+		Todos:                  todos,
+		DisableBackgroundTasks: strictTools,
 		// large tool output spills to cmd-output/ under the session dir.
 		// 截断上限用 SDK 默认(tool.Capture 的 30000 字符)。
 		ToolOutputDir: filepath.Join(sessionWorkDir, "cmd-output"),
@@ -183,7 +237,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	if c.guard != nil {
 		opts.Hooks = c.guard.Hooks()
 	}
-	if c.tx != nil { // persist raw human↔AI conversation; one accumulating file per thread
+	if c.tx != nil && !c.noTranscript { // persist raw human↔AI conversation; one accumulating file per thread
 		opts.Transcript = c.tx
 		opts.SessionID = sessionID
 	}
@@ -194,7 +248,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	defer s.Close()
 	// reload prior conversation so the agent has context across turns (each Chat is
 	// a fresh session). First turn: no file yet → Resume loads nothing and proceeds.
-	if c.tx != nil {
+	if c.tx != nil && !c.noTranscript {
 		_ = s.Resume(sessionID)
 	}
 	// re-unlock skill-gated MCPs from prior Skill() calls in the reloaded history so

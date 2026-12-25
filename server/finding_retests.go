@@ -144,7 +144,11 @@ func (s *Server) startFindingRetest(w http.ResponseWriter, r *http.Request) {
 		s.chatMu.Lock()
 		s.chatBusy[busyKey] = true
 		s.chatMu.Unlock()
-		s.runConversation(conv, retest.InitialMessage(), busyKey)
+		sourceTaskID := int64(0)
+		if f.TaskID != nil {
+			sourceTaskID = *f.TaskID
+		}
+		s.runConversationForTask(conv, retest.InitialMessage(), busyKey, sourceTaskID)
 	}
 	code := http.StatusOK
 	if created {

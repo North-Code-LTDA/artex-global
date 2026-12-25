@@ -317,25 +317,28 @@ type FindingDTO struct {
 	ReportStale           bool                       `json:"report_stale"`
 	TrafficBindings       []db.FindingTrafficBinding `json:"traffic_bindings,omitempty"`
 
-	ID                    string `json:"id"`
-	FindingID             string `json:"finding_id,omitempty"` // standalone findings-table id — the handle for status updates
-	Fingerprint           string `json:"fingerprint,omitempty"`
-	FingerprintStrength   string `json:"fingerprint_strength,omitempty"`
-	FPEndpoint            string `json:"fp_endpoint,omitempty"`
-	FPParameter           string `json:"fp_param,omitempty"`
-	FPRootCause           string `json:"fp_root_cause,omitempty"`
-	DuplicateOfID         *int64 `json:"duplicate_of_id,omitempty"`
-	PossibleDuplicateOfID *int64 `json:"possible_duplicate_of_id,omitempty"`
-	KnownIssue            string `json:"known_issue,omitempty"`
-	ProgramID             *int64 `json:"program_id,omitempty"`
-	CampaignID            *int64 `json:"campaign_id,omitempty"`
-	VulnClass             string `json:"vulnclass"`
-	Name                  string `json:"name,omitempty"` // 漏洞名称;为空时前端回退展示 vulnclass
-	Severity              string `json:"severity"`       // critical | high | medium | low
-	Status                string `json:"status"`         // pending | in_progress | confirmed | resolved | fixed | false_positive | ignored | duplicate | risk_accepted
-	Summary               string `json:"summary"`
-	Evidence              string `json:"evidence"`
-	Report                string `json:"report,omitempty"` // 详细报告(Markdown);仅详情接口返回,列表为空
+	ID                    string     `json:"id"`
+	FindingID             string     `json:"finding_id,omitempty"` // standalone findings-table id — the handle for status updates
+	Fingerprint           string     `json:"fingerprint,omitempty"`
+	FingerprintStrength   string     `json:"fingerprint_strength,omitempty"`
+	FPEndpoint            string     `json:"fp_endpoint,omitempty"`
+	FPParameter           string     `json:"fp_param,omitempty"`
+	FPRootCause           string     `json:"fp_root_cause,omitempty"`
+	DuplicateOfID         *int64     `json:"duplicate_of_id,omitempty"`
+	PossibleDuplicateOfID *int64     `json:"possible_duplicate_of_id,omitempty"`
+	KnownIssue            string     `json:"known_issue,omitempty"`
+	ProgramID             *int64     `json:"program_id,omitempty"`
+	CampaignID            *int64     `json:"campaign_id,omitempty"`
+	VerificationStatus    string     `json:"verification_status,omitempty"`
+	VerifiedAt            *time.Time `json:"verified_at,omitempty"`
+	ReportFinal           bool       `json:"report_final"`
+	VulnClass             string     `json:"vulnclass"`
+	Name                  string     `json:"name,omitempty"` // 漏洞名称;为空时前端回退展示 vulnclass
+	Severity              string     `json:"severity"`       // critical | high | medium | low
+	Status                string     `json:"status"`         // pending | in_progress | confirmed | resolved | fixed | false_positive | ignored | duplicate | risk_accepted
+	Summary               string     `json:"summary"`
+	Evidence              string     `json:"evidence"`
+	Report                string     `json:"report,omitempty"` // 详细报告(Markdown);仅详情接口返回,列表为空
 
 	IntentID        string            `json:"intent_id,omitempty"`
 	ParamID         string            `json:"param_id,omitempty"`
@@ -446,6 +449,9 @@ func findingDTOsForOwner(taskID, description string, in []*db.Node, meta map[int
 			d.KnownIssue = m.KnownIssue
 			d.ProgramID = m.ProgramID
 			d.CampaignID = m.CampaignID
+			d.VerificationStatus = m.VerificationStatus
+			d.VerifiedAt = m.VerifiedAt
+			d.ReportFinal = m.ReportFinal
 		}
 		out = append(out, d)
 	}
@@ -494,6 +500,9 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 		KnownIssue:            f.KnownIssue,
 		ProgramID:             f.ProgramID,
 		CampaignID:            f.CampaignID,
+		VerificationStatus:    f.VerificationStatus,
+		VerifiedAt:            f.VerifiedAt,
+		ReportFinal:           f.ReportFinal,
 	}
 	d.Assets = findingAssetDTOs(f.AssetIDs, assets)
 	if f.TaskID != nil {
