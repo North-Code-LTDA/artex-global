@@ -1649,6 +1649,18 @@ ALTER TABLE findings ADD COLUMN IF NOT EXISTS verification_status TEXT NOT NULL 
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_final BOOLEAN NOT NULL DEFAULT false;
 
+-- One-time legacy backfill: existing reports predate independent verification and
+-- remain final under the default-off feature flag. Enabling verification later
+-- normalizes campaign findings via SyncFindingReportFinal.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM settings WHERE key='p3_report_final_backfill_v1') THEN
+        UPDATE findings SET report_final = (COALESCE(report,'') <> '')
+        WHERE report_final IS DISTINCT FROM (COALESCE(report,'') <> '');
+        INSERT INTO settings(key,value) VALUES ('p3_report_final_backfill_v1','true') ON CONFLICT (key) DO NOTHING;
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS finding_verifications (
     id             BIGSERIAL PRIMARY KEY,
     finding_id     BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
@@ -1683,7 +1695,7 @@ CREATE OR REPLACE FUNCTION stop_deleted_conversation_verification() RETURNS trig
 DECLARE
     changed INT;
 BEGIN
-    UPDATE finding_verifications SET status='stopped', error='verification conversation deleted', finished_at=now()
+    UPDATE finding_verifications SET status='stopped', verdict='', error='verification conversation deleted', finished_at=now()
     WHERE conversation_id=OLD.id AND status IN ('queued','running');
     GET DIAGNOSTICS changed = ROW_COUNT;
     IF changed > 0 THEN

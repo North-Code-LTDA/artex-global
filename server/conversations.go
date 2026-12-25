@@ -838,7 +838,16 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 		if maxDuration <= 0 || maxDuration > verifierMaxDuration {
 			maxDuration = verifierMaxDuration
 		}
-		if view, err := pg.GetTaskCampaignStateView(*verif.TaskID); err == nil && view != nil && view.Usage != nil {
+		view, err := pg.GetTaskCampaignStateView(*verif.TaskID)
+		if err != nil || view == nil || !view.Applicable {
+			verifFinalStatus, verifFinalReason = db.VerificationJobFailed, "verification campaign state unavailable"
+			return
+		}
+		if view.StopReason != "" {
+			verifFinalStatus, verifFinalReason = db.VerificationJobFailed, "task campaign stopped: "+view.StopReason
+			return
+		}
+		if view.Usage != nil {
 			for _, rem := range []*int64{view.Usage.Task.TimeRemainingSeconds, view.Usage.Campaign.TimeRemainingSeconds} {
 				if rem == nil {
 					continue

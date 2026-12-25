@@ -136,6 +136,43 @@ func verificationFeatureEnabledTx(ctx context.Context, tx *sql.Tx) (bool, error)
 	return true, nil
 }
 
+// findingVerificationRequiredTx reports whether this finding must be verified
+// before its report may be final: the effective feature flag (campaign flag +
+// verification flag) is on and the finding belongs to a bounty campaign task.
+func findingVerificationRequiredTx(ctx context.Context, tx *sql.Tx, findingID int64) (bool, error) {
+	enabled, err := verificationFeatureEnabledTx(ctx, tx)
+	if err != nil || !enabled {
+		return false, err
+	}
+	var linked bool
+	err = tx.QueryRowContext(ctx, `SELECT f.program_id IS NOT NULL AND f.campaign_id IS NOT NULL
+ AND f.task_id IS NOT NULL AND t.engagement_mode=$2
+ FROM findings f JOIN tasks t ON t.id=f.task_id WHERE f.id=$1`, findingID, EngagementModeBounty).Scan(&linked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return linked, err
+}
+
+// SyncFindingReportFinal keeps report_final aligned with the effective
+// verification feature flag. When enabled, campaign-linked bounty findings only
+// mark reports final after a verified verdict; when disabled, legacy reports
+// remain/finalize as before so pentest and flag-off flows are unchanged.
+func (d *DB) SyncFindingReportFinal(ctx context.Context, enabled bool) error {
+	if enabled {
+		_, err := d.ExecContext(ctx, `UPDATE findings f
+SET report_final=(COALESCE(f.report,'') <> '' AND COALESCE(f.verification_status,'')='verified')
+WHERE f.program_id IS NOT NULL AND f.campaign_id IS NOT NULL AND f.task_id IS NOT NULL
+  AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=f.task_id AND t.engagement_mode=$1)
+  AND f.report_final IS DISTINCT FROM (COALESCE(f.report,'') <> '' AND COALESCE(f.verification_status,'')='verified')`, EngagementModeBounty)
+		return err
+	}
+	_, err := d.ExecContext(ctx, `UPDATE findings
+SET report_final=(COALESCE(report,'') <> '')
+WHERE report_final IS DISTINCT FROM (COALESCE(report,'') <> '') AND COALESCE(report,'') <> ''`)
+	return err
+}
+
 // Verification-specific PII/secret detection and redaction. Secrets are also
 // handled by SanitizeMemoryText; these patterns add common PII so verification
 // outputs never persist raw emails/CPF/card/phone values.
@@ -721,6 +758,10 @@ WHERE id=$1`, id, finalStatus, finalVerdict, finalReason, string(usageRaw)); err
 		return err
 	}
 	if latestID == id {
+		featureOn, featErr := verificationFeatureEnabledTx(ctx, tx)
+		if featErr != nil {
+			return featErr
+		}
 		if finalStatus == VerificationJobCompleted {
 			fStatus := verificationFindingStatus(finalVerdict)
 			switch fStatus {
@@ -736,13 +777,15 @@ WHERE id=$1`, id, finalStatus, finalVerdict, finalReason, string(usageRaw)); err
  duplicate_of_id=COALESCE($3, duplicate_of_id), status=CASE WHEN $3::bigint IS NOT NULL THEN 'duplicate' ELSE status END,
  report_final=false WHERE id=$1`, findingID, fStatus, dup)
 			default:
-				_, err = tx.ExecContext(ctx, `UPDATE findings SET verification_status=$2, verified_at=NULL, report_final=false WHERE id=$1`, findingID, fStatus)
+				_, err = tx.ExecContext(ctx, `UPDATE findings SET verification_status=$2, verified_at=NULL,
+ report_final=(COALESCE(report,'') <> '' AND NOT $3::boolean) WHERE id=$1`, findingID, fStatus, featureOn)
 			}
 			if err != nil {
 				return err
 			}
 		} else {
-			if _, err = tx.ExecContext(ctx, `UPDATE findings SET verification_status='error', verified_at=NULL, report_final=false WHERE id=$1`, findingID); err != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE findings SET verification_status='error', verified_at=NULL,
+ report_final=(COALESCE(report,'') <> '' AND NOT $2::boolean) WHERE id=$1`, findingID, featureOn); err != nil {
 				return err
 			}
 		}
@@ -759,6 +802,7 @@ func (d *DB) CreateManualVerificationDecision(ctx context.Context, findingID int
 	default:
 		return nil, validationErr("verdict must be verified/needs_evidence/rejected/duplicate")
 	}
+	autoDetected := DetectVerificationSensitive(summary + "\n" + rationale)
 	summary = sanitizeVerificationText(summary, 2000)
 	rationale = sanitizeVerificationMultiline(rationale, 8000)
 	if summary == "" || rationale == "" {
@@ -791,6 +835,18 @@ func (d *DB) CreateManualVerificationDecision(ctx context.Context, findingID int
 		}
 		return nil, err
 	}
+	var campaignID, taskID sql.NullInt64
+	var engagementMode string
+	if err := tx.QueryRowContext(ctx, `SELECT f.campaign_id, f.task_id, COALESCE(t.engagement_mode,'')
+FROM findings f LEFT JOIN tasks t ON t.id=f.task_id WHERE f.id=$1`, findingID).Scan(&campaignID, &taskID, &engagementMode); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, notFoundErr("finding not found")
+		}
+		return nil, err
+	}
+	if !programID.Valid || !campaignID.Valid || !taskID.Valid || engagementMode != EngagementModeBounty {
+		return nil, validationErr("verification requires a finding linked to a bounty campaign task")
+	}
 	var activeID int64
 	err = tx.QueryRowContext(ctx, `SELECT id FROM finding_verifications WHERE finding_id=$1 AND status IN ('queued','running') LIMIT 1`, findingID).Scan(&activeID)
 	if err == nil {
@@ -805,8 +861,8 @@ func (d *DB) CreateManualVerificationDecision(ctx context.Context, findingID int
 		}
 		var targetProgram sql.NullInt64
 		err := tx.QueryRowContext(ctx, `SELECT program_id FROM findings WHERE id=$1 AND id<>$2`, *duplicateOfID, findingID).Scan(&targetProgram)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && (!programID.Valid || !targetProgram.Valid || targetProgram.Int64 != programID.Int64)) {
-			return nil, validationErr("duplicate_of_id must reference another finding in the same program")
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && (!targetProgram.Valid || targetProgram.Int64 != programID.Int64)) {
+			return nil, conflictErr("duplicate_of_id must reference another finding in the same program")
 		}
 		if err != nil {
 			return nil, err
@@ -820,7 +876,7 @@ func (d *DB) CreateManualVerificationDecision(ctx context.Context, findingID int
 	}
 	checksRaw, _ := json.Marshal(checks)
 	usageRaw, _ := json.Marshal(VerificationUsage{ManualDecision: true})
-	piiRaw := []byte("[]")
+	piiRaw, _ := json.Marshal(normalizePIISecrets(nil, autoDetected))
 	var v *FindingVerification
 	v, err = scanVerification(tx.QueryRowContext(ctx, `
 INSERT INTO finding_verifications(finding_id, task_id, program_id, campaign_id, kind, status, verdict, summary, rationale,

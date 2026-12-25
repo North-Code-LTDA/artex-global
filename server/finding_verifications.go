@@ -286,17 +286,19 @@ func (s *Server) verifierRuntime(taskID int64) (string, string, *guard.Guard, er
 	if pt.EngagementMode != db.EngagementModeBounty {
 		return "", "", nil, errors.New("verification requires a bounty campaign task")
 	}
-	if view, err := s.m.pg.GetTaskCampaignStateView(taskID); err == nil && view != nil && view.Applicable {
-		if view.StopReason != "" {
-			return "", "", nil, errors.New("task campaign stopped: " + view.StopReason)
+	view, err := s.m.pg.GetTaskCampaignStateView(taskID)
+	if err != nil || view == nil || !view.Applicable {
+		return "", "", nil, errors.New("verification campaign state unavailable (fail-closed)")
+	}
+	if view.StopReason != "" {
+		return "", "", nil, errors.New("task campaign stopped: " + view.StopReason)
+	}
+	if view.Usage != nil {
+		if rem := view.Usage.Task.TimeRemainingSeconds; rem != nil && *rem <= 0 {
+			return "", "", nil, errors.New("task time budget exhausted; verification blocked")
 		}
-		if view.Usage != nil {
-			if rem := view.Usage.Task.TimeRemainingSeconds; rem != nil && *rem <= 0 {
-				return "", "", nil, errors.New("task time budget exhausted; verification blocked")
-			}
-			if rem := view.Usage.Campaign.TimeRemainingSeconds; rem != nil && *rem <= 0 {
-				return "", "", nil, errors.New("campaign time budget exhausted; verification blocked")
-			}
+		if rem := view.Usage.Campaign.TimeRemainingSeconds; rem != nil && *rem <= 0 {
+			return "", "", nil, errors.New("campaign time budget exhausted; verification blocked")
 		}
 	}
 	data, err := s.m.pg.LoadTaskEgressPolicy(taskID)
@@ -596,6 +598,19 @@ func (s *Server) manualFindingVerificationDecision(w http.ResponseWriter, r *htt
 	}
 	id, ok := parsePositivePathID(w, r, "id")
 	if !ok {
+		return
+	}
+	f, err := pg.GetFinding(id)
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if f == nil {
+		writeErr(w, 404, "finding not found")
+		return
+	}
+	if f.ProgramID == nil || f.CampaignID == nil || f.TaskID == nil {
+		writeErr(w, 409, "verification requires a finding linked to a campaign task")
 		return
 	}
 	var req struct {

@@ -496,9 +496,17 @@ func (d *DB) SetFindingReportVersionByNodeID(ctx context.Context, nodeID int64, 
 		if err := LockFindingEvidenceTx(tx, id, version); err != nil {
 			return err
 		}
+		requireVerified, err := findingVerificationRequiredTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		finalSQL := "(COALESCE($2,'') <> '')"
+		if requireVerified {
+			finalSQL = "(verification_status='verified' AND COALESCE($2,'') <> '')"
+		}
 		res, err := tx.Exec(`UPDATE findings SET report=$2,
 report_evidence_version=COALESCE($3::bigint,CASE WHEN evidence_version=0 THEN 0 ELSE -1 END),
-report_final=(verification_status='verified' AND $2 <> '') WHERE id=$1`, id, report, version)
+report_final=`+finalSQL+` WHERE id=$1`, id, report, version)
 		if err != nil {
 			return err
 		}

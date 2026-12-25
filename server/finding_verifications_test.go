@@ -895,6 +895,10 @@ func TestFindingVerificationAPIWorkflowSubmissionGateAndReporterTrigger(t *testi
 	if w = do("PATCH", subPath, map[string]any{"status": "ready"}); w.Code != 409 {
 		t.Fatalf("needs_evidence submission ready status=%d body=%s", w.Code, w.Body.String())
 	}
+	// Manual duplicate pointing to a missing/foreign finding is a conflict (409).
+	if w = do("POST", decisionPath, map[string]any{"verdict": "duplicate", "summary": "dup", "rationale": "missing target", "duplicate_of_id": 999999999}); w.Code != 409 {
+		t.Fatalf("invalid manual duplicate status=%d body=%s", w.Code, w.Body.String())
+	}
 	// Reporter provider writes the final report with the normal reporter tool.
 	reporterProv := &scriptedProvider{}
 	reporterProv.step = func(call int, req llm.CompletionRequest) []llm.StreamEvent {

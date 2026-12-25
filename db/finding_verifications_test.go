@@ -189,7 +189,7 @@ func TestFindingVerificationLifecycleSanitizationAndManualDecision(t *testing.T)
 	}
 
 	// Manual audited decision: needs_evidence demotes final report to draft.
-	if _, err := d.CreateManualVerificationDecision(ctx, rec.FindingID, VerificationNeedsEvidence, "manual review", "evidence insufficient", "high", nil); err != nil {
+	if _, err := d.CreateManualVerificationDecision(ctx, rec.FindingID, VerificationNeedsEvidence, "manual review alice@example.com", "evidence insufficient, token=manualsecret", "high", nil); err != nil {
 		t.Fatal(err)
 	}
 	fnd, _ = d.GetFinding(rec.FindingID)
@@ -199,6 +199,12 @@ func TestFindingVerificationLifecycleSanitizationAndManualDecision(t *testing.T)
 	history, _ := d.ListFindingVerifications(ctx, rec.FindingID)
 	if len(history) != 3 || history[0].Kind != "decision" || history[0].AgentKey != "human" || !history[0].Usage.ManualDecision {
 		t.Fatalf("manual decision not audited in history: %+v", history)
+	}
+	if strings.Contains(history[0].Summary, "alice@example.com") || strings.Contains(history[0].Rationale, "manualsecret") {
+		t.Fatalf("manual decision persisted raw PII/secret: %+v", history[0])
+	}
+	if !strings.Contains(strings.Join(history[0].PIISecrets, " "), "email") || !strings.Contains(strings.Join(history[0].PIISecrets, " "), "secret_kv") {
+		t.Fatalf("manual decision did not record detected PII/secrets: %v", history[0].PIISecrets)
 	}
 
 	// Second finding recorded with flag off (no auto queue), then manual duplicate
@@ -214,6 +220,16 @@ func TestFindingVerificationLifecycleSanitizationAndManualDecision(t *testing.T)
 	cleanupVerificationConversations(t, d, rec2.FindingID)
 	if rows2, _ := d.ListFindingVerifications(ctx, rec2.FindingID); len(rows2) != 0 {
 		t.Fatalf("flag off should not auto queue: %+v", rows2)
+	}
+	// Flag off keeps legacy report-final semantics even for campaign findings.
+	if _, err := d.SetFindingReportVersionByNodeID(ctx, rec2.NodeID, "## legacy flag-off report", nil); err != nil {
+		t.Fatal(err)
+	}
+	if f2Legacy, _ := d.GetFinding(rec2.FindingID); !f2Legacy.ReportFinal {
+		t.Fatalf("flag-off report must remain final legacy: %+v", f2Legacy)
+	}
+	if err := d.SyncFindingReportFinal(ctx, false); err != nil {
+		t.Fatal(err)
 	}
 	if _, _, err := d.CreateFindingVerification(ctx, rec2.FindingID, "manual"); !errors.Is(err, ErrValidation) {
 		t.Fatalf("manual queue with flag off: %v", err)
@@ -250,8 +266,12 @@ func TestFindingVerificationLifecycleSanitizationAndManualDecision(t *testing.T)
 		t.Fatal(err)
 	}
 	badTarget := rec.FindingID
-	if _, err := d.CreateManualVerificationDecision(ctx, recOther.FindingID, VerificationDuplicate, "dup", "cross-program", "", &badTarget); !errors.Is(err, ErrValidation) {
-		t.Fatalf("cross-program duplicate accepted: %v", err)
+	if _, err := d.CreateManualVerificationDecision(ctx, recOther.FindingID, VerificationDuplicate, "dup", "cross-program", "", &badTarget); !errors.Is(err, ErrConflict) {
+		t.Fatalf("cross-program duplicate should conflict: %v", err)
+	}
+	missingTarget := int64(999999999)
+	if _, err := d.CreateManualVerificationDecision(ctx, rec2.FindingID, VerificationDuplicate, "dup", "missing target", "", &missingTarget); !errors.Is(err, ErrConflict) {
+		t.Fatalf("missing duplicate target should conflict: %v", err)
 	}
 }
 
@@ -403,14 +423,109 @@ func TestFindingVerificationConversationDeleteSealsActiveJob(t *testing.T) {
 	if _, err := d.StartFindingVerification(ctx, v.ID); err != nil {
 		t.Fatal(err)
 	}
+	// Stage a verified verdict first; deleting the conversation must clear it and
+	// never leave a "verified" verdict on a stopped job.
+	if err := d.RecordFindingVerificationResult(ctx, *v.ConversationID, VerificationResultInput{
+		Verdict: VerificationVerified, Summary: "staged", Rationale: "staged verified", Evidence: "GET /d -> 200",
+		Checks:          VerificationChecks{ScopeOK: true, Reproducible: true, EvidenceOK: true, ImpactOK: true, SeverityOK: true, DuplicateChecked: true, PIIChecked: true},
+		SeverityVerdict: "high",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.DeleteConversation(*v.ConversationID); err != nil {
 		t.Fatal(err)
 	}
 	got, err := d.FindingVerificationByID(ctx, v.ID)
-	if err != nil || got == nil || got.Status != VerificationJobStopped || got.ConversationID != nil || !strings.Contains(got.Error, "conversation deleted") {
-		t.Fatalf("deleted conversation job not sealed: %+v err=%v", got, err)
+	if err != nil || got == nil || got.Status != VerificationJobStopped || got.Verdict != "" || got.ConversationID != nil || !strings.Contains(got.Error, "conversation deleted") {
+		t.Fatalf("deleted conversation job not sealed/cleared: %+v err=%v", got, err)
 	}
 	if fnd, _ := d.GetFinding(rec.FindingID); fnd.VerificationStatus != VerificationError || fnd.ReportFinal || fnd.VerifiedAt != nil {
 		t.Fatalf("deleted conversation left finding unsafe: %+v", fnd)
+	}
+}
+
+func TestFindingReportFinalLegacyFlagSyncAndManualLinkage(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+	ctx := context.Background()
+	prevFlag, hadPrev, _ := d.GetSetting(SettingFindingVerificationEnabled)
+	prevCampaign, hadPrevCampaign, _ := d.GetSetting("campaign_enabled")
+	t.Cleanup(func() {
+		if hadPrev {
+			_ = d.SetSetting(SettingFindingVerificationEnabled, prevFlag)
+		} else {
+			_, _ = d.Exec(`DELETE FROM settings WHERE key=$1`, SettingFindingVerificationEnabled)
+		}
+		if hadPrevCampaign {
+			_ = d.SetSetting("campaign_enabled", prevCampaign)
+		} else {
+			_, _ = d.Exec(`DELETE FROM settings WHERE key='campaign_enabled'`)
+		}
+	})
+	_ = d.SetBool("campaign_enabled", true)
+	_ = d.SetBool(SettingFindingVerificationEnabled, true)
+
+	// Pentest finding (not linked to campaign) keeps legacy final reports even
+	// with verification flags enabled; manual verification decision is rejected.
+	ptask, err := d.CreateTaskWithOptions("p3 pentest legacy", "goal", TaskCreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.DeleteTask(ptask.ID) })
+	ptx := mustTx(t, d)
+	recP, err := RecordFindingTx(ctx, ptx, RecordFindingInput{TaskID: ptask.ID, ExplorationID: ptask.ExplorationID, Worker: "w", VulnClass: "XSS", Name: "legacy", Severity: "low", Summary: "s", Evidence: "e"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ptx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.SetFindingReportVersionByNodeID(ctx, recP.NodeID, "## legacy pentest report", nil); err != nil {
+		t.Fatal(err)
+	}
+	fp, _ := d.GetFinding(recP.FindingID)
+	if !fp.ReportFinal || fp.Report != "## legacy pentest report" {
+		t.Fatalf("pentest report must remain final legacy: %+v", fp)
+	}
+	if _, err := d.CreateManualVerificationDecision(ctx, recP.FindingID, VerificationNeedsEvidence, "manual", "not bounty", "", nil); !errors.Is(err, ErrValidation) {
+		t.Fatalf("manual decision on pentest finding should be rejected: %v", err)
+	}
+
+	// Campaign finding: report is draft while verification enabled; flag off sync
+	// promotes it to legacy final; re-enabling demotes it again until verified.
+	f := setupBudgetFixture(t, d, Budget{TimeSeconds: 3600, MaxTokens: 100000}, nil)
+	task := createBountyTaskForFixture(t, f, "p3 report sync", nil)
+	assetID := insertP2TestAsset(t, d, f, fmt.Sprintf("sync-%d.example", time.Now().UnixNano()))
+	rec := recordP2Finding(t, d, task, assetID, RecordFindingInput{
+		VulnClass: "IDOR", Name: "sync report", Severity: "high", Summary: "sync", Evidence: "GET /sync",
+		AssetIDs: []int64{assetID}, Endpoint: "/sync", Parameter: "id", RootCause: "missing ownership check",
+	})
+	cleanupVerificationConversations(t, d, rec.FindingID)
+	if _, err := d.SetFindingReportVersionByNodeID(ctx, rec.NodeID, "## campaign draft", nil); err != nil {
+		t.Fatal(err)
+	}
+	if fnd, _ := d.GetFinding(rec.FindingID); fnd.ReportFinal {
+		t.Fatalf("campaign report should be draft while verification enabled: %+v", fnd)
+	}
+	if err := d.SetBool(SettingFindingVerificationEnabled, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SyncFindingReportFinal(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if fnd, _ := d.GetFinding(rec.FindingID); !fnd.ReportFinal {
+		t.Fatalf("flag off sync should keep report final legacy: %+v", fnd)
+	}
+	if err := d.SetBool(SettingFindingVerificationEnabled, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SyncFindingReportFinal(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if fnd, _ := d.GetFinding(rec.FindingID); fnd.ReportFinal {
+		t.Fatalf("re-enabling verification should demote unverified campaign report: %+v", fnd)
 	}
 }

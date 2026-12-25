@@ -3699,6 +3699,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	syncReportFinal := false
 	if req.ConstraintsInjectPlanner != nil {
 		if err := s.m.pg.SetBool(settingConstraintsInjectPlanner, *req.ConstraintsInjectPlanner); err != nil {
 			writeErr(w, 500, err.Error())
@@ -3710,6 +3711,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, err.Error())
 			return
 		}
+		syncReportFinal = true
 	}
 	if req.EgressGuardEnabled != nil {
 		if err := s.m.pg.SetBool(settingEgressGuardEnabled, *req.EgressGuardEnabled); err != nil {
@@ -3728,6 +3730,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, err.Error())
 			return
 		}
+		syncReportFinal = true
 	}
 	if req.BountyNonProxyToolsEnabled != nil {
 		if err := s.m.pg.SetBool(settingBountyNonProxyToolsEnabled, *req.BountyNonProxyToolsEnabled); err != nil {
@@ -3904,6 +3907,12 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, 500, err.Error())
 				return
 			}
+		}
+	}
+	if syncReportFinal {
+		if err := s.m.pg.SyncFindingReportFinal(r.Context(), s.settingFindingVerificationEnabled()); err != nil {
+			writeErr(w, 500, err.Error())
+			return
 		}
 	}
 	writeJSON(w, 200, s.settingsPayload())

@@ -425,7 +425,7 @@ export default function SystemSettingsPage() {
             <Switch
               id="finding-verification-enabled"
               checked={findingVerification}
-              disabled={!loaded || savingGuard}
+              disabled={!loaded || !campaignEnabled || savingGuard}
               onCheckedChange={toggleFindingVerification}
             />
           </CardContent>
