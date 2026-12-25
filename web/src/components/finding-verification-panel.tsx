@@ -101,7 +101,9 @@ function VerificationItem({
           {completed && item.verdict ? t(`verdicts.${item.verdict}`) : t(`jobStatuses.${item.status}`)}
         </Badge>
         <Badge variant="outline">{t(`kind.${item.kind}`)}</Badge>
-        <Badge variant={jobStatusVariant(item.status)}>{t(`jobStatuses.${item.status}`)}</Badge>
+        {completed && item.verdict ? (
+          <Badge variant={jobStatusVariant(item.status)}>{t(`jobStatuses.${item.status}`)}</Badge>
+        ) : null}
         <span className="text-muted-foreground text-xs">
           #{item.id} · {fmtTime(item.created_at)}
         </span>

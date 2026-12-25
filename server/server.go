@@ -291,6 +291,14 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// the console setup token (or apply ARTEX_ADMIN_PASSWORD) before any request.
 	s.bootstrapAuth()
 	s.initCampaignFlag()
+	// Keep legacy/final report flags aligned with the persisted verification
+	// feature state on boot (covers upgrades where the flag was already on before
+	// the legacy backfill, and normalizes draft/final after restarts).
+	if m != nil && m.pg != nil {
+		if err := m.pg.SyncFindingReportFinal(ctx, s.settingFindingVerificationEnabled()); err != nil {
+			log.Printf("[verifier] sync report_final on boot: %v", err)
+		}
+	}
 	s.initSideQuestions()
 	// 熔断阈值/冷却是失败路径上的热参数，启动时把全局重试策略推给 Registry 一次；
 	// 之后每次保存策略再推一次（saveLLMRetryPolicy）。

@@ -179,7 +179,7 @@ WHERE report_final IS DISTINCT FROM (COALESCE(report,'') <> '') AND COALESCE(rep
 var (
 	reVerifyEmail  = regexp.MustCompile(`(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b`)
 	reVerifyCPF    = regexp.MustCompile(`\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b`)
-	reVerifyCard   = regexp.MustCompile(`\b(?:\d[ -]?){15,18}\d\b`)
+	reVerifyCard   = regexp.MustCompile(`\b(?:\d[ -]?){14,18}\d\b`)
 	reVerifyPhone  = regexp.MustCompile(`(?:\+?55\s?)?(?:\(?\d{2}\)?\s?)?9?\d{4}[-\s]\d{4}\b`)
 	reVerifySecret = regexp.MustCompile(`(?i)(password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|authorization|cookie|session|credential)`)
 )
@@ -977,6 +977,7 @@ func (d *DB) RecoverFindingVerifications(ctx context.Context) error {
 	}
 	for _, r := range items {
 		if _, err := tx.ExecContext(ctx, `UPDATE finding_verifications SET status='failed', verdict='',
+ summary='', rationale='', evidence='', checks='{}'::jsonb, severity_verdict='', duplicate_of_id=NULL, pii_secrets='[]'::jsonb,
  error='verification interrupted by service restart', finished_at=now() WHERE id=$1`, r.jobID); err != nil {
 			return err
 		}

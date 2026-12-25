@@ -286,6 +286,14 @@ func TestFindingVerificationRecoverAndPIIHelpers(t *testing.T) {
 	if strings.Contains(redacted, "bob@example.org") || strings.Contains(redacted, "secretvalue") {
 		t.Fatalf("PII not redacted: %s", redacted)
 	}
+	// 15-digit Amex and 16-digit Visa cards are both detected and redacted.
+	if got := DetectVerificationSensitive("amex 378282246310005 visa 4111111111111111"); !containsAll(got, "credit_card") {
+		t.Fatalf("card detection missing: %v", got)
+	}
+	cardsRedacted := sanitizeVerificationText("amex 378282246310005 visa 4111111111111111", 300)
+	if strings.Contains(cardsRedacted, "378282246310005") || strings.Contains(cardsRedacted, "4111111111111111") || !strings.Contains(cardsRedacted, "[REDACTED_CARD]") {
+		t.Fatalf("cards not redacted: %s", cardsRedacted)
+	}
 
 	d, err := Open(testDSN(t))
 	if err != nil {
@@ -327,12 +335,19 @@ func TestFindingVerificationRecoverAndPIIHelpers(t *testing.T) {
 	if _, err := d.StartFindingVerification(ctx, v.ID); err != nil {
 		t.Fatal(err)
 	}
+	if err := d.RecordFindingVerificationResult(ctx, *v.ConversationID, VerificationResultInput{
+		Verdict: VerificationVerified, Summary: "staged before crash", Rationale: "staged", Evidence: "GET /r -> 200",
+		Checks:          VerificationChecks{ScopeOK: true, Reproducible: true, EvidenceOK: true, ImpactOK: true, SeverityOK: true, DuplicateChecked: true, PIIChecked: true},
+		SeverityVerdict: "medium",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.RecoverFindingVerifications(ctx); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := d.FindingVerificationByID(ctx, v.ID)
-	if got == nil || got.Status != VerificationJobFailed || !strings.Contains(got.Error, "restart") {
-		t.Fatalf("running job not sealed on recovery: %+v", got)
+	if got == nil || got.Status != VerificationJobFailed || got.Verdict != "" || got.Summary != "" || got.Evidence != "" || !strings.Contains(got.Error, "restart") {
+		t.Fatalf("running job staged data not sealed/cleared on recovery: %+v", got)
 	}
 	if fnd, _ := d.GetFinding(rec.FindingID); fnd.VerificationStatus != VerificationError {
 		t.Fatalf("recovered job left finding non-error: %+v", fnd)
@@ -530,5 +545,68 @@ func TestFindingReportFinalLegacyFlagSyncAndManualLinkage(t *testing.T) {
 	}
 	if fnd, _ := d.GetFinding(rec.FindingID); fnd.ReportFinal {
 		t.Fatalf("re-enabling verification should demote unverified campaign report: %+v", fnd)
+	}
+}
+
+func TestFinishVerificationRejectsVerifiedWhenFeatureDisabled(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+	ctx := context.Background()
+	prevFlag, hadPrev, _ := d.GetSetting(SettingFindingVerificationEnabled)
+	prevCampaign, hadPrevCampaign, _ := d.GetSetting("campaign_enabled")
+	t.Cleanup(func() {
+		if hadPrev {
+			_ = d.SetSetting(SettingFindingVerificationEnabled, prevFlag)
+		} else {
+			_, _ = d.Exec(`DELETE FROM settings WHERE key=$1`, SettingFindingVerificationEnabled)
+		}
+		if hadPrevCampaign {
+			_ = d.SetSetting("campaign_enabled", prevCampaign)
+		} else {
+			_, _ = d.Exec(`DELETE FROM settings WHERE key='campaign_enabled'`)
+		}
+	})
+	_ = d.SetBool("campaign_enabled", true)
+	_ = d.SetBool(SettingFindingVerificationEnabled, true)
+	f := setupBudgetFixture(t, d, Budget{TimeSeconds: 3600, MaxTokens: 100000}, nil)
+	task := createBountyTaskForFixture(t, f, "p3 finish flag race", nil)
+	assetID := insertP2TestAsset(t, d, f, fmt.Sprintf("finish-race-%d.example", time.Now().UnixNano()))
+	rec := recordP2Finding(t, d, task, assetID, RecordFindingInput{
+		VulnClass: "IDOR", Name: "finish race", Severity: "high", Summary: "finish race", Evidence: "GET /fr",
+		AssetIDs: []int64{assetID}, Endpoint: "/fr", Parameter: "id", RootCause: "missing ownership check",
+	})
+	cleanupVerificationConversations(t, d, rec.FindingID)
+	rows, err := d.ListFindingVerifications(ctx, rec.FindingID)
+	if err != nil || len(rows) != 1 || rows[0].ConversationID == nil {
+		t.Fatalf("rows=%+v err=%v", rows, err)
+	}
+	v := rows[0]
+	if _, err := d.StartFindingVerification(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.RecordFindingVerificationResult(ctx, *v.ConversationID, VerificationResultInput{
+		Verdict: VerificationVerified, Summary: "staged", Rationale: "staged", Evidence: "GET /fr -> 200",
+		Checks:          VerificationChecks{ScopeOK: true, Reproducible: true, EvidenceOK: true, ImpactOK: true, SeverityOK: true, DuplicateChecked: true, PIIChecked: true},
+		SeverityVerdict: "high",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Disable the flag right before sealing; Finish must not confirm.
+	if err := d.SetBool(SettingFindingVerificationEnabled, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.FinishFindingVerification(ctx, v.ID, VerificationJobCompleted, "", VerificationUsage{LLMCalls: 1}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := d.FindingVerificationByID(ctx, v.ID)
+	if got == nil || got.Status != VerificationJobFailed || got.Verdict != "" || !strings.Contains(got.Error, "disabled") {
+		t.Fatalf("Finish confirmed with flag disabled: %+v", got)
+	}
+	fnd, _ := d.GetFinding(rec.FindingID)
+	if fnd.VerificationStatus != VerificationError || fnd.VerifiedAt != nil || fnd.ReportFinal {
+		t.Fatalf("finding confirmed with flag disabled at seal: %+v", fnd)
 	}
 }
