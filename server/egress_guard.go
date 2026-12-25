@@ -70,6 +70,11 @@ func (s *Server) checkEgress(ctx context.Context, tool string, input json.RawMes
 	}
 	pol := egress.BuildPolicy(data, s.egressResolver)
 	now := time.Now().UTC()
+	// Bash/WebFetch HTTP(S) egress goes through the dedicated pinned-IP proxy,
+	// which enforces rate/concurrency per actual request. Preflight here still
+	// validates scope/exclusions/forbidden IPs/methods/window (and proxy bypass),
+	// but must not consume rate/concurrency tokens a second time.
+	proxyHandled := tool == "Bash" || tool == "bash" || tool == "WebFetch" || tool == "web_fetch"
 	var releases []func()
 	releaseAll := func() {
 		for _, fn := range releases {
@@ -79,7 +84,19 @@ func (s *Server) checkEgress(ctx context.Context, tool string, input json.RawMes
 		}
 	}
 	for _, tgt := range targets {
-		dec := s.egressEngine.Check(ctx, taskID, pol, tgt, tgt.Method, now)
+		var dec egress.Decision
+		if proxyHandled {
+			ips, rerr := egress.ResolveHost(ctx, pol.Resolver, tgt.Host)
+			if rerr != nil {
+				releaseAll()
+				reason := "egress: " + rerr.Error()
+				log.Printf("[egress] BLOCK task_id=%d tool=%s method=%s host=%s reason=%s", taskID, tool, tgt.Method, tgt.Host, reason)
+				return false, reason, nil
+			}
+			dec = s.egressEngine.CheckWithIPs(ctx, taskID, pol, tgt, tgt.Method, now, ips, false)
+		} else {
+			dec = s.egressEngine.Check(ctx, taskID, pol, tgt, tgt.Method, now)
+		}
 		if !dec.Allowed {
 			releaseAll()
 			log.Printf("[egress] BLOCK task_id=%d tool=%s method=%s host=%s reason=%s", taskID, tool, tgt.Method, tgt.Host, dec.Reason)

@@ -271,6 +271,11 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		log.Fatalf("[egress-proxy] init: %v", proxyErr)
 	}
 	s.egressProxy = egressProxy
+	m.SetTaskForgottenHook(func(taskID int64) {
+		if s.egressProxy != nil {
+			s.egressProxy.ForgetTask(taskID)
+		}
+	})
 	if ctx != nil {
 		go func() {
 			<-ctx.Done()

@@ -1,6 +1,7 @@
 package egress
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,7 +9,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -112,12 +115,20 @@ func startTLSUpstream(t *testing.T, handler http.Handler, dnsName string) (strin
 func TestProxyHTTPPinnedForwardingAndRecord(t *testing.T) {
 	var gotHeader http.Header
 	var gotHost string
+	var hdrMu sync.Mutex
 	var gotRecorded atomic.Value
 	var recordMu sync.Mutex
 	var recorded []ProxyExchange
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hdrMu.Lock()
 		gotHeader = r.Header.Clone()
 		gotHost = r.Host
+		hdrMu.Unlock()
+		if r.URL.Path == "/head" {
+			w.Header().Set("Content-Length", "42")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		w.Header().Set("X-Upstream", "yes")
 		_, _ = w.Write([]byte(r.Method + ":" + r.URL.Path + ":" + string(body)))
@@ -163,11 +174,15 @@ func TestProxyHTTPPinnedForwardingAndRecord(t *testing.T) {
 	if resp.Header.Get("X-Upstream") != "yes" {
 		t.Fatalf("upstream header not forwarded: %v", resp.Header)
 	}
-	if gotHeader.Get("Proxy-Authorization") != "" {
-		t.Fatalf("proxy credentials leaked to upstream: %v", gotHeader)
+	hdrMu.Lock()
+	upHeader := gotHeader.Clone()
+	upHost := gotHost
+	hdrMu.Unlock()
+	if upHeader.Get("Proxy-Authorization") != "" {
+		t.Fatalf("proxy credentials leaked to upstream: %v", upHeader)
 	}
-	if gotHost != "pinned.invalid:"+port {
-		t.Fatalf("upstream Host = %q", gotHost)
+	if upHost != "pinned.invalid:"+port {
+		t.Fatalf("upstream Host = %q", upHost)
 	}
 	recordMu.Lock()
 	if len(recorded) != 1 || recorded[0].RequestBody == nil || string(recorded[0].RequestBody) != "payload-123" ||
@@ -182,6 +197,27 @@ func TestProxyHTTPPinnedForwardingAndRecord(t *testing.T) {
 		t.Fatal("authorizer was not called")
 	}
 
+	// HEAD preserves the upstream Content-Length instead of reporting 0.
+	headReq, _ := http.NewRequest("HEAD", "http://pinned.invalid:"+port+"/head", nil)
+	headResp, err := client.Do(headReq)
+	if err != nil {
+		t.Fatalf("HEAD request failed: %v", err)
+	}
+	headResp.Body.Close()
+	if headResp.StatusCode != 200 || headResp.Header.Get("Content-Length") != "42" {
+		t.Fatalf("HEAD response status=%d Content-Length=%q", headResp.StatusCode, headResp.Header.Get("Content-Length"))
+	}
+	// Host header mismatch is rejected even for an allowed target.
+	mismatchReq, _ := http.NewRequest("GET", "http://pinned.invalid:"+port+"/api/test", nil)
+	mismatchReq.Host = "fronted.invalid"
+	mismatchResp, err := client.Do(mismatchReq)
+	if err != nil {
+		t.Fatalf("host mismatch request error: %v", err)
+	}
+	mismatchResp.Body.Close()
+	if mismatchResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("host mismatch status = %d, want 403", mismatchResp.StatusCode)
+	}
 	// Denied host gets an HTTP 403 response (not a proxy error).
 	_ = gotRecorded
 	req2, _ := http.NewRequest("GET", "http://denied.invalid:"+port+"/", nil)
@@ -249,6 +285,23 @@ func TestProxyHTTPSPinRedirectsAndDeniedCONNECT(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 200 || string(body) != "secure-ok:pinned.example:"+port {
 		t.Fatalf("HTTPS response = %d %q", resp.StatusCode, body)
+	}
+
+	// Host header mismatch inside the CONNECT tunnel is rejected (prevents vhost
+	// domain-fronting to an out-of-scope host behind an allowed IP).
+	hitsBeforeMismatch := upstreamCalls.Load()
+	mismatchReq, _ := http.NewRequest("GET", "https://pinned.example:"+port+"/secure", nil)
+	mismatchReq.Host = "evil.invalid"
+	mismatchResp, err := client.Do(mismatchReq)
+	if err != nil {
+		t.Fatalf("HTTPS host mismatch request error: %v", err)
+	}
+	mismatchResp.Body.Close()
+	if mismatchResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("HTTPS host mismatch status = %d, want 403", mismatchResp.StatusCode)
+	}
+	if upstreamCalls.Load() != hitsBeforeMismatch {
+		t.Fatal("HTTPS host mismatch reached upstream")
 	}
 
 	// Denied HTTPS target must yield an HTTP 403 through our MITM rather than a
@@ -363,5 +416,134 @@ func TestProxyCurlEnvHTTPS(t *testing.T) {
 	}
 	if strings.TrimSpace(string(out)) != "curl-ok:curl-pinned.example:"+port {
 		t.Fatalf("curl output = %q", out)
+	}
+}
+
+func TestProxyLeafRotationCAPermissionsAndForget(t *testing.T) {
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	p, err := NewProxy(ProxyConfig{
+		CAFile: caFile,
+		Authorizer: func(context.Context, int64, *url.URL, string, bool) (ProxyDecision, error) {
+			return ProxyDecision{Allowed: true, PinnedIP: net.ParseIP("127.0.0.1")}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	info, err := os.Stat(caFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("CA permissions = %o, want 600", perm)
+	}
+	base := time.Now()
+	p.now = func() time.Time { return base }
+	c1, err := p.leafFor("rotate.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.now = func() time.Time { return base.Add(25 * time.Hour) }
+	c2, err := p.leafFor("rotate.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c1.Certificate) == 0 || len(c2.Certificate) == 0 || bytes.Equal(c1.Certificate[0], c2.Certificate[0]) {
+		t.Fatal("leaf certificate was not rotated after expiry window")
+	}
+	// ForgetTask invalidates the old proxy token.
+	rawURL, err := p.TaskProxyURL(42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ForgetTask(42)
+	pu, _ := url.Parse(rawURL)
+	req := httptest.NewRequest("GET", "http://example.com/", nil)
+	req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("task:"+mustPassword(t, pu))))
+	if _, ok := p.authenticate(req); ok {
+		t.Fatal("forgotten task token still authenticated")
+	}
+	// A symlink at the CA path must be rejected.
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real.pem")
+	if err := os.WriteFile(target, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "ca.pem")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewProxy(ProxyConfig{CAFile: link, Authorizer: func(context.Context, int64, *url.URL, string, bool) (ProxyDecision, error) {
+		return ProxyDecision{Allowed: true, PinnedIP: net.ParseIP("127.0.0.1")}, nil
+	}}); err == nil {
+		t.Fatal("NewProxy accepted symlink CA path")
+	}
+}
+
+func mustPassword(t *testing.T, u *url.URL) string {
+	t.Helper()
+	if u == nil || u.User == nil {
+		t.Fatal("proxy URL missing userinfo")
+	}
+	pw, _ := u.User.Password()
+	if pw == "" {
+		t.Fatal("proxy URL missing token")
+	}
+	return pw
+}
+
+func TestProxyRedirectValidationVariants(t *testing.T) {
+	var seen []string
+	p := &Proxy{authorizer: func(_ context.Context, _ int64, target *url.URL, method string, redirect bool) (ProxyDecision, error) {
+		seen = append(seen, target.String()+"|"+method+"|"+fmt.Sprint(redirect))
+		if target.Hostname() == "evil.example" || target.Hostname() == "user.example" {
+			return ProxyDecision{Reason: "out of scope"}, nil
+		}
+		return ProxyDecision{Allowed: true}, nil
+	}}
+	base, _ := url.Parse("https://pinned.example/start")
+	for _, tc := range []struct {
+		name   string
+		status int
+		method string
+		hdr    http.Header
+		block  bool
+	}{
+		{"301 GET", 301, "POST", http.Header{"Location": {"/next"}}, false},
+		{"302 GET", 302, "POST", http.Header{"Location": {"/next"}}, false},
+		{"303 GET", 303, "POST", http.Header{"Location": {"/next"}}, false},
+		{"307 keeps POST", 307, "POST", http.Header{"Location": {"/next"}}, false},
+		{"308 keeps POST", 308, "POST", http.Header{"Location": {"/next"}}, false},
+		{"relative ok", 302, "GET", http.Header{"Location": {"../next"}}, false},
+		{"protocol-relative allowed host", 302, "GET", http.Header{"Location": {"//pinned.example/next"}}, false},
+		{"protocol-relative evil", 302, "GET", http.Header{"Location": {"//evil.example/next"}}, true},
+		{"absolute evil", 302, "GET", http.Header{"Location": {"https://evil.example/next"}}, true},
+		{"userinfo", 302, "GET", http.Header{"Location": {"https://u:p@user.example/next"}}, true},
+		{"multiple location", 302, "GET", http.Header{"Location": {"/a", "https://evil.example/b"}}, true},
+		{"backslash", 302, "GET", http.Header{"Location": {"/\\evil"}}, true},
+		{"control char", 302, "GET", http.Header{"Location": {"/a\nb"}}, true},
+		{"non-http scheme", 302, "GET", http.Header{"Location": {"file:///etc/passwd"}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seen = nil
+			resp := &http.Response{StatusCode: tc.status, Header: tc.hdr}
+			got := p.validateRedirect(context.Background(), 1, base, tc.method, resp)
+			if tc.block && got == "" {
+				t.Fatalf("redirect should be blocked")
+			}
+			if !tc.block && got != "" {
+				t.Fatalf("redirect should be allowed, got %q", got)
+			}
+			if len(seen) > 0 {
+				wantMethod := tc.method
+				if tc.status == 301 || tc.status == 302 || tc.status == 303 {
+					wantMethod = "GET"
+				}
+				if !strings.HasSuffix(seen[0], "|"+wantMethod+"|true") {
+					t.Fatalf("authorizer call = %q, want method %s redirect=true", seen[0], wantMethod)
+				}
+			}
+		})
 	}
 }

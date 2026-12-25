@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -168,5 +170,113 @@ func TestServerEgressProxyPinnedRedirectsAndKillSwitch(t *testing.T) {
 	}
 	if code, _ = get("http://api.allowed.example:" + upPort + "/ok"); code != 200 {
 		t.Fatalf("guard-disabled proxy status = %d, want 200", code)
+	}
+}
+
+func TestServerEgressProxyRateNotDoubleCounted(t *testing.T) {
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	suffix := time.Now().UnixNano()
+	coID, _, err := m.pg.Companies().UpsertCompany(fmt.Sprintf("P1.1 Rate Co %d", suffix), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = m.pg.Companies().DeleteCompanyWithAssets(coID, true) })
+	if _, _, _, errs := m.pg.Companies().AddScope(coID, []string{"allowed.example", "127.0.0.1/32"}, "p1.1 rate test"); len(errs) > 0 {
+		t.Fatalf("AddScope: %v", errs)
+	}
+	prog, err := m.pg.CreateProgram(db.ProgramCreateInput{CompanyID: coID, Name: "P1.1 Rate Prog"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.pg.DeleteProgram(prog.ID) })
+	rps := 0.1
+	conc := 1
+	pol, err := m.pg.CreatePolicy(prog.ID, db.PolicyInput{
+		Name: "P1.1 Rate Policy",
+		RateLimits: []db.RateLimitRule{{
+			Target: "global", RequestsPerSecond: &rps, MaxConcurrent: &conc,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.pg.DeletePolicy(pol.ID) })
+	camp, err := m.pg.CreateCampaign(db.CampaignCreateInput{
+		ProgramID: prog.ID, PolicyID: pol.ID, Name: "P1.1 Rate Camp",
+		Budget: db.Budget{TimeSeconds: 3600, MaxTokens: 100000},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = m.pg.DeleteCampaign(camp.ID) })
+	task, err := m.CreateTaskWithOptions("bounty rate", "hunt", db.TaskCreateOptions{
+		EngagementMode: db.EngagementModeBounty, CampaignID: &camp.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = m.DeleteTask(task.ID, DeleteTaskOptions{}) })
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("rate-ok"))
+	}))
+	defer upstream.Close()
+	upURL, _ := url.Parse(upstream.URL)
+	upPort := upURL.Port()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	s.egressResolver = fakeEgressResolver{"api.allowed.example": {net.ParseIP("127.0.0.1")}}
+	tid, _ := strconv.ParseInt(task.ID, 10, 64)
+	// Preflight Bash check must not consume the rate/concurrency slot.
+	in := json.RawMessage(`{"command":"curl -s http://api.allowed.example:` + upPort + `/ok"}`)
+	runCtx := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: tid, EngagementMode: db.EngagementModeBounty})
+	allowed, reason, release := s.checkEgress(runCtx, "Bash", in)
+	if !allowed {
+		t.Fatalf("preflight denied: %s", reason)
+	}
+	if release != nil {
+		t.Fatal("Bash preflight must not hold a rate/concurrency lease (proxy enforces it)")
+	}
+
+	proxyURL, caFile, ok := s.taskEgressProxyURL(tid)
+	if !ok {
+		t.Fatal("task egress proxy unavailable")
+	}
+	pu, _ := url.Parse(proxyURL)
+	caPEM, err := os.ReadFile(caFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		t.Fatal("invalid proxy CA")
+	}
+	client := &http.Client{
+		Timeout: 8 * time.Second,
+		Transport: &http.Transport{
+			Proxy:             http.ProxyURL(pu),
+			TLSClientConfig:   &tls.Config{RootCAs: pool},
+			DisableKeepAlives: true,
+		},
+	}
+	get := func() (int, string) {
+		resp, err := client.Get("http://api.allowed.example:" + upPort + "/ok")
+		if err != nil {
+			t.Fatalf("proxy GET failed: %v", err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+	if code, body := get(); code != 200 || body != "rate-ok" {
+		t.Fatalf("first proxy request = %d %q, want 200 (double-counted rate/concurrency?)", code, body)
+	}
+	if code, body := get(); code != 403 || !strings.Contains(body, "rate limit") {
+		t.Fatalf("second immediate proxy request = %d %q, want 403 rate limit", code, body)
 	}
 }

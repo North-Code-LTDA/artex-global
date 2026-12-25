@@ -253,8 +253,9 @@ type Manager struct {
 	// (http/https/socks5, optional user:pass). Empty = direct. When traffic
 	// capture is on it becomes the MITM's upstream; when capture is off it is
 	// injected into agent bash env / WebFetch directly. See ProxyAddr.
-	globalProxy string
-	egressCheck guard.EgressCheck
+	globalProxy   string
+	egressCheck   guard.EgressCheck
+	taskForgotten func(int64)
 }
 
 // Settings keys the UI toggles at runtime.
@@ -885,6 +886,15 @@ func newTaskGuard(ic *intercept.Interceptor, ec guard.EgressCheck) *guard.Guard 
 	g := guard.NewWithInterceptor(ic)
 	g.SetEgressCheck(ec)
 	return g
+}
+
+// SetTaskForgottenHook registers a callback invoked when a live task is removed
+// from the registry (delete/archive) so resources such as proxy tokens can be
+// released.
+func (m *Manager) SetTaskForgottenHook(fn func(int64)) {
+	m.mu.Lock()
+	m.taskForgotten = fn
+	m.mu.Unlock()
 }
 
 // SetEgressCheck wires the deterministic egress/RoE guard into every live task
@@ -1694,6 +1704,7 @@ func rollbackTaskDelete(cause error, trafficStage *traffic.HostDeleteStage, file
 func (m *Manager) forgetTask(id string, numericID int64) {
 	m.mu.Lock()
 	delete(m.tasks, id)
+	hook := m.taskForgotten
 	for _, task := range m.tasks {
 		task.updateLifecycle(func(state *taskLifecycleState) {
 			kept := make([]int64, 0, len(state.SourceTaskIDs))
@@ -1713,6 +1724,9 @@ func (m *Manager) forgetTask(id string, numericID int64) {
 		}
 	}
 	m.mu.Unlock()
+	if numericID > 0 && hook != nil {
+		hook(numericID)
+	}
 }
 
 type stagedTaskPath struct {

@@ -1,8 +1,8 @@
 # P1.1 — Guard de egresso com IP pinado + redirects + flake `-race` (SUMMARY)
 
 Data: 2026-12-25
-Status: implementação concluída no workspace; QA/reviewer independentes e deploy
-incremental pendentes. **Enquanto não estiver em produção, o guard P1 NÃO é barreira
+Status: implementação + correções pós-revisão concluídas no workspace (commit
+`e5d1947` + correções seguintes); QA/reviewer independentes e deploy incremental pendentes. **Enquanto não estiver em produção, o guard P1 NÃO é barreira
 dura para campanhas reais.**
 
 ## Implementado
@@ -43,6 +43,25 @@ dura para campanhas reais.**
 - `agent/proxy_display_test.go`: prompt do worker não vaza credenciais do proxy.
 - `go build/vet`, testes unitários sem DB, `-race` nos testes de orçamento compartilhado e
   egress proxy; frontend vitest 21, i18n, biome 0 erros, tsc, build:static (31 rotas).
+
+## Correções pós-revisão
+- Preflight de Bash/WebFetch não consome mais rate/concorrência (proxy é a única camada
+  para HTTP(S) proxyado; teste `TestServerEgressProxyRateNotDoubleCounted` com RPS=0.1 e
+  max_concurrent=1 + preflight).
+- Validação de `Host` contra alvo em HTTP e HTTPS/CONNECT (403 em mismatch; testes HTTP e
+  HTTPS).
+- Rotação de certificado folha expirado (TTL 24h, cache limitado) + testes com relógio
+  injetado; CA com 0600 garantido e symlink rejeitado.
+- `proxyEnv` limpa `NO_PROXY`/`no_proxy` herdados (teste com env definido).
+- Redirects: rejeita múltiplos `Location`, backslash/controle/userinfo e testa
+  301/302/303/307/308/relativo/protocol-relative; HEAD preserva Content-Length.
+- Proxy com Read/Write/Idle timeouts, deadline CONNECT, WaitGroup no Close; token removido
+  via hook de forget/delete do Manager; `GetTask` antes de qualquer retorno (inclusive
+  guard disabled); fail-closed também para bounty sem task id/proxy.
+- Teste de orçamento de 1s agora usa budget 60s + relógio avançado deterministicamente
+  sob `-race` (sem janela wall-clock).
+- Limitações adicionais documentadas na SPEC (token em env mesma conta, sem cap de
+  conexões por tarefa, `global_proxy` não usado, sem streaming/HTTP2, TTL 24h).
 
 ## Pendências
 - QA independente focada no delta P1.1 + reviewer; deploy incremental (backup/smoke/

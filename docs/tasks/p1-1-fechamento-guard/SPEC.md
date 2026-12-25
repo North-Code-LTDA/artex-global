@@ -52,3 +52,29 @@ Status: em execução no Lote 2 (fallback manual autorizado). Depende de P0/P1/P
 - `global_proxy` upstream não é usado pelo proxy pinado (ele disca o IP validado
   diretamente para garantir pinagem); ambientes que exigem proxy corporativo de saída
   precisarão de extensão futura com CONNECT-para-IP preservando SNI.
+
+## Ajustes pós-revisão (aplicados)
+- Rate/concorrência não são mais contados duas vezes: preflight de Bash/WebFetch valida
+  apenas escopo/exclusões/IPs proibidos/método/janela; o proxy pinado aplica
+  rate/concorrência por requisição HTTP real (MCP/outras ferramentas seguem no preflight).
+- Header `Host` é confrontado com o alvo validado (HTTP e dentro do CONNECT MITM); mismatch
+  retorna 403 (evita vhost/domain-fronting via IP permitido).
+- Certificados folha do MITM são renovados ao expirar (TTL 24h, cache com limite 1024).
+- `proxyEnv` limpa `NO_PROXY`/`no_proxy` herdados para impedir bypass do proxy.
+- CA gravado com permissão 0600 garantida (Chmod explícito) e caminho symlink rejeitado.
+- Servidor do proxy com Read/Write/Idle timeouts, MaxHeaderBytes, deadline no CONNECT,
+  WaitGroup no Close; redirects rejeitam múltiplos `Location`/controle/backslash/userinfo;
+  HEAD/204/304 preservam Content-Length upstream.
+- Token de tarefa é removido no forget/delete de tarefa (hook do Manager); `GetTask` é
+  validado antes de qualquer caminho (incluindo guard disabled); bounty sem task id/proxy
+  cai em fail-closed.
+- Teste de orçamento compartilhado usa budget de 60s + avanço controlado do relógio,
+  eliminando a janela wall-clock sob `-race`.
+
+## Limitações adicionais
+- Token do proxy fica no ambiente das ferramentas Bash da tarefa (mesma conta de SO);
+  não aparece em prompts, tráfego encaminhado/gravado ou logs, mas processos filhos da
+  tarefa conseguem lê-lo (só dá acesso à política da própria tarefa no proxy local).
+- Sem limite dedicado de conexões por tarefa no proxy (timeouts e limites de corpo/header
+  aplicados); `global_proxy` upstream não é usado pelo proxy pinado; sem streaming/HTTP2;
+  certificados folha têm TTL 24h (renovados automaticamente).

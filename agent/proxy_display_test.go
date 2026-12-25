@@ -25,3 +25,21 @@ func TestDisplayProxyAddrStripsCredentials(t *testing.T) {
 		t.Fatal("worker system prompt lost proxy address")
 	}
 }
+
+func TestProxyEnvClearsNoProxy(t *testing.T) {
+	t.Setenv("NO_PROXY", "*")
+	t.Setenv("no_proxy", "allowed.example")
+	env := proxyEnv("http://task:tok@127.0.0.1:1234", "/ca.pem")
+	hasNO, hasNo := false, false
+	for _, kv := range env {
+		if kv == "NO_PROXY=" {
+			hasNO = true
+		}
+		if kv == "no_proxy=" {
+			hasNo = true
+		}
+	}
+	if !hasNO || !hasNo {
+		t.Fatalf("proxyEnv must clear inherited NO_PROXY/no_proxy: %v", env)
+	}
+}

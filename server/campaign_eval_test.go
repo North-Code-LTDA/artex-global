@@ -91,9 +91,10 @@ func TestCampaignEvalSharedTimeStopsAllActiveTasksAndCleansIntents(t *testing.T)
 	log.SetOutput(logBuf)
 	t.Cleanup(func() { log.SetOutput(prevLogOut) })
 
-	// Campaign shared hard time budget = 1s; tasks have no task-level time cap.
+	// Campaign shared hard time budget = 60s; the evaluator clock is advanced
+	// deterministically after both tasks are active (no wall-clock race under -race).
 	campID := setupEvalCampaignFixture(t, m, db.Budget{
-		TimeSeconds: 1,
+		TimeSeconds: 60,
 		MaxTokens:   1_000_000,
 	}, nil)
 
@@ -196,7 +197,7 @@ func TestCampaignEvalSharedTimeStopsAllActiveTasksAndCleansIntents(t *testing.T)
 	// (under -race instrumentation the 1s window could elapse before both tasks
 	// are observed active). Advancing the evaluator clock past the deadline makes
 	// the same stop path run on the next 25ms tick.
-	e.CampaignEvaluator().SetNowFunc(func() time.Time { return time.Now().Add(5 * time.Second) })
+	e.CampaignEvaluator().SetNowFunc(func() time.Time { return time.Now().Add(2 * time.Minute) })
 
 	// Wait for BOTH tasks to be stopped by campaign_budget_time_exhausted well within 5s.
 	waitUntil(t, 6*time.Second, "both campaign tasks stopped on shared time budget", func() bool {

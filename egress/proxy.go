@@ -82,7 +82,8 @@ type Proxy struct {
 	upstream   *tls.Config
 
 	leafMu sync.Mutex
-	leafs  map[string]*tls.Certificate
+	leafs  map[string]*proxyLeaf
+	now    func() time.Time
 
 	tokMu      sync.Mutex
 	tokenTasks map[string]int64
@@ -92,6 +93,12 @@ type Proxy struct {
 	closed    chan struct{}
 	connMu    sync.Mutex
 	conns     map[net.Conn]struct{}
+	wg        sync.WaitGroup
+}
+
+type proxyLeaf struct {
+	cert     *tls.Certificate
+	notAfter time.Time
 }
 
 // NewProxy creates a CA, starts the localhost proxy listener and serves until
@@ -110,7 +117,24 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 	if err := os.MkdirAll(filepath.Dir(cfg.CAFile), 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(cfg.CAFile, caPEM, 0o600); err != nil {
+	if info, statErr := os.Lstat(cfg.CAFile); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("egress proxy: CA path %s is not a regular file", cfg.CAFile)
+		}
+	}
+	caFile, err := os.OpenFile(cfg.CAFile, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := caFile.Chmod(0o600); err != nil {
+		caFile.Close()
+		return nil, err
+	}
+	if _, err := caFile.Write(caPEM); err != nil {
+		caFile.Close()
+		return nil, err
+	}
+	if err := caFile.Close(); err != nil {
 		return nil, err
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -125,15 +149,20 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 		caCert:     caCert,
 		caKey:      caKey,
 		upstream:   cfg.UpstreamTLSConfig,
-		leafs:      map[string]*tls.Certificate{},
+		leafs:      map[string]*proxyLeaf{},
 		tokenTasks: map[string]int64{},
 		taskTokens: map[int64]string{},
 		closed:     make(chan struct{}),
 		conns:      map[net.Conn]struct{}{},
+		now:        time.Now,
 	}
 	p.srv = &http.Server{
 		Handler:           http.HandlerFunc(p.serveHTTP),
+		ReadTimeout:       30 * time.Second,
 		ReadHeaderTimeout: 15 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 	go func() {
 		if err := p.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
@@ -192,6 +221,15 @@ func (p *Proxy) Close() {
 		}
 		p.conns = map[net.Conn]struct{}{}
 		p.connMu.Unlock()
+		done := make(chan struct{})
+		go func() {
+			p.wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
 	})
 }
 
@@ -243,6 +281,8 @@ func (p *Proxy) authenticate(r *http.Request) (int64, bool) {
 }
 
 func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	p.wg.Add(1)
+	defer p.wg.Done()
 	taskID, ok := p.authenticate(r)
 	if !ok {
 		w.Header().Set("Proxy-Authenticate", `Basic realm="artex-egress"`)
@@ -270,6 +310,11 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, taskID int64)
 		writeProxyBlock(w, http.StatusBadRequest, "invalid proxy target")
 		return
 	}
+	if r.Host != "" && !validHostHeader(r.Host, target.Hostname(), targetPort(target)) {
+		log.Printf("[egress-proxy] BLOCK task_id=%d method=%s host=%s reason=host_header_mismatch", taskID, r.Method, target.Hostname())
+		writeProxyBlock(w, http.StatusForbidden, "Host header does not match proxy target")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), proxyRequestTimeout)
 	defer cancel()
 	dec, err := p.authorizer(ctx, taskID, target, r.Method, false)
@@ -290,7 +335,7 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, taskID int64)
 		writeProxyBlock(w, http.StatusForbidden, reason)
 		return
 	}
-	resp, respBody, err := p.roundTrip(ctx, r, target, dec.PinnedIP)
+	resp, reqBody, respBody, err := p.roundTrip(ctx, r, target, dec.PinnedIP)
 	if err != nil {
 		log.Printf("[egress-proxy] upstream error task_id=%d method=%s host=%s: %v", taskID, r.Method, target.Hostname(), err)
 		writeProxyBlock(w, http.StatusBadGateway, "upstream request failed")
@@ -301,8 +346,8 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, taskID int64)
 		writeProxyBlock(w, http.StatusForbidden, blockedReason)
 		return
 	}
-	p.callOnExchange(r, target, resp, respBody)
-	writeResponse(w, resp, respBody)
+	p.callOnExchange(r, target, resp, reqBody, respBody)
+	writeResponse(w, r.Method, resp, respBody)
 }
 
 func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, taskID int64) {
@@ -349,9 +394,16 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, taskID int
 	}
 	req.URL.Scheme = "https"
 	req.URL.Host = net.JoinHostPort(host, port)
-	if req.Host == "" {
-		req.Host = req.URL.Host
+	hostHeader := req.Host
+	if hostHeader == "" {
+		hostHeader = req.URL.Host
 	}
+	if !validHostHeader(hostHeader, host, port) {
+		log.Printf("[egress-proxy] BLOCK task_id=%d method=%s host=%s reason=host_header_mismatch", taskID, req.Method, host)
+		writeBlockedConn(tlsConn, "Host header does not match CONNECT target", "")
+		return
+	}
+	req.Host = hostHeader
 	ctx, reqCancel := context.WithTimeout(context.Background(), proxyRequestTimeout)
 	defer reqCancel()
 	dec, err := p.authorizer(ctx, taskID, req.URL, req.Method, false)
@@ -372,7 +424,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, taskID int
 		writeBlockedConn(tlsConn, reason, "")
 		return
 	}
-	resp, respBody, err := p.roundTrip(ctx, req, req.URL, dec.PinnedIP)
+	resp, reqBody, respBody, err := p.roundTrip(ctx, req, req.URL, dec.PinnedIP)
 	if err != nil {
 		log.Printf("[egress-proxy] upstream error task_id=%d method=%s host=%s: %v", taskID, req.Method, host, err)
 		writeBlockedConn(tlsConn, "upstream request failed", "")
@@ -383,8 +435,8 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, taskID int
 		writeBlockedConn(tlsConn, blockedReason, "")
 		return
 	}
-	p.callOnExchange(req, req.URL, resp, respBody)
-	if err := writeRawResponse(tlsConn, resp, respBody); err != nil {
+	p.callOnExchange(req, req.URL, resp, reqBody, respBody)
+	if err := writeRawResponse(tlsConn, req.Method, resp, respBody); err != nil {
 		return
 	}
 }
@@ -404,10 +456,10 @@ func splitConnectTarget(raw string) (string, string, error) {
 	return strings.Trim(raw, "[]"), "443", nil
 }
 
-func (p *Proxy) roundTrip(ctx context.Context, in *http.Request, target *url.URL, pinnedIP net.IP) (*http.Response, []byte, error) {
+func (p *Proxy) roundTrip(ctx context.Context, in *http.Request, target *url.URL, pinnedIP net.IP) (*http.Response, []byte, []byte, error) {
 	reqBody, err := readBodyLimit(in.Body)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	outReq := in.Clone(ctx)
 	outReq.URL = new(url.URL)
@@ -458,53 +510,27 @@ func (p *Proxy) roundTrip(ctx context.Context, in *http.Request, target *url.URL
 	resp, err := tr.RoundTrip(outReq)
 	tr.CloseIdleConnections()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer resp.Body.Close()
 	respBody, err := readBodyLimit(resp.Body)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	// Preserve the request for OnExchange with the original body.
-	recReq := in.Clone(context.Background())
-	recReq.URL = new(url.URL)
-	*recReq.URL = *target
-	recReq.Body = io.NopCloser(bytes.NewReader(reqBody))
-	recReq.ContentLength = int64(len(reqBody))
-	removeHopByHopHeaders(recReq.Header)
-	recReq.Header.Del("Proxy-Authorization")
-	recReq.Header.Del("Proxy-Connection")
-	outReq.Body = io.NopCloser(bytes.NewReader(reqBody))
-	in.Body = io.NopCloser(bytes.NewReader(reqBody))
-	_ = recReq
-	// Store the sanitized request on a context-free copy for callers via return.
-	resp.Request = outReq
-	outReq.Body = io.NopCloser(bytes.NewReader(reqBody))
-	return resp, respBody, nil
+	return resp, reqBody, respBody, nil
 }
 
-func (p *Proxy) callOnExchange(in *http.Request, target *url.URL, resp *http.Response, respBody []byte) {
+func (p *Proxy) callOnExchange(in *http.Request, target *url.URL, resp *http.Response, reqBody, respBody []byte) {
 	if p.onExchange == nil || in == nil || resp == nil {
 		return
 	}
 	req := in.Clone(context.Background())
 	req.URL = new(url.URL)
 	*req.URL = *target
-	// outReq body was already consumed; reading in.Body again is not safe, so
-	// use the response's associated request when available.
-	if resp.Request != nil {
-		req = resp.Request.Clone(context.Background())
-		req.URL = new(url.URL)
-		*req.URL = *target
-	}
-	var reqBody []byte
-	if req.Body != nil {
-		reqBody, _ = io.ReadAll(req.Body)
-		req.Body = io.NopCloser(bytes.NewReader(reqBody))
-	}
 	removeHopByHopHeaders(req.Header)
 	req.Header.Del("Proxy-Authorization")
 	req.Header.Del("Proxy-Connection")
+	req.Body = nil
 	respCopy := &http.Response{StatusCode: resp.StatusCode, Header: resp.Header.Clone(), Proto: resp.Proto}
 	p.onExchange(ProxyExchange{Request: req, RequestBody: reqBody, Response: respCopy, ResponseBody: respBody})
 }
@@ -513,9 +539,24 @@ func (p *Proxy) validateRedirect(ctx context.Context, taskID int64, base *url.UR
 	if resp == nil || resp.StatusCode < 300 || resp.StatusCode >= 400 || resp.StatusCode == http.StatusNotModified {
 		return ""
 	}
-	loc := strings.TrimSpace(resp.Header.Get("Location"))
+	locs := resp.Header.Values("Location")
+	if len(locs) == 0 {
+		return ""
+	}
+	if len(locs) > 1 {
+		return "multiple redirect Location headers are not allowed"
+	}
+	loc := strings.TrimSpace(locs[0])
 	if loc == "" {
 		return ""
+	}
+	if strings.ContainsAny(loc, "\\\r\n\x00") {
+		return "redirect target contains invalid characters"
+	}
+	for _, r := range loc {
+		if r < 0x20 || r == 0x7f {
+			return "redirect target contains control characters"
+		}
 	}
 	ru, err := base.Parse(loc)
 	if err != nil || ru.Hostname() == "" || (ru.Scheme != "http" && ru.Scheme != "https") || ru.User != nil {
@@ -543,10 +584,15 @@ func (p *Proxy) validateRedirect(ctx context.Context, taskID int64, base *url.UR
 
 func (p *Proxy) leafFor(host string) (*tls.Certificate, error) {
 	host = strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	nowFn := p.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
 	p.leafMu.Lock()
 	defer p.leafMu.Unlock()
-	if c := p.leafs[host]; c != nil {
-		return c, nil
+	if entry := p.leafs[host]; entry != nil && now.Before(entry.notAfter.Add(-time.Hour)) {
+		return entry.cert, nil
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -556,7 +602,6 @@ func (p *Proxy) leafFor(host string) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
 		Subject:      pkix.Name{CommonName: host},
@@ -574,8 +619,11 @@ func (p *Proxy) leafFor(host string) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(p.leafs) >= 1024 {
+		p.leafs = map[string]*proxyLeaf{}
+	}
 	cert := &tls.Certificate{Certificate: [][]byte{der, p.caCert.Raw}, PrivateKey: key}
-	p.leafs[host] = cert
+	p.leafs[host] = &proxyLeaf{cert: cert, notAfter: tmpl.NotAfter}
 	return cert, nil
 }
 
@@ -668,22 +716,69 @@ func writeProxyBlock(w http.ResponseWriter, code int, reason string) {
 	_, _ = io.WriteString(w, "egress blocked: "+reason+"\n")
 }
 
-func writeResponse(w http.ResponseWriter, resp *http.Response, body []byte) {
-	removeHopByHopHeaders(resp.Header)
-	copyHeader := func(dst, src http.Header) {
-		for k := range dst {
-			dst.Del(k)
-		}
-		for k, vs := range src {
-			for _, v := range vs {
-				dst.Add(k, v)
-			}
+func validHostHeader(hostHeader, expectedHost, expectedPort string) bool {
+	h := strings.TrimSpace(hostHeader)
+	if h == "" {
+		return false
+	}
+	host, port := h, ""
+	if hh, pp, err := net.SplitHostPort(h); err == nil {
+		host, port = hh, pp
+	} else if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+		host = strings.Trim(h, "[]")
+	} else if strings.Count(h, ":") == 1 {
+		if i := strings.LastIndexByte(h, ':'); i > 0 {
+			host, port = h[:i], h[i+1:]
 		}
 	}
-	copyHeader(w.Header(), resp.Header)
-	w.Header().Set("Content-Length", fmt.Sprintf("%d", len(body)))
+	host = strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	expectedHost = strings.ToLower(strings.TrimSuffix(strings.Trim(expectedHost, "[]"), "."))
+	if host == "" || host != expectedHost {
+		return false
+	}
+	if port != "" && expectedPort != "" && port != expectedPort {
+		return false
+	}
+	return true
+}
+
+func effectiveContentLength(method string, resp *http.Response, body []byte) (string, bool) {
+	if method == http.MethodHead || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified {
+		if cl := strings.TrimSpace(resp.Header.Get("Content-Length")); cl != "" {
+			return cl, false
+		}
+		if resp.ContentLength >= 0 && resp.ContentLength != 0 {
+			return fmt.Sprintf("%d", resp.ContentLength), false
+		}
+		if resp.StatusCode == http.StatusNotModified || method == http.MethodHead {
+			return "", false
+		}
+		return "", false
+	}
+	return fmt.Sprintf("%d", len(body)), true
+}
+
+func writeResponse(w http.ResponseWriter, method string, resp *http.Response, body []byte) {
+	removeHopByHopHeaders(resp.Header)
+	for k := range w.Header() {
+		w.Header().Del(k)
+	}
+	for k, vs := range resp.Header {
+		for _, v := range vs {
+			w.Header().Add(k, v)
+		}
+	}
+	if cl, set := effectiveContentLength(method, resp, body); set {
+		w.Header().Set("Content-Length", cl)
+	} else if cl != "" {
+		w.Header().Set("Content-Length", cl)
+	} else {
+		w.Header().Del("Content-Length")
+	}
 	w.WriteHeader(resp.StatusCode)
-	_, _ = w.Write(body)
+	if method != http.MethodHead && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified {
+		_, _ = w.Write(body)
+	}
 }
 
 func writeBlockedConn(conn net.Conn, reason, extraHeader string) {
@@ -693,18 +788,26 @@ func writeBlockedConn(conn net.Conn, reason, extraHeader string) {
 	_, _ = conn.Write(body)
 }
 
-func writeRawResponse(conn net.Conn, resp *http.Response, body []byte) error {
+func writeRawResponse(conn net.Conn, method string, resp *http.Response, body []byte) error {
 	removeHopByHopHeaders(resp.Header)
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "HTTP/1.1 %d %s\r\n", resp.StatusCode, http.StatusText(resp.StatusCode))
 	h := resp.Header.Clone()
-	h.Set("Content-Length", fmt.Sprintf("%d", len(body)))
+	if cl, set := effectiveContentLength(method, resp, body); set {
+		h.Set("Content-Length", cl)
+	} else if cl != "" {
+		h.Set("Content-Length", cl)
+	} else {
+		h.Del("Content-Length")
+	}
 	h.Set("Connection", "close")
 	if err := h.Write(&b); err != nil {
 		return err
 	}
 	b.WriteString("\r\n")
-	b.Write(body)
+	if method != http.MethodHead && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotModified {
+		b.Write(body)
+	}
 	_, err := conn.Write(b.Bytes())
 	return err
 }

@@ -606,13 +606,18 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	wk.SetNoaEnabled(s.m.NoaCompactionEnabled)     // 实验功能:noa 上下文压缩(平台级开关,每 run 读)
 	wk.SetRunTimeout(time.Duration(s.agentRunSeconds("worker")) * time.Second)
 	proxyAddr, proxyCACert := s.m.ProxyAddr(), s.m.ProxyCACert()
-	if engagementMode() == db.EngagementModeBounty && taskNum > 0 {
-		if u, ca, ok := s.taskEgressProxyURL(taskNum); ok {
-			proxyAddr, proxyCACert = u, ca
+	if engagementMode() == db.EngagementModeBounty {
+		if taskNum > 0 {
+			if u, ca, ok := s.taskEgressProxyURL(taskNum); ok {
+				proxyAddr, proxyCACert = u, ca
+			} else {
+				// Fail closed: never fall back to an unguarded/direct path for bounty.
+				proxyAddr, proxyCACert = "http://127.0.0.1:1", ""
+				log.Printf("[egress-proxy] task %d unavailable: guarded proxy disabled", taskNum)
+			}
 		} else {
-			// Fail closed: never fall back to an unguarded/direct path for bounty.
 			proxyAddr, proxyCACert = "http://127.0.0.1:1", ""
-			log.Printf("[egress-proxy] task %d unavailable: guarded proxy disabled", taskNum)
+			log.Printf("[egress-proxy] task %s invalid id: guarded proxy disabled", t.ID)
 		}
 	}
 	wk.SetProxy(proxyAddr, proxyCACert)

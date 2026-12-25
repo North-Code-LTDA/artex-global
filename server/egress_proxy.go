@@ -42,14 +42,14 @@ func (s *Server) authorizeEgressProxy(ctx context.Context, taskID int64, target 
 		}
 		return egress.ProxyDecision{Allowed: true, PinnedIP: ips[0]}, nil
 	}
+	pt, err := s.m.pg.GetTask(taskID)
+	if err != nil || pt == nil {
+		return egress.ProxyDecision{Reason: "egress: unable to determine task engagement mode (fail-closed)"}, nil
+	}
 	if !s.m.pg.GetBool(settingEgressGuardEnabled, true) {
 		// Diagnostic mode: policy checks are disabled, but the proxy still pins
 		// the exact IP it resolved so tool traffic stays on one address.
 		return resolvePin()
-	}
-	pt, err := s.m.pg.GetTask(taskID)
-	if err != nil || pt == nil {
-		return egress.ProxyDecision{Reason: "egress: unable to determine task engagement mode (fail-closed)"}, nil
 	}
 	if pt.EngagementMode != db.EngagementModeBounty {
 		return resolvePin()
