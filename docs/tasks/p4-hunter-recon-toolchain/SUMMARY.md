@@ -1,8 +1,12 @@
 # P4 — Deep-dive hunter + recon + toolchain (SUMMARY)
 
 Data: 2026-12-25
-Status: correções das rodadas 1 e 2 de QA/reviewer aplicadas; aguardando revalidação final e deploy incremental.
-Commits: `92127df` (implementação + SPEC/PLAN) + commit de correções P4 (QA/reviewer rodada 1).
+Status: **concluído, validado (QA PASS + reviewer APPROVE) e deployado em `/opt/artex`**.
+Commits: `92127df` (implementação + SPEC/PLAN), `b0b89f9` (correções QA/reviewer rodada 1),
+`65e44dc` (correções QA/reviewer rodada 2), commit de docs/deploy.
+Imagem ativa: `ghcr.io/north-code-ltda/artex-global:sha-65e44dc9266c`
+(anterior `sha-5dd77df38efa`; backup `/opt/artex/backups/20261225T232619Z`).
+Rollback: `./scripts/deploy-prod.sh rollback /opt/artex/backups/20261225T232619Z`.
 
 ## Implementado (P4A–P4D)
 - **P4A — Deep-dive hunter (flag `deep_dive_enabled`, default OFF):**
@@ -150,3 +154,72 @@ Commits: `92127df` (implementação + SPEC/PLAN) + commit de correções P4 (QA/
   que permanece residual (cópia/symlink de binário ou script arbitrário no mesmo UID/container;
   token escopado ainda presente no ambiente Bash do worker, porém sem vazamento no trace e
   com TTL curto; custo do advisory lock global em import grande).
+
+
+## Validação final e deploy (2026-12-25/26 UTC)
+- QA rodada 3 (commit `65e44dc`): **PASS** (build/vet, recon/egress, server P4, agent focado,
+  db focado, check-toolchain 14 testes, frontend i18n/tsc/vitest, probes 22 casos scanner +
+  PII + deep-dive). Reviewer rodada 3: **APPROVE** (sem blocker/high; ressalvas baixas em
+  `REVIEW.md`/`LOTE_PROGRAM.md`).
+- Suítes completas no commit final: `./db` 162.6s, `./agent` 34.7s, `./server` 164.6s (PG
+  fresco, isolado); frontend build:static com rota `/function/recon`; imagem Docker completa
+  amd64 construída com estágios `bounty-tools`/`wayback-builder`.
+- Deploy incremental: `./scripts/deploy-prod.sh build --tag sha-65e44dc9266c` e
+  `deploy sha-65e44dc9266c`; apenas `artex-artex-1` recriado; `artex-postgres-1` preservado.
+- Backup: `/opt/artex/backups/20261225T232619Z` (pg_dump, data, skills, config/env restrito,
+  imagem anterior `ghcr.io/north-code-ltda/artex-global:sha-5dd77df38efa`).
+- Smoke em produção: `/api/health` = `sha-65e44dc9266c`; `/` 200; `/api/settings` sem auth
+  401; `ARTEX_SELFUPDATE_DISABLED=1`; CA do proxy 600; logs sem panic/fatal/migration failed;
+  4 tabelas P4 + 2 colunas P3 presentes; `verifier` + 2 ferramentas ativos; `campaign_enabled=true`
+  e flags P4 ausentes em settings (default false efetivo: `deep_dive_enabled`,
+  `recon_ingest_enabled`, `bounty_toolchain_enabled`, `bounty_active_tools_enabled`,
+  `bounty_passive_datasources` vazio); binários em `/opt/artex-tools/bin` fora do PATH;
+  `/usr/local/bin/artex-bounty-tool --help` OK; `/usr/share/artex/wordlists/common.txt` OK.
+
+## Como testar na UI
+1. Em **System → Settings**, com `campaign_enabled` já ligado, ative **Recon ingestion** (e
+   opcionalmente **Deep-dive hunter** / **Bounty toolchain wrappers**; ativos e datasources
+   passivos ficam off/vazios por default).
+2. Abra **Recon** na sidebar (`/function/recon`), selecione uma tarefa com campanha/policy,
+   cole/importe uma lista (texto, URLs, subdomínios, params, JS, OpenAPI, GraphQL), use
+   **Preview** para ver contagens/amostras de novos/duplicados/fora do escopo/inválidos e
+   **Import** para gravar; a fila priorizada permite marcar testado/ignorar/reenfileirar e o
+   histórico lista os lotes. Itens fora de Company/Policy/exclusions nunca viram alvo/ativo.
+3. Com deep-dive ativo, o planner pode criar intenção `deep_dive` (prompt/`add_intent`);
+   o worker usa orçamento estendido limitado, persiste scratchpad/sub-todos via
+   `hunter_state` (visível no trace como `hunter_step`) e retoma após pausa/restart; no
+   máximo 1 deep-dive ativo por tarefa (inclusive retomada por chat).
+4. Com toolchain ativo, workers bounty recebem o bloco de prompt e o wrapper
+   `artex-bounty-tool` (subfinder/httpx/katana/gau/waybackurls/dnsx/ffuf/nuclei/sqlmap),
+   sujeito a authorize/ingest, escopo, proxy canônico, datasources passivos configurados e
+   opt-in de ativos; leads de nuclei/ffuf/sqlmap viram fatos `untrusted`/leads, nunca
+   findings automáticos. Browser/Playwright/MCP permanecem desligados em bounty.
+5. Para desligar qualquer capacidade P4 sem perder dados, desative as flags em Settings.
+
+## Limitações/riscos residuais (também em `LOTE_PROGRAM.md`)
+- Browser/Playwright/MCP continuam desabilitados em bounty; habilitar exige roteamento pelo
+  proxy pinado e teste (gate P1.2).
+- Templates do nuclei não são embutidos (repositório grande); montar `/opt/nuclei-templates`;
+  sem isso o wrapper falha com erro claro.
+- Scanner de binários brutos cobre Bash/shell_open/shell_send, wrappers, interpretadores
+  inline e substituições conhecidas, mas scripts/sockets/cópias/symlinks executados por
+  código arbitrário no mesmo UID/container permanecem residuais (gate antes de campanha real).
+  A checagem por menção é fail-closed e pode gerar falsos positivos em comandos que citam
+  nomes de ferramentas em dados/arquivos.
+- Token de wrapper é HMAC escopado a task/intent com TTL 2h e redigido das atividades
+  persistidas; ainda reside no ambiente Bash do worker por design (transcript bruto pode
+  conter se o modelo imprimir `env`).
+- Passive datasources acessam terceiros diretamente (sem proxy Company) e só quando
+  explicitamente configurados; lista vazia default nega tudo. Rate de DNS ativo é aplicado
+  pelo wrapper via `-rate-limit` retornado pela autorização (sem contabilização por consulta
+  no servidor). HTTP/ativos são limitados pelo proxy pinado/policy.
+- PII não formatada em segmento/chave neutra (`/users/12345678909`, `?q=11999998888`) é
+  preservada para não corromper IDs; formatos formatados e chaves PII conhecidas são
+  redigidos. Regex de redaction pode ter falsos positivos (ex.: chave `hotel` contém `tel`).
+- Fila de recon não gera intenções automaticamente; fica disponível via API/UI no grafo.
+- Commit de recon segura o advisory lock global de company scope durante o lote (imports
+  grandes serializam mutações de assets); resolução DNS de exclusões IP/CIDR é best-effort
+  com deadline 5s/cap 64 hosts e o proxy pinado revalida no egress real.
+- Orçamento de tokens/custo em deep-dive depende do BudgetGuard de tarefas bounty/campanha;
+  em pentest o deep-dive é limitado por turnos/duração (base ilimitada 0 vira 48/20m).
+- P3 residual: triggers não-verifier sem clamp temporal; decisões manuais auditadas.

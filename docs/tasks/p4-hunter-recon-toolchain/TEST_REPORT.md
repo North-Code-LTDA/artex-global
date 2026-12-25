@@ -140,4 +140,30 @@ Veredito: **FAIL** (2 bloqueadores da rodada 1 fechados; novo bypass residual de
 - `go test ./recon ./egress`, `./server -run TestP4`, `./agent` focado, `./db` focado — OK.
 - `bash scripts/check-toolchain.sh` — OK (14 testes offline + pins).
 - Frontend (biome/i18n/tsc/vitest/build:static) — OK após alteração da UI.
-- Rodada final de QA/reviewer: pendente.
+
+## Rodada 3 — QA independente (commit `65e44dc`) — **PASS**
+- `go build ./... && go vet ./...` — OK.
+- `go test ./recon ./egress` — OK; `go test ./server -run TestP4` — OK (5 testes);
+  `go test ./agent` focado (6 incluindo `TestRedactWorkerSecretScrubsActivity`) — OK;
+  `go test ./db` focado (4 incluindo rollback atômico/bidi) — OK.
+- `bash scripts/check-toolchain.sh` — OK (`Ran 14 tests OK`, pins por artefato).
+- Frontend `check:i18n`, `tsc --noEmit`, vitest 27/27 — OK.
+- Probe independente do scanner (22 casos): todos os bypasses da rodada 2 bloqueados
+  (`env -S`/`--split-string`, `export`/`declare`, `awk`, `$'...'`/`$"..."`, `sub''finder`
+  em `xargs`, `bash -c` com `$()`, `$(echo subfinder)` como comando, `find -ok`, cadeia de
+  20 `env`, `/opt/artex-tools/bin`, `busybox sh -c`); wrapper e comandos benignos
+  permitidos. Probe PII: query/path/cadeias/telefone formatado redigidos; IDs comuns
+  preservados. Reserva de deep-dive rejeita dupla aquisição inclusive mesmo ID; intenção
+  permanece `paused` na rejeição.
+- Suíte completa `./server` também passou em PG fresco na rodada 2 (125.9s) e foi
+  reexecutada pelo autor em `65e44dc` (164.6s; uma execução paralela sob carga falhou por
+  cleanup/DB fechado e passou isolada, compatível com flake de teardown já conhecido).
+- Veredito QA: **PASS**.
+
+## Rodada 3 — Reviewer independente (commit `65e44dc`) — **APPROVE**
+- Nenhum blocker/high novo; todos os achados da rodada 2 efetivamente endereçados.
+- Ressalvas baixas não bloqueantes registradas em `REVIEW.md`/`LOTE_PROGRAM.md`
+  (interpretadores dinâmicos/scripts residuais, falsos positivos conservadores de menção,
+  parse de URL malformada em ffuf — tratado como gate residual, PII não formatada em
+  chave/segmento neutro como tradeoff explícito, token escopado ainda presente no ambiente
+  Bash/transcript potencial).

@@ -132,10 +132,17 @@
   - `artex-postgres-1` — `postgres:16-alpine`, volume nomeado `artex_pgdata -> /var/lib/postgresql/data`.
 - **Acesso:** UI `http://127.0.0.1:8787` / Tailscale `https://vps-01.tail50bfbd.ts.net/`.
   Não tocar em Tailscale `:8443 -> 127.0.0.1:49374` (outro serviço).
-- **Estado atual:** `/opt/artex` no commit `06b36d7`; health OK
-  (`{"ok":true,"service":"artex","version":"0.3.15-global.1"}`); `data/` ~136 KB
-  (índice de tráfego e CA). `.env` contém chaves de configuração/segredos — nunca expor
-  valores.
+- **Estado atual (2026-12-26 UTC):** P0/P1/P1.1/P2/P3/P1.2/P4 concluídos e em produção
+  (`ghcr.io/north-code-ltda/artex-global:sha-65e44dc9266c`; backup
+  `/opt/artex/backups/20261225T232619Z`; anterior `sha-5dd77df38efa`); health OK
+  (`{"ok":true,"service":"artex","version":"sha-65e44dc9266c"}`); `campaign_enabled=true`;
+  flags P3/P4 default off (sem linha em settings; efetivo false); `verifier` + ferramentas
+  P3 presentes; tabelas P4 (`hunter_intent_state`, `recon_imports`, `recon_targets`,
+  `recon_import_items`) presentes; imagem inclui toolchain de bug bounty em
+  `/opt/artex-tools/bin` (fora do PATH) + wrapper `/usr/local/bin/artex-bounty-tool` +
+  wordlist `/usr/share/artex/wordlists`; `data/` contém CA do proxy (600) e dados de
+  runtime. `.env` contém chaves de configuração/segredos — nunca expor valores. Rollback P4:
+  `./scripts/deploy-prod.sh rollback /opt/artex/backups/20261225T232619Z`.
 - **Pipeline de deploy proposto:** gerar imagens do fork com tag imutável por commit
   (`sha-<curto>`), backup lógico (`pg_dump`) + backup de `/opt/artex/data` + tag anterior,
   migrations aditivas/idempotentes, feature flags, `docker compose up -d` do serviço

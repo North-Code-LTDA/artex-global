@@ -112,4 +112,30 @@ Achados remanescentes (tratados na rodada 3):
    limitação de performance; cópia/symlink/script arbitrário no mesmo UID/container permanece
    gate residual pré-campanha real (documentado em `LOTE_PROGRAM.md`).
 
-Rodada 3 (re-revisão final): pendente após commit das correções acima.
+## Rodada 3 — Veredito: APPROVE (com ressalvas não bloqueantes) — commit `65e44dc`
+Confirmado: scanner fecha `$'`/`$"`, `env -S`, `export/declare/typeset/local/readonly`,
+`awk/gawk/...`, `find -exec/-ok`, substituições aninhadas, menções em `xargs`/shell stdin,
+concatenação entre aspas, bloqueio da pasta de binários e profundidade fail-closed; wrapper
+sem qualquer override de ambiente de teste (API/bin/wordlist/templates fixos; testes patcham
+constantes em processo); `ffuf` insere `/FUZZ` antes de query/fragmento; reserva de deep-dive
+rejeita mesmo ID; PII ancorada preserva IDs comuns e redige cadeias; ingest DNS com
+deadline/cache/budget; `upsertReconAsset` propaga erro de proveniência; token TTL 2h e
+`redactWorkerSecret` nas atividades. Nenhum blocker/high novo.
+
+Ressalvas baixas (registradas como dívida/gate residual, não bloqueiam o deploy):
+- Branch de interpretadores inline ainda pode ser contornado por strings montadas
+  dinamicamente/scripts no mesmo UID/container; `su -c`/`alias` não enumerados.
+- Checagem por menção é fail-closed e pode bloquear comandos benignos que citam nomes de
+  ferramentas em dados (`grep nuclei arquivo`, `awk ... nuclei.txt`).
+- `ffuf` com URL malformada pode levantar `ValueError` no `urlsplit` antes de `fail` JSON.
+- Alguns testes de scanner usam `/opt/artex-tools/bin/...` e são interceptados pelo check de
+  pasta antes de exercitar branches específicos; harness de teste patchа todos os `PROD_*`;
+  `check-toolchain.sh` valida apenas `PROD_BIN_DIR` estaticamente (demais constantes fixas no
+  script/Dockerfile).
+- PII não formatada em path/query de chave neutra (`/users/12345678909`, `?q=11999998888`) é
+  preservada como tradeoff para não corromper IDs; chaves PII conhecidas e formatos
+  formatados são redigidos.
+- Token escopado (task/intent, TTL 2h) continua no ambiente Bash do worker e pode aparecer
+  em transcript bruto se o modelo imprimir `env`; atividades persistidas são redigidas.
+- Lock global de company scope mantido durante o lote transacional de import de recon
+  (serializa mutações de assets durante lotes grandes; custo documentado).
