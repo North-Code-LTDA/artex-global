@@ -74,7 +74,7 @@ func (s *Server) checkEgress(ctx context.Context, tool string, input json.RawMes
 	// which enforces rate/concurrency per actual request. Preflight here still
 	// validates scope/exclusions/forbidden IPs/methods/window (and proxy bypass),
 	// but must not consume rate/concurrency tokens a second time.
-	proxyHandled := tool == "Bash" || tool == "bash" || tool == "WebFetch" || tool == "web_fetch"
+	proxyHandled := egress.IsProxyEgressTool(tool)
 	var releases []func()
 	releaseAll := func() {
 		for _, fn := range releases {

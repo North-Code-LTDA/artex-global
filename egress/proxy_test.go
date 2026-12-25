@@ -116,10 +116,12 @@ func TestProxyHTTPPinnedForwardingAndRecord(t *testing.T) {
 	var gotHeader http.Header
 	var gotHost string
 	var hdrMu sync.Mutex
+	var upstreamHits atomic.Int32
 	var gotRecorded atomic.Value
 	var recordMu sync.Mutex
 	var recorded []ProxyExchange
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits.Add(1)
 		hdrMu.Lock()
 		gotHeader = r.Header.Clone()
 		gotHost = r.Host
@@ -207,7 +209,9 @@ func TestProxyHTTPPinnedForwardingAndRecord(t *testing.T) {
 	if headResp.StatusCode != 200 || headResp.Header.Get("Content-Length") != "42" {
 		t.Fatalf("HEAD response status=%d Content-Length=%q", headResp.StatusCode, headResp.Header.Get("Content-Length"))
 	}
-	// Host header mismatch is rejected even for an allowed target.
+	// Host header mismatch is rejected even for an allowed target, before the
+	// upstream is reached.
+	hitsBeforeMismatch := upstreamHits.Load()
 	mismatchReq, _ := http.NewRequest("GET", "http://pinned.invalid:"+port+"/api/test", nil)
 	mismatchReq.Host = "fronted.invalid"
 	mismatchResp, err := client.Do(mismatchReq)
@@ -217,6 +221,9 @@ func TestProxyHTTPPinnedForwardingAndRecord(t *testing.T) {
 	mismatchResp.Body.Close()
 	if mismatchResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("host mismatch status = %d, want 403", mismatchResp.StatusCode)
+	}
+	if upstreamHits.Load() != hitsBeforeMismatch {
+		t.Fatal("host mismatch request reached upstream")
 	}
 	// Denied host gets an HTTP 403 response (not a proxy error).
 	_ = gotRecorded

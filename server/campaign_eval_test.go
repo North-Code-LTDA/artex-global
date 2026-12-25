@@ -193,13 +193,12 @@ func TestCampaignEvalSharedTimeStopsAllActiveTasksAndCleansIntents(t *testing.T)
 	}
 	// Ensure task2 also stamped first_run_at so it's active on the same campaign.
 	_, _ = m.StampTaskFirstRun(task2.ID)
-	// Make the 1s budget expiry deterministic instead of racing the wall clock
-	// (under -race instrumentation the 1s window could elapse before both tasks
-	// are observed active). Advancing the evaluator clock past the deadline makes
-	// the same stop path run on the next 25ms tick.
+	// Make the 60s budget expiry deterministic instead of racing the wall clock:
+	// advancing the evaluator clock well past the deadline makes the same stop
+	// path run on the next 25ms tick. (60s leaves ample startup headroom under -race.)
 	e.CampaignEvaluator().SetNowFunc(func() time.Time { return time.Now().Add(2 * time.Minute) })
 
-	// Wait for BOTH tasks to be stopped by campaign_budget_time_exhausted well within 5s.
+	// Wait for BOTH tasks to be stopped by campaign_budget_time_exhausted well within 6s.
 	waitUntil(t, 6*time.Second, "both campaign tasks stopped on shared time budget", func() bool {
 		return m.TaskStatus(task1.ID) == "done" && m.TaskStatus(task2.ID) == "done" &&
 			e.inflightCount(task1.ID) == 0 && e.inflightCount(task2.ID) == 0

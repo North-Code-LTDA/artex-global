@@ -171,6 +171,14 @@ func TestServerEgressProxyPinnedRedirectsAndKillSwitch(t *testing.T) {
 	if code, _ = get("http://api.allowed.example:" + upPort + "/ok"); code != 200 {
 		t.Fatalf("guard-disabled proxy status = %d, want 200", code)
 	}
+	// Deleting the task invokes the Manager forget hook, which evicts its proxy
+	// token: subsequent requests using the old credential get 407.
+	if _, err := m.DeleteTask(task.ID, DeleteTaskOptions{}); err != nil {
+		t.Fatalf("DeleteTask: %v", err)
+	}
+	if code, _ = get("http://api.allowed.example:" + upPort + "/ok"); code != http.StatusProxyAuthRequired {
+		t.Fatalf("proxy request after task delete = %d, want 407", code)
+	}
 }
 
 func TestServerEgressProxyRateNotDoubleCounted(t *testing.T) {
@@ -232,15 +240,25 @@ func TestServerEgressProxyRateNotDoubleCounted(t *testing.T) {
 	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
 	s.egressResolver = fakeEgressResolver{"api.allowed.example": {net.ParseIP("127.0.0.1")}}
 	tid, _ := strconv.ParseInt(task.ID, 10, 64)
-	// Preflight Bash check must not consume the rate/concurrency slot.
-	in := json.RawMessage(`{"command":"curl -s http://api.allowed.example:` + upPort + `/ok"}`)
+	// Preflight checks must not consume the rate/concurrency slot for proxied tools.
 	runCtx := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: tid, EngagementMode: db.EngagementModeBounty})
-	allowed, reason, release := s.checkEgress(runCtx, "Bash", in)
-	if !allowed {
-		t.Fatalf("preflight denied: %s", reason)
-	}
-	if release != nil {
-		t.Fatal("Bash preflight must not hold a rate/concurrency lease (proxy enforces it)")
+	targetURL := "http://api.allowed.example:" + upPort + "/ok"
+	for _, tc := range []struct {
+		tool  string
+		input string
+	}{
+		{"Bash", `{"command":"curl -s ` + targetURL + `"}`},
+		{"WebFetch", `{"url":"` + targetURL + `"}`},
+		{"shell_open", `{"command":"curl -s ` + targetURL + `"}`},
+		{"shell_send", `{"text":"curl -s ` + targetURL + `"}`},
+	} {
+		allowed, reason, release := s.checkEgress(runCtx, tc.tool, json.RawMessage(tc.input))
+		if !allowed {
+			t.Fatalf("%s preflight denied: %s", tc.tool, reason)
+		}
+		if release != nil {
+			t.Fatalf("%s preflight must not hold a rate/concurrency lease (proxy enforces it)", tc.tool)
+		}
 	}
 
 	proxyURL, caFile, ok := s.taskEgressProxyURL(tid)

@@ -564,6 +564,32 @@ var fileExtensions = map[string]bool{
 	"php": true, "rb": true, "pl": true, "c": true, "h": true, "cpp": true, "java": true, "class": true, "jar": true,
 }
 
+// IsShellEgressTool reports whether toolName is one of the shell-command
+// surfaces whose commands are parsed for network targets.
+func IsShellEgressTool(toolName string) bool {
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "bash", "shell_open", "shell_send", "shell":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsProxyEgressTool reports whether the tool's HTTP(S) egress is routed through
+// the dedicated pinned-IP proxy (so rate/concurrency must be enforced there, not
+// duplicated in the preflight hook).
+func IsProxyEgressTool(toolName string) bool {
+	if IsShellEgressTool(toolName) {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(toolName)) {
+	case "webfetch", "web_fetch":
+		return true
+	default:
+		return false
+	}
+}
+
 // ExtractTargets extracts network targets and detects obvious proxy-bypass
 // attempts from a tool input. An error means the input must be denied
 // fail-closed (bounty mode only; server decides applicability).
@@ -601,7 +627,7 @@ func ExtractTargets(toolName string, input []byte) ([]Target, error) {
 	}
 	findMethod(raw)
 	seenStrings := map[string]bool{}
-	isShellTool := toolName == "Bash" || toolName == "shell_open" || toolName == "shell_send" || toolName == "bash" || toolName == "shell"
+	isShellTool := IsShellEgressTool(toolName)
 	var walk func(v any, key string)
 	walk = func(v any, key string) {
 		switch x := v.(type) {

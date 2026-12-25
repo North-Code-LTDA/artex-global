@@ -93,7 +93,9 @@ type Proxy struct {
 	closed    chan struct{}
 	connMu    sync.Mutex
 	conns     map[net.Conn]struct{}
+	wgMu      sync.Mutex
 	wg        sync.WaitGroup
+	closing   bool
 }
 
 type proxyLeaf struct {
@@ -213,6 +215,9 @@ func (p *Proxy) ForgetTask(taskID int64) {
 // Close stops the listener, closes active connections and waits.
 func (p *Proxy) Close() {
 	p.closeOnce.Do(func() {
+		p.wgMu.Lock()
+		p.closing = true
+		p.wgMu.Unlock()
 		close(p.closed)
 		_ = p.srv.Close()
 		p.connMu.Lock()
@@ -281,7 +286,14 @@ func (p *Proxy) authenticate(r *http.Request) (int64, bool) {
 }
 
 func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	p.wgMu.Lock()
+	if p.closing {
+		p.wgMu.Unlock()
+		http.Error(w, "proxy shutting down", http.StatusServiceUnavailable)
+		return
+	}
 	p.wg.Add(1)
+	p.wgMu.Unlock()
 	defer p.wg.Done()
 	taskID, ok := p.authenticate(r)
 	if !ok {

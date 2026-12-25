@@ -54,7 +54,8 @@ Status: em execução no Lote 2 (fallback manual autorizado). Depende de P0/P1/P
   precisarão de extensão futura com CONNECT-para-IP preservando SNI.
 
 ## Ajustes pós-revisão (aplicados)
-- Rate/concorrência não são mais contados duas vezes: preflight de Bash/WebFetch valida
+- Rate/concorrência não são mais contados duas vezes: preflight de Bash/WebFetch/shell interativo
+  (`shell_open`/`shell_send`/`shell`) valida
   apenas escopo/exclusões/IPs proibidos/método/janela; o proxy pinado aplica
   rate/concorrência por requisição HTTP real (MCP/outras ferramentas seguem no preflight).
 - Header `Host` é confrontado com o alvo validado (HTTP e dentro do CONNECT MITM); mismatch

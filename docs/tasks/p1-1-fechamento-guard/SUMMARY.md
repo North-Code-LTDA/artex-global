@@ -45,9 +45,10 @@ dura para campanhas reais.**
   egress proxy; frontend vitest 21, i18n, biome 0 erros, tsc, build:static (31 rotas).
 
 ## Correções pós-revisão
-- Preflight de Bash/WebFetch não consome mais rate/concorrência (proxy é a única camada
-  para HTTP(S) proxyado; teste `TestServerEgressProxyRateNotDoubleCounted` com RPS=0.1 e
-  max_concurrent=1 + preflight).
+- Preflight de Bash/WebFetch/shell interativo (`shell_open`/`shell_send`/`shell`) não
+  consome mais rate/concorrência (proxy é a única camada para HTTP(S) proxyado; teste
+  `TestServerEgressProxyRateNotDoubleCounted` com RPS=0.1 e max_concurrent=1 + preflight
+  de Bash/WebFetch/shell_open/shell_send; shell interativo herda BashEnv/CA).
 - Validação de `Host` contra alvo em HTTP e HTTPS/CONNECT (403 em mismatch; testes HTTP e
   HTTPS).
 - Rotação de certificado folha expirado (TTL 24h, cache limitado) + testes com relógio
