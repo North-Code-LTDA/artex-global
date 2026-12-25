@@ -429,9 +429,11 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// append hunter_step activity records for auditability.
 	var hunterState *db.HunterState
 	intentID := intent.ID
+	var toolToken string
 	emitWithIntent := func(a db.Activity) {
 		if emit != nil {
 			nid := intentID
+			a = redactWorkerSecret(a, toolToken)
 			a.NodeID, a.Worker = &nid, name
 			emit(a)
 		}
@@ -525,7 +527,13 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	}
 	bashEnv := proxyEnv(w.proxyAddr, w.proxyCACert)
 	if mode == db.EngagementModeBounty && w.toolchainEnvFn != nil {
-		bashEnv = append(bashEnv, w.toolchainEnvFn(taskID, intent.ID, mode)...)
+		tcEnv := w.toolchainEnvFn(taskID, intent.ID, mode)
+		bashEnv = append(bashEnv, tcEnv...)
+		for _, kv := range tcEnv {
+			if strings.HasPrefix(kv, "ARTEX_TOOL_TOKEN=") {
+				toolToken = strings.TrimPrefix(kv, "ARTEX_TOOL_TOKEN=")
+			}
+		}
 	}
 	opts := agentcore.Options{
 		Provider:        w.prov,
@@ -578,6 +586,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	}
 	emitWrap := func(r db.Activity) {
 		if emit != nil {
+			r = redactWorkerSecret(r, toolToken)
 			r.NodeID, r.Worker = &intentID, name
 			emit(r)
 		}
@@ -640,4 +649,17 @@ func (w *Worker) SetToolchainContext(fn func(context.Context) string) { w.toolch
 // SetToolchainEnv wires the per-run wrapper env (API URL/token/task ids).
 func (w *Worker) SetToolchainEnv(fn func(taskID, intentID int64, mode string) []string) {
 	w.toolchainEnvFn = fn
+}
+
+// redactWorkerSecret scrubs the per-run toolchain bearer token from persisted
+// activity summaries/detail so an accidental `env`/`printenv` output cannot leak
+// it into the trace/UI.
+func redactWorkerSecret(a db.Activity, secret string) db.Activity {
+	if secret == "" {
+		return a
+	}
+	const marker = "[REDACTED_TOOL_TOKEN]"
+	a.Summary = strings.ReplaceAll(a.Summary, secret, marker)
+	a.Detail = strings.ReplaceAll(a.Detail, secret, marker)
+	return a
 }

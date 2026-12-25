@@ -55,7 +55,7 @@ container; Node 22 local; sem acesso a `/opt/artex` nem a alvos reais/AUVP.
   filename rejeita bidi/format chars; testes adicionados (incl. probe QA).
 - **Toolchain/campanha/token**: `bountyToolchainEnabledBool` exige `campaign_enabled`;
   authorize/ingest negam com campanha off; tokens passam a ser HMAC por task+intent com
-  expiração 12h (segredo global só como chave, nunca enviado); authorize/ingest validam o
+  expiração inicial 12h reduzida para 2h na rodada 3 (segredo global só como chave, nunca enviado); authorize/ingest validam o
   token contra `task_id`/`intent_id` do corpo (cross-task/cross-intent/segredo bruto → 401);
   authorize retorna `proxy_url` canônico do proxy pinado; wrapper compara com env e falha em
   mismatch; wrapper fixa API local/loopback (override só em `ARTEX_TOOL_TESTING=1`),
@@ -92,5 +92,52 @@ container; Node 22 local; sem acesso a `/opt/artex` nem a alvos reais/AUVP.
 - Frontend: biome 0 erros, check:i18n 5 locales, tsc, vitest 27/27, build:static com
   `/function/recon` — OK.
 
-## Rodada 2 — QA independente (revalidação)
-Pendente após commit de correções (timebox 20–30 min, somente ambientes locais).
+## Rodada 2 — QA independente (commit `b0b89f9`)
+Veredito: **FAIL** (2 bloqueadores da rodada 1 fechados; novo bypass residual de scanner).
+- `go build/vet`, `recon/egress`, `db` focado, `agent`, `server` P4, `server` completo (125.9s,
+  sem flake), `check-toolchain.sh` (12 testes), frontend (vitest 27, i18n, tsc, biome,
+  build:static) — todos OK.
+- PII do probe QA redigido corretamente; tokens HMAC/campanha/proxy canônico/env de filhos/
+  ffuf/ingest/atomicidade/deep-dive destacado confirmados.
+- Achado novo R2-1 **[Alto]**: bypass residual do scanner de binários brutos:
+  `env -S "/opt/artex-tools/bin/nuclei ..."`, `export c=/opt/artex-tools/bin/nuclei; $c ...`,
+  `awk 'BEGIN{system("/opt/artex-tools/bin/nuclei ...")}'`.
+- Achado novo R2-2 **[Baixo]**: telefone formatado `+55 11 99999-8888` redigido parcialmente.
+- Cosméticos: `phone=11999998888` rotulado como CPF (sem vazamento).
+
+## Rodada 3 — correções adicionais (pós-QA/reviewer rodada 2, aguardando revalidação final)
+- Scanner: `env -S`/`--split-string`/`-S...` escaneia o argumento; `export`/`declare`/
+  `typeset`/`local`/`readonly` armazenam atribuições; `awk`/`gawk`/`mawk`/`nawk` e demais
+  interpretadores inline bloqueados por menção; quotes ANSI-C/locale `$'...'`/`$"..."`;
+  `stripShellQuotes` cobre concatenação `sub''finder` em `xargs`/shell stdin/interpretadores;
+  `scan()` aplica substituições `$()`/backticks em todo comando aninhado; substituição como
+  comando/argumento com nome banido falha fechado; `find -ok/-okdir`; profundidade de
+  scanner/wrappers/substituições falha fechado; caminho `/opt/artex-tools/bin` bloqueado;
+  testes ampliados com todos os casos QA/reviewer.
+- Wrapper: removido o hook de ambiente `ARTEX_TOOL_TESTING` e todos os overrides por env do
+  artefato de produção (API URL loopback fixa, bin dir/wordlist/templates fixos; testes
+  offline carregam o módulo e patcham constantes em processo). Wordlist confinada por
+  realpath; `ffuf` insere `/FUZZ` no path antes de query/fragmento (`urllib.parse`);
+  `ARTEX_*` removidos do env dos filhos; timeout validado; saída sanitizada. 14 testes
+  offline PASS.
+- Deep-dive: `reserveDetachedDeepDive` rejeita também `active == node.ID` (duas retomadas
+  concorrentes não podem ambas "adquirir"); teste de mesmo ID adicionado.
+- Token: TTL reduzido para 2h; worker redige o token das atividades persistidas
+  (`redactWorkerSecret`) antes do trace/UI; teste adicionado.
+- Recon: padrões de PII ancorados ao valor/segmento inteiro (números comuns como
+  `12345678901` preservados; chave de query com nome PII redige o valor inteiro); path
+  sensível propaga a redação por cadeias (`/password/reset/<x>`, `/invite/activate/<x>`);
+  telefone formatado redigido por inteiro; testes adicionados.
+- Ingest toolchain: resolução DNS best-effort para exclusões IP/CIDR com deadline total 5s,
+  cache por host e budget 64 hosts; `upsertReconAsset` propaga erro de vínculo de
+  proveniência (rollback atômico garante ausência de órfãos).
+- Docs atualizados; limitações residuais registradas (cópias/symlinks de binários via
+  scripts arbitrários e leitura do env Bash pelo próprio agente dentro do mesmo UID/container
+  permanecem gate pré-campanha real; token escopado/expirável e redigido do trace).
+
+### Verificação do autor (pós-correções rodada 2)
+- `go build ./...`, `go vet ./...` — OK.
+- `go test ./recon ./egress`, `./server -run TestP4`, `./agent` focado, `./db` focado — OK.
+- `bash scripts/check-toolchain.sh` — OK (14 testes offline + pins).
+- Frontend (biome/i18n/tsc/vitest/build:static) — OK após alteração da UI.
+- Rodada final de QA/reviewer: pendente.

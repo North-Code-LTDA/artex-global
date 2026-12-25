@@ -1452,7 +1452,7 @@ func (e *Engine) reserveDetachedDeepDive(taskID string, node *db.Node) (bool, er
 	}
 	e.deepDiveMu.Lock()
 	defer e.deepDiveMu.Unlock()
-	if active := e.deepDiveActive[taskID]; active != 0 && active != node.ID {
+	if active := e.deepDiveActive[taskID]; active != 0 {
 		return false, fmt.Errorf("%w: deep-dive intent %d is already active for this task", errWorkControlConflict, active)
 	}
 	e.deepDiveActive[taskID] = node.ID

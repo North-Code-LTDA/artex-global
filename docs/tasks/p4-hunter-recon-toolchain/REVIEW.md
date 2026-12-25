@@ -50,11 +50,12 @@ reserva de deep-dive em retomada destacada e um teste que mascara regressão.
   `v1.task.intent.exp.hmac` (12h) validado contra task/intent do corpo; authorize/ingest
   rejeitam segredo bruto, cross-task e cross-intent (401); wrapper remove `ARTEX_*` do env
   dos filhos; comandos que citam `ARTEX_TOOL_TOKEN` são bloqueados.
-- **Alto (wrapper):** produção fixa API loopback/127.0.0.1:8787, bin dir
-  `/opt/artex-tools/bin`, wordlist e templates; overrides apenas em
-  `ARTEX_TOOL_TESTING=1`; proxy canônico vem do authorize (`proxy_url`) e mismatch com env
-  falha; wordlist confinada por realpath; timeout inválido → JSON exit 2; saída sanitizada;
-  `ffuf` recebe `/FUZZ`; testes ampliados (12 casos).
+- **Alto (wrapper):** (corrigido definitivamente na rodada 3) hook `ARTEX_TOOL_TESTING` e
+  overrides por env removidos do artefato de produção: API loopback fixa, bin dir/wordlist/
+  templates fixos; testes offline carregam o módulo e patcham constantes em processo; proxy
+  canônico vem do authorize (`proxy_url`) e mismatch com env falha; wordlist confinada por
+  realpath; timeout inválido → JSON exit 2; saída sanitizada; `ffuf` recebe `/FUZZ` no path
+  antes de query/fragmento; 14 testes offline.
 - **Alto (recon):** PII (e-mail/CPF/cartão/telefone) e tokens redigidos em query/path
   decodificado; query malformada rejeitada; valores repetidos ordenados; inválidos
   sanitizados; limite de entradas inclui duplicadas/inválidas; testes do probe QA.
@@ -72,3 +73,43 @@ reserva de deep-dive em retomada destacada e um teste que mascara regressão.
 - **Baixos:** bidi/format removidos de filename/hunter state; trace trunca por runas;
   deadline DNS total 5s/cap 64; UI rejeita UTF-8 inválido com `TextDecoder(fatal)`;
   `check-toolchain.sh` valida cada pin/checksum; wrapper tests ampliados.
+
+
+## Rodada 2 — Veredito: REQUEST_CHANGES (commit `b0b89f9`)
+Avanços confirmados: campanha obrigatória no toolchain, token HMAC por task/intent,
+proxy canônico, commit transacional, ingest com escopo/limite/untrusted, asserção de teste
+corrigida, bidi/truncamento, UTF-8 estrito da UI, env de filhos/amostras/timeout do wrapper.
+Achados remanescentes (tratados na rodada 3):
+1. **Bloqueante**: scanner ainda contornável por `$'...'`/`$"..."`, `env -S`, concatenação
+   `sub''finder` em `xargs`/shell, substituição dentro de `bash -c`, `$(echo subfinder)` como
+   comando, `find -ok`, caminho alternativo/symlink de binário, profundidade fail-open e CPU.
+   → Corrigido: tokenizer trata `$'`/`$"`; `env -S`/`--split-string`; `export/declare/typeset/
+   local/readonly`; `awk/gawk/mawk/nawk` + interpretadores inline; `stripShellQuotes` para
+   menções em `xargs`/shell stdin/interpretadores; `scan()` varre substituições em comandos
+   aninhados; `bannedMentioned` dentro de substituições falha fechado; `find -exec/-ok`;
+   profundidade > limites falha fechado; `/opt/artex-tools/bin` bloqueado no Bash.
+2. **Alto**: `ARTEX_TOOL_TESTING=1` controlável pelo agente reabria overrides do wrapper.
+   → Corrigido: hook e overrides de ambiente removidos do script de produção; testes usam
+   harness que carrega o módulo e altera constantes em processo; teste de override de API/
+   wordlist por env confirma que são ignorados.
+3. **Alto**: corrida em `reserveDetachedDeepDive` com `active == node.ID`.
+   → Corrigido: qualquer `active != 0` é rejeitado; teste de dupla reserva do mesmo ID.
+4. **Médio**: telefone/regex sem âncora corrompia IDs numéricos/parciais; cadeia de path
+   sensível não propagava redação.
+   → Corrigido: padrões ancorados ao valor/segmento; chaves PII redigem valor inteiro;
+   `redactNext` propaga por palavras sensíveis; testes com IDs comuns e cadeias
+   `/password/reset/<x>`, `/invite/activate/<x>`, telefone formatado.
+5. **Médio**: DNS sem deadline no ingest do toolchain; `ffuf` com query/fragmento incorreto.
+   → Corrigido: deadline total 5s/cache/budget 64 no ingest; `ffuf` insere `/FUZZ` no path
+   via `urllib.parse` antes de query/fragmento; testes.
+6. **Médio/Baixo**: token em BashEnv/TTL 12h/sem redação no trace; fatos `confirmed` com
+   marcador `untrusted` não consumido; skips de PG em fixtures; lock global do commit de recon
+   durante lotes grandes; cópia/symlink de binários via script arbitrário.
+   → Mitigado: TTL 2h, token redigido das atividades (`redactWorkerSecret`) e bloqueio do
+   caminho da pasta de binários; fatos sanitizados/marcados `untrusted` (detecção semântica de
+   prompt injection em texto livre permanece limitação documentada); skips de PG seguem o
+   padrão do repositório (CI sempre usa PostgreSQL); custo do advisory lock documentado como
+   limitação de performance; cópia/symlink/script arbitrário no mesmo UID/container permanece
+   gate residual pré-campanha real (documentado em `LOTE_PROGRAM.md`).
+
+Rodada 3 (re-revisão final): pendente após commit das correções acima.

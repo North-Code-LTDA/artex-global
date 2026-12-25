@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/egress"
@@ -297,13 +298,37 @@ func (s *Server) toolchainIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pol := egress.BuildPolicy(data, s.egressResolver)
+	// Bound best-effort DNS resolution for IP/CIDR exclusions across the whole
+	// ingest request (same rationale as recon import: avoid 2000×3s worst case).
+	resolveCtx := r.Context()
+	cancelResolve := func() {}
+	resolveCache := map[string][]net.IP{}
+	resolveBudget := 64
+	if pol.HasIPExclusions() {
+		resolveCtx, cancelResolve = context.WithTimeout(r.Context(), 5*time.Second)
+	}
+	defer cancelResolve()
+	checkScoped := func(host, path, raw string) error {
+		if !pol.HasIPExclusions() || host == "" || net.ParseIP(host) != nil {
+			return pol.CheckTargetScope(host, path, raw, nil)
+		}
+		ips, ok := resolveCache[host]
+		if !ok && resolveBudget > 0 && resolveCtx.Err() == nil {
+			resolveBudget--
+			if resolved, err := egress.ResolveHost(resolveCtx, s.egressResolver, host); err == nil {
+				ips = resolved
+			}
+			resolveCache[host] = ips
+		}
+		return pol.CheckTargetScopeResolved(host, path, raw, ips)
+	}
 	targetHost, targetPath, targetRaw, targetInScope, terr := toolchainScopeTarget(req.Target)
 	if terr != nil {
 		writeErr(w, http.StatusBadRequest, "invalid target")
 		return
 	}
 	if targetHost != "" {
-		if err := s.checkToolchainScope(r.Context(), pol, targetHost, targetPath, targetRaw); err != nil {
+		if err := checkScoped(targetHost, targetPath, targetRaw); err != nil {
 			writeErr(w, http.StatusForbidden, db.SanitizeVerificationText(err.Error(), 300))
 			return
 		}
@@ -325,7 +350,7 @@ func (s *Server) toolchainIngest(w http.ResponseWriter, r *http.Request) {
 		}
 		item = sanitizeParsedItem(item)
 		path, rawURL := item.TargetPathURL()
-		if err := s.checkToolchainScope(r.Context(), pol, item.TargetHost(), path, rawURL); err != nil {
+		if err := checkScoped(item.TargetHost(), path, rawURL); err != nil {
 			outOfScope++
 			continue
 		}

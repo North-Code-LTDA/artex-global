@@ -14,6 +14,25 @@ from pathlib import Path
 SCRIPT = str(Path(__file__).resolve().parent / "artex-bounty-tool")
 PROXY = "http://127.0.0.1:9999"
 
+# Offline tests load the wrapper as a Python module in a child process and patch
+# its fixed production constants in-process; the production script itself has no
+# environment/CLI override for API URL, binary dir, wordlists or templates.
+HARNESS = r"""
+import importlib.util, json, sys
+from importlib.machinery import SourceFileLoader
+script = sys.argv[1]
+overrides = json.loads(sys.argv[2])
+args = sys.argv[3:]
+loader = SourceFileLoader("artex_bounty_tool_under_test", script)
+spec = importlib.util.spec_from_loader(loader.name, loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+for key, value in overrides.items():
+    setattr(mod, key, value)
+sys.argv = ["artex-bounty-tool"] + args
+mod.main()
+"""
+
 
 class MockAPI:
     def __init__(self):
@@ -69,6 +88,10 @@ class WrapperTests(unittest.TestCase):
         self.dir = Path(self.tmp.name)
         self.bindir = self.dir / "bin"
         self.bindir.mkdir()
+        self.wordlist_dir = self.dir / "wordlists"
+        self.wordlist_dir.mkdir()
+        self.templates_dir = self.dir / "templates"
+        self.templates_dir.mkdir()
         self.api = MockAPI()
 
     def tearDown(self):
@@ -84,11 +107,9 @@ class WrapperTests(unittest.TestCase):
     def http_auth(self, action="http"):
         return {"allowed": True, "action": action, "proxy_url": PROXY, "proxy_required": True}
 
-    def run_wrapper(self, args, extra_env=None, testing=True):
+    def run_wrapper(self, args, extra_env=None, overrides=None, direct=False):
         env = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "ARTEX_TOOL_BIN_DIR": str(self.bindir),
-            "ARTEX_API_URL": f"http://127.0.0.1:{self.api.port}",
             "ARTEX_TOOL_TOKEN": "test-token",
             "ARTEX_TASK_ID": "7",
             "ARTEX_INTENT_ID": "11",
@@ -96,11 +117,20 @@ class WrapperTests(unittest.TestCase):
             "HTTP_PROXY": PROXY,
             "HTTPS_PROXY": PROXY,
         }
-        if testing:
-            env["ARTEX_TOOL_TESTING"] = "1"
         if extra_env:
             env.update(extra_env)
-        return subprocess.run([sys.executable, SCRIPT] + args, env=env, capture_output=True, text=True, timeout=30)
+        if direct:
+            return subprocess.run([sys.executable, SCRIPT] + args, env=env, capture_output=True, text=True, timeout=30)
+        cfg = {
+            "PROD_API_URL": f"http://127.0.0.1:{self.api.port}",
+            "PROD_BIN_DIR": str(self.bindir),
+            "PROD_WORDLIST_DIR": str(self.wordlist_dir),
+            "PROD_NUCLEI_TEMPLATES_DIR": str(self.templates_dir),
+        }
+        if overrides:
+            cfg.update(overrides)
+        cmd = [sys.executable, "-c", HARNESS, SCRIPT, json.dumps(cfg)] + args
+        return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)
 
     def test_subfinder_passive_ingests_assets_and_strips_proxy_and_token(self):
         self.fake_tool("subfinder", """
@@ -189,9 +219,7 @@ echo '{"host":"'${host}'","a":["203.0.113.10"]}'
 
     def test_ffuf_appends_fuzz_and_ingests_results(self):
         self.api.authorize_response = self.http_auth("active")
-        wl_dir = self.dir / "wordlists"
-        wl_dir.mkdir()
-        (wl_dir / "common.txt").write_text("admin\n", encoding="utf-8")
+        (self.wordlist_dir / "common.txt").write_text("admin\n", encoding="utf-8")
         self.fake_tool("ffuf", """
 u=""; o=""; wl=""
 while [ $# -gt 0 ]; do
@@ -206,8 +234,7 @@ case "$u" in *FUZZ*) ;; *) echo "missing FUZZ in $u" >&2; exit 9;; esac
 case "$wl" in *"/wordlists/common.txt") ;; *) echo "bad wordlist $wl" >&2; exit 9;; esac
 printf '{"results":[{"url":"https://example.com/admin","status":200}]}' > "$o"
 """)
-        proc = self.run_wrapper(["ffuf", "--target", "https://example.com", "--wordlist", "common.txt"],
-                                {"ARTEX_WORDLIST_DIR": str(wl_dir)})
+        proc = self.run_wrapper(["ffuf", "--target", "https://example.com", "--wordlist", "common.txt"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(self.api.requests[0]["body"]["target"], "https://example.com/FUZZ")
         ingest = self.api.requests[1]["body"]
@@ -216,13 +243,10 @@ printf '{"results":[{"url":"https://example.com/admin","status":200}]}' > "$o"
 
     def test_nuclei_emits_leads_as_facts_only(self):
         self.api.authorize_response = self.http_auth("active")
-        templates = self.dir / "templates"
-        templates.mkdir()
         self.fake_tool("nuclei", """
 echo '{"template-id":"tech-detect","info":{"severity":"info"},"matched-at":"https://example.com/"}'
 """)
-        proc = self.run_wrapper(["nuclei", "--target", "https://example.com"],
-                                {"ARTEX_NUCLEI_TEMPLATES_DIR": str(templates)})
+        proc = self.run_wrapper(["nuclei", "--target", "https://example.com"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         ingest = self.api.requests[1]["body"]
         self.assertEqual(ingest["assets"], [])
@@ -274,14 +298,45 @@ echo "back-end DBMS is MySQL; the parameter id is vulnerable"
         self.assertFalse(out["ok"])
         self.assertIn("TIMEOUT", out["error"])
 
-    def test_production_ignores_api_url_env_override(self):
-        # Without explicit test mode the override must be ignored; the wrapper uses
-        # the fixed loopback default and never contacts the mock API URL.
-        proc = self.run_wrapper(["subfinder", "--target", "example.com"], testing=False)
+    def test_production_ignores_api_url_and_dir_env_overrides(self):
+        # The production script has no env override hook: API URL/bin dir/wordlist
+        # env vars are ignored and never redirect the token to the mock server.
+        proc = self.run_wrapper(
+            ["subfinder", "--target", "example.com"],
+            extra_env={"ARTEX_API_URL": f"http://127.0.0.1:{self.api.port}", "ARTEX_TOOL_BIN_DIR": str(self.bindir)},
+            direct=True,
+        )
         self.assertNotEqual(proc.returncode, 0)
         self.assertEqual(len(self.api.requests), 0)
         out = json.loads(proc.stdout)
         self.assertFalse(out["ok"])
+
+    def test_wordlist_env_override_is_ignored(self):
+        self.api.authorize_response = self.http_auth("active")
+        self.fake_tool("ffuf", "exit 0")
+        proc = self.run_wrapper(
+            ["ffuf", "--target", "https://example.com", "--wordlist", "passwd"],
+            extra_env={"ARTEX_WORDLIST_DIR": "/etc"},
+        )
+        self.assertEqual(proc.returncode, 4)
+        out = json.loads(proc.stdout)
+        self.assertIn("wordlist not found", out["error"])
+        self.assertEqual(len(self.api.requests), 1)
+
+    def test_ffuf_puts_fuzz_in_path_before_query(self):
+        self.api.authorize_response = self.http_auth("active")
+        (self.wordlist_dir / "common.txt").write_text("admin\n", encoding="utf-8")
+        self.fake_tool("ffuf", """
+u=""; o=""
+while [ $# -gt 0 ]; do
+  case "$1" in -u) u="$2"; shift 2;; -o) o="$2"; shift 2;; *) shift;; esac
+done
+[ "$u" = "https://example.com/search/FUZZ?q=1" ] || { echo "bad target $u" >&2; exit 9; }
+printf '{"results":[]}' > "$o"
+""")
+        proc = self.run_wrapper(["ffuf", "--target", "https://example.com/search?q=1", "--wordlist", "common.txt"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.api.requests[0]["body"]["target"], "https://example.com/search/FUZZ?q=1")
 
 
 if __name__ == "__main__":

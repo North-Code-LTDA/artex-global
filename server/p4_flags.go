@@ -123,7 +123,7 @@ func (s *Server) toolAPIToken() (string, error) {
 	return strings.TrimSpace(v), nil
 }
 
-const toolTokenTTL = 12 * time.Hour
+const toolTokenTTL = 2 * time.Hour
 
 // toolTokenFor derives a short-lived tool-wrapper token bound to one task and
 // intent. The global secret in settings is only an HMAC key and is never sent

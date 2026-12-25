@@ -250,3 +250,17 @@ func containsString(list []string, v string) bool {
 	}
 	return false
 }
+
+func TestRedactWorkerSecretScrubsActivity(t *testing.T) {
+	in := db.Activity{Kind: "tool_result", Summary: "token=abc123secret", Detail: "env\nARTEX_TOOL_TOKEN=abc123secret\nmore"}
+	out := redactWorkerSecret(in, "abc123secret")
+	if strings.Contains(out.Summary, "abc123secret") || strings.Contains(out.Detail, "abc123secret") {
+		t.Fatalf("secret persisted in activity: %+v", out)
+	}
+	if !strings.Contains(out.Summary, "[REDACTED_TOOL_TOKEN]") || !strings.Contains(out.Detail, "[REDACTED_TOOL_TOKEN]") {
+		t.Fatalf("placeholder missing: %+v", out)
+	}
+	if same := redactWorkerSecret(in, ""); same.Detail != in.Detail {
+		t.Fatalf("empty secret must be a no-op: %+v", same)
+	}
+}

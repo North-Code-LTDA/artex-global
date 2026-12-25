@@ -67,17 +67,13 @@ def env_required(name: str) -> str:
     return v
 
 
-def testing_mode() -> bool:
-    return os.environ.get("ARTEX_TOOL_TESTING") == "1"
-
-
 def api_base_url() -> str:
-    """Production fixes the local API URL; test mode may override with a loopback URL only."""
+    """The wrapper always talks to the fixed local ARTEX API (loopback only).
+
+    There is deliberately no environment override in production; offline tests
+    load this module and patch the module constants in-process instead.
+    """
     raw = PROD_API_URL
-    if testing_mode():
-        override = os.environ.get("ARTEX_API_URL", "").strip()
-        if override:
-            raw = override
     try:
         u = urllib.parse.urlsplit(raw)
     except ValueError:
@@ -91,12 +87,8 @@ def api_base_url() -> str:
     return f"{u.scheme}://{u.netloc}"
 
 
-def artifact_dir(env_name: str, default: str) -> str:
-    """Production uses fixed paths; only explicit test mode may override."""
-    if testing_mode():
-        v = os.environ.get(env_name, "").strip()
-        if v:
-            return v
+def artifact_dir(_env_name: str, default: str) -> str:
+    """Fixed production path; no environment override (tests patch module constants)."""
     return default
 
 
@@ -510,7 +502,11 @@ def main() -> None:
     if not target or len(target) > 2048 or any(ord(c) < 32 for c in target):
         fail("invalid --target", 2)
     if tool == "ffuf" and "FUZZ" not in target:
-        target = target.rstrip("/") + "/FUZZ"
+        parts = urllib.parse.urlsplit(target)
+        path = parts.path or ""
+        if not path.endswith("/"):
+            path += "/"
+        target = urllib.parse.urlunsplit((parts.scheme, parts.netloc, path + "FUZZ", parts.query, parts.fragment))
 
     auth = authorize(tool, target)
     action = auth.get("action") or ("passive" if tool in PASSIVE_TOOLS else ("dns" if tool == "dnsx" else ("http" if tool in ("httpx", "katana") else "active")))

@@ -63,15 +63,30 @@ func bountyDirectToolchainInvocation(tool string, input json.RawMessage) (string
 	if strings.Contains(cmd, "ARTEX_TOOL_TOKEN") {
 		return "ARTEX_TOOL_TOKEN", true
 	}
-	sc := &shellScanner{
-		banned:  rawToolchainBinaries,
-		vars:    map[string]string{},
-		fullCmd: cmd,
+	if strings.Contains(cmd, "/opt/artex-tools/bin") {
+		return "toolchain-bin-dir", true
 	}
-	if res, bad := sc.scanSubstitutions(cmd, 0); bad {
-		return res, true
+	sc := &shellScanner{
+		banned:     rawToolchainBinaries,
+		vars:       map[string]string{},
+		fullCmd:    cmd,
+		mentionCmd: stripShellQuotes(cmd),
 	}
 	return sc.scan(cmd, 0)
+}
+
+// stripShellQuotes removes quote/escape characters so split literals such as
+// sub”finder or $'subfinder' are still recognized in fail-closed checks.
+func stripShellQuotes(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == '\'' || r == '"' || r == '\\' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // scanSubstitutions inspects commands inside $(...) and backticks even when
@@ -79,7 +94,7 @@ func bountyDirectToolchainInvocation(tool string, input json.RawMessage) (string
 // single word).
 func (sc *shellScanner) scanSubstitutions(cmd string, depth int) (string, bool) {
 	if depth > 4 {
-		return "", false
+		return "nested-shell", true
 	}
 	inSingle, inDouble := false, false
 	for i := 0; i < len(cmd); i++ {
@@ -134,8 +149,14 @@ func (sc *shellScanner) scanSubstitutions(cmd string, depth int) (string, bool) 
 			if level != 0 || end <= i+2 {
 				end = len(cmd)
 			}
-			if res, bad := sc.scan(cmd[i+2:end], depth+1); bad {
+			inner := cmd[i+2 : end]
+			if res, bad := sc.scan(inner, depth+1); bad {
 				return res, true
+			}
+			// Command substitution can synthesize a command name or argument
+			// (e.g. $(echo subfinder)); fail closed if a banned name appears inside.
+			if name := bannedMentioned(stripShellQuotes(inner), sc.banned); name != "" {
+				return name, true
 			}
 			i = end
 			continue
@@ -149,8 +170,12 @@ func (sc *shellScanner) scanSubstitutions(cmd string, depth int) (string, bool) 
 				j++
 			}
 			if j > i+1 {
-				if res, bad := sc.scan(cmd[i+1:j], depth+1); bad {
+				inner := cmd[i+1 : j]
+				if res, bad := sc.scan(inner, depth+1); bad {
 					return res, true
+				}
+				if name := bannedMentioned(stripShellQuotes(inner), sc.banned); name != "" {
+					return name, true
 				}
 			}
 			i = j
@@ -177,6 +202,10 @@ func shellTokenize(cmd string) []shellToken {
 	for i := 0; i < len(rs); i++ {
 		r := rs[i]
 		switch {
+		case r == '$' && i+1 < len(rs) && (rs[i+1] == '\'' || rs[i+1] == '"'):
+			// ANSI-C ($'...') / locale ($"...") quoting: drop the '$' prefix so the
+			// quoted body still forms the word and is inspected normally.
+			continue
 		case r == '\'':
 			i++
 			for i < len(rs) && rs[i] != '\'' {
@@ -220,9 +249,10 @@ func shellTokenize(cmd string) []shellToken {
 }
 
 type shellScanner struct {
-	banned  map[string]bool
-	vars    map[string]string
-	fullCmd string
+	banned     map[string]bool
+	vars       map[string]string
+	fullCmd    string
+	mentionCmd string
 }
 
 func (sc *shellScanner) expand(w string) string {
@@ -278,8 +308,11 @@ func bannedMentioned(text string, banned map[string]bool) string {
 }
 
 func (sc *shellScanner) scan(cmd string, depth int) (string, bool) {
-	if depth > 4 {
-		return "", false
+	if depth > 8 {
+		return "nested-shell", true
+	}
+	if res, bad := sc.scanSubstitutions(cmd, depth); bad {
+		return res, true
 	}
 	toks := shellTokenize(cmd)
 	var seg []string
@@ -341,6 +374,11 @@ func (sc *shellScanner) processSegment(words []string, depth int) (string, bool)
 	if len(words) == 0 {
 		return "", false
 	}
+	if depth > 16 {
+		return "nested-shell", true
+	}
+	depth++
+	_ = depth
 	// Expand variable substitutions in every word first.
 	for i := range words {
 		words[i] = sc.expand(words[i])
@@ -387,6 +425,30 @@ func (sc *shellScanner) processSegment(words []string, depth int) (string, bool)
 				}
 				if !strings.HasPrefix(r, "-") {
 					break
+				}
+				// env -S/--split-string carries a whole command line as an argument.
+				if r == "-S" || r == "--split-string" {
+					if j+1 < len(rest) {
+						if res, bad := sc.scan(rest[j+1], depth+1); bad {
+							return res, true
+						}
+					}
+					j += 2
+					continue
+				}
+				if strings.HasPrefix(r, "--split-string=") {
+					if res, bad := sc.scan(strings.TrimPrefix(r, "--split-string="), depth+1); bad {
+						return res, true
+					}
+					j++
+					continue
+				}
+				if strings.HasPrefix(r, "-S") && len(r) > 2 {
+					if res, bad := sc.scan(r[2:], depth+1); bad {
+						return res, true
+					}
+					j++
+					continue
 				}
 				if r == "-u" || r == "--unset" || r == "-C" || r == "--chdir" {
 					j += 2
@@ -495,7 +557,7 @@ func (sc *shellScanner) processSegment(words []string, depth int) (string, bool)
 		case "xargs":
 			// xargs can execute stdin-sourced commands; if any banned tool is
 			// mentioned anywhere in the command line (or upstream pipe), fail closed.
-			if name := bannedMentioned(sc.fullCmd, sc.banned); name != "" {
+			if name := bannedMentioned(sc.mentionCmd, sc.banned); name != "" {
 				return name, true
 			}
 			j := skipOptions(rest, 0, map[string]bool{
@@ -508,6 +570,33 @@ func (sc *shellScanner) processSegment(words []string, depth int) (string, bool)
 				return "", false
 			}
 			return sc.processSegment(rest[j:], depth)
+		case "export", "declare", "typeset", "local", "readonly":
+			// Shell builtins that only assign variables; store assignments so later
+			// $var expansions resolve to the banned binary path.
+			for _, r := range rest {
+				if strings.HasPrefix(r, "-") {
+					continue
+				}
+				if isAssignment(r) {
+					eq := strings.IndexByte(r, '=')
+					sc.vars[r[:eq]] = r[eq+1:]
+				}
+			}
+			return "", false
+		case "busybox":
+			j := skipOptions(rest, 0, nil)
+			if j >= len(rest) {
+				return "", false
+			}
+			return sc.processSegment(rest[j:], depth)
+		case "awk", "gawk", "mawk", "nawk", "lua", "luajit", "tclsh", "expect", "rscript", "osascript", "pwsh", "powershell", "deno", "bun":
+			if name := bannedMentioned(sc.mentionCmd, sc.banned); name != "" {
+				return name, true
+			}
+			if name := bannedMentioned(strings.Join(rest, " "), sc.banned); name != "" {
+				return name, true
+			}
+			return "", false
 		case "eval":
 			return sc.scan(strings.Join(rest, " "), depth+1)
 		case "sh", "bash", "dash", "zsh", "ash", "ksh":
@@ -524,7 +613,7 @@ func (sc *shellScanner) processSegment(words []string, depth int) (string, bool)
 			}
 			// Shell reading a script/pipe from stdin: fail closed when a banned
 			// binary is mentioned anywhere in the command line (e.g. echo tool | sh).
-			if name := bannedMentioned(sc.fullCmd, sc.banned); name != "" {
+			if name := bannedMentioned(sc.mentionCmd, sc.banned); name != "" {
 				return name, true
 			}
 			return "", false
@@ -535,8 +624,8 @@ func (sc *shellScanner) processSegment(words []string, depth int) (string, bool)
 			return "", false
 		case "find":
 			joined := strings.Join(words[i:], " ")
-			if strings.Contains(joined, "-exec") && bannedMentioned(joined, sc.banned) != "" {
-				return bannedMentioned(joined, sc.banned), true
+			if (strings.Contains(joined, "-exec") || strings.Contains(joined, "-ok")) && bannedMentioned(stripShellQuotes(joined), sc.banned) != "" {
+				return bannedMentioned(stripShellQuotes(joined), sc.banned), true
 			}
 			return "", false
 		default:

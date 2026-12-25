@@ -70,8 +70,8 @@ Aumentar a capacidade de caça do ARTEX mantendo os gates de segurança existent
   `quake`, `passivedns`, `bufferover`, `dnsdumpster`, `riddler`).
 - Segredo interno `tool_api_token` (32 bytes aleatórios, persistido em settings, nunca exposto
   em `/api/settings`/logs) usado apenas como chave HMAC. Cada execução de worker recebe um
-  token curto derivado `v1.<task>.<intent>.<exp>.<hmac>` (validade 12h, vinculado a
-  task_id+intent_id do corpo) enviado em `X-ARTEX-Tool-Token`; token de outra tarefa/intenção
+  token curto derivado `v1.<task>.<intent>.<exp>.<hmac>` (validade 2h, vinculado a
+  task_id+intent_id do corpo; o worker redige o token das atividades persistidas) enviado em `X-ARTEX-Tool-Token`; token de outra tarefa/intenção
   ou o segredo bruto são rejeitados (401). O wrapper remove `ARTEX_*` do ambiente dos
   binários filhos; comandos Bash que referenciam explicitamente `ARTEX_TOOL_TOKEN` são
   bloqueados em bounty.

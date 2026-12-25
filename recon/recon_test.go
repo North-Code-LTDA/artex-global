@@ -313,3 +313,66 @@ func TestFilenameRejectsBidiAndFormatChars(t *testing.T) {
 		}
 	}
 }
+
+func TestRedactsFormattedPhoneAndPartialVariants(t *testing.T) {
+	for _, raw := range []string{
+		"https://example.com/u?phone=%2B55%2011%2099999-8888",
+		"https://example.com/u?phone=11999998888",
+		"https://example.com/u?phone=(11)%2099999-8888",
+	} {
+		it, err := NormalizeURLAsset(raw, "GET", "test")
+		if err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		// No long digit run from the original phone may remain.
+		digits := strings.NewReplacer("+", "", " ", "", "-", "", "(", "", ")", "").Replace(it.Value)
+		for _, leak := range []string{"999998888", "99998888", "11999998888"} {
+			if strings.Contains(digits, leak) || strings.Contains(it.Value, leak) {
+				t.Fatalf("formatted phone leaked (%s): %s", raw, it.Value)
+			}
+		}
+		if !strings.Contains(it.Value, "REDACTED") {
+			t.Fatalf("phone not redacted: %s", it.Value)
+		}
+	}
+}
+
+func TestNumericIDsPreservedAndSensitivePathChainsRedacted(t *testing.T) {
+	for _, raw := range []string{
+		"https://example.com/items/12345678901",
+		"https://example.com/items?id=12345678901",
+		"https://example.com/items?timestamp=20261225123456",
+	} {
+		it, err := NormalizeURLAsset(raw, "GET", "test")
+		if err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		if strings.Contains(it.Value, "REDACTED") {
+			t.Fatalf("ordinary numeric ID was altered (%s): %s", raw, it.Value)
+		}
+	}
+	for _, raw := range []string{
+		"/password/reset/abc123",
+		"/invite/activate/shorttok",
+		"/users/invite/activate/abc",
+	} {
+		it, err := NormalizeURLAsset("https://example.com"+raw, "GET", "test")
+		if err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		if strings.Contains(it.Value, "abc123") || strings.Contains(it.Value, "shorttok") || strings.Contains(it.Value, "/activate/abc") {
+			t.Fatalf("sensitive path chain leaked (%s): %s", raw, it.Value)
+		}
+		if !strings.Contains(it.Value, "REDACTED") {
+			t.Fatalf("sensitive path chain not redacted (%s): %s", raw, it.Value)
+		}
+	}
+	// Formatted phone in path still gets fully redacted.
+	it, err := NormalizeURLAsset("https://example.com/u/+55%2011%2099999-8888", "GET", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(it.Value, "99999") || !strings.Contains(it.Value, "REDACTED") {
+		t.Fatalf("formatted path phone leaked/not redacted: %s", it.Value)
+	}
+}

@@ -506,9 +506,12 @@ var (
 	emailLike    = regexp.MustCompile(`(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b`)
 	paramNameRe  = regexp.MustCompile(`^[A-Za-z0-9_.\[\]\-]{1,64}$`)
 	// PII patterns applied only to URL query values / path segments (never hostnames).
-	cpfLike   = regexp.MustCompile(`\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b`)
-	cardLike  = regexp.MustCompile(`\b(?:\d[ -]?){14,18}\d\b`)
-	phoneLike = regexp.MustCompile(`(?:\+?55\s?)?(?:\(?[1-9]{2}\)?\s?)?(?:9\d{8}|[2-5]\d{7}|\d{4}[-\s]\d{4})\b`)
+	// Anchored to whole values/segments to avoid corrupting numeric IDs with partial
+	// suffix matches; query keys with PII names are redacted entirely regardless.
+	piiKeyRe  = regexp.MustCompile(`(?i)(cpf|cnpj|card|credit|debit|phone|telefone|tel|mobile|celular|email|e-mail|ssn|passport)`)
+	cpfLike   = regexp.MustCompile(`^\s*\d{3}\.\d{3}\.\d{3}-\d{2}\s*$`)
+	cardLike  = regexp.MustCompile(`^\s*(?:\d[ -]?){14,18}\d\s*$`)
+	phoneLike = regexp.MustCompile(`^\s*(?:\+?55\s?)?(?:\(?[1-9]{2}\)?\s?)?(?:9?\d{4}[-\s]\d{4}|9\d{8}|[2-5]\d{7})\s*$`)
 	// Redacts key=value secrets in free-form invalid snippets (e.g. malformed query lines).
 	snippetSecretKV = regexp.MustCompile(`(?i)(token|secret|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|auth|session|sig|signature)=([^&\s;]+)`)
 )
@@ -1109,11 +1112,10 @@ func NormalizeURLAsset(raw, method, ref string) (ParsedItem, error) {
 			cleanVals := make([]string, 0, len(vals))
 			for _, v := range vals {
 				cv := v
-				if sensitiveKey.MatchString(k) || looksSecretValue(cv) {
+				if sensitiveKey.MatchString(k) || piiKeyRe.MatchString(k) || looksSecretValue(cv) {
 					cv = "[REDACTED]"
 					redacted = true
-				}
-				if r, changed := redactPIIValue(cv); changed {
+				} else if r, changed := redactPIIValue(cv); changed {
 					cv = r
 					redacted = true
 				}
@@ -1184,15 +1186,27 @@ func NormalizeURLAsset(raw, method, ref string) (ParsedItem, error) {
 	return it, nil
 }
 
-// redactPIIValue redacts email/CPF/card/phone-like values while preserving
-// surrounding structural text. Applied to query values and path segments only.
+// redactPIIValue redacts email/CPF/card/phone values only when they match the
+// whole value/segment (anchored). This preserves ordinary numeric IDs and URL
+// structure instead of replacing suffixes. Query keys with PII names are
+// redacted wholesale by the caller.
 func redactPIIValue(s string) (string, bool) {
 	orig := s
-	s = emailLike.ReplaceAllString(s, "[REDACTED_EMAIL]")
-	s = cpfLike.ReplaceAllString(s, "[REDACTED_CPF]")
-	s = cardLike.ReplaceAllString(s, "[REDACTED_CARD]")
-	s = phoneLike.ReplaceAllString(s, "[REDACTED_PHONE]")
-	return s, s != orig
+	if emailLike.MatchString(s) {
+		s = emailLike.ReplaceAllString(s, "[REDACTED_EMAIL]")
+		return s, s != orig
+	}
+	t := strings.TrimSpace(s)
+	if strings.ContainsAny(t, ".-") && cpfLike.MatchString(s) {
+		return "[REDACTED_CPF]", true
+	}
+	if strings.ContainsAny(t, " -") && cardLike.MatchString(s) {
+		return "[REDACTED_CARD]", true
+	}
+	if strings.ContainsAny(t, " -+()") && phoneLike.MatchString(s) {
+		return "[REDACTED_PHONE]", true
+	}
+	return s, false
 }
 
 var sensitivePathWords = map[string]bool{
@@ -1202,6 +1216,7 @@ var sensitivePathWords = map[string]bool{
 	"sessions": true, "auth": true, "authorization": true, "signature": true, "sig": true,
 	"code": true, "jwt": true, "credential": true, "credentials": true, "activate": true,
 	"activation": true, "verify": true, "verification": true, "unsubscribe": true,
+	"cpf": true, "cnpj": true, "phone": true, "telefone": true, "mobile": true, "celular": true, "email": true,
 }
 
 // redactURLPath redacts PII and secret-like tokens in decoded path segments
@@ -1221,6 +1236,9 @@ func redactURLPath(decodedPath string) (string, bool) {
 		}
 		lower := strings.ToLower(seg)
 		if redactNext {
+			if sensitivePathWords[lower] {
+				continue // keep the pending redaction across sensitive word chains
+			}
 			parts[i] = "[REDACTED]"
 			changed = true
 			redactNext = false

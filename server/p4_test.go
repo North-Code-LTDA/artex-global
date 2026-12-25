@@ -693,6 +693,19 @@ func TestP4ToolchainAuthorizeIngestRawBypassAndNoAutoFindings(t *testing.T) {
 		{"shell-send", "shell_send", map[string]string{"text": "timeout 30 nuclei -u https://x"}, true},
 		{"double-quoted-subst", "Bash", map[string]string{"command": `echo "$(nuclei -u https://x)"`}, true},
 		{"double-quoted-backtick", "Bash", map[string]string{"command": "echo \"`subfinder -d x`\""}, true},
+		{"env-split-string", "Bash", map[string]string{"command": `env -S "/opt/artex-tools/bin/nuclei -u https://x"`}, true},
+		{"export-var", "Bash", map[string]string{"command": "export c=/opt/artex-tools/bin/nuclei; $c -u https://x"}, true},
+		{"declare-var", "Bash", map[string]string{"command": "declare c=/opt/artex-tools/bin/subfinder; $c -d x"}, true},
+		{"awk-system", "Bash", map[string]string{"command": `awk 'BEGIN{system("/opt/artex-tools/bin/nuclei -u https://x")}'`}, true},
+		{"gawk-system", "Bash", map[string]string{"command": `gawk 'BEGIN{system("subfinder -d x")}'`}, true},
+		{"busybox-shell", "Bash", map[string]string{"command": `busybox sh -c "nuclei -u https://x"`}, true},
+		{"ansi-c-quote", "Bash", map[string]string{"command": "$'subfinder' -d x"}, true},
+		{"locale-quote", "Bash", map[string]string{"command": `$"nuclei" -u https://x`}, true},
+		{"split-quote-xargs", "Bash", map[string]string{"command": "echo sub''finder | xargs"}, true},
+		{"nested-subst-in-bash-c", "Bash", map[string]string{"command": `bash -c 'echo "$(subfinder -d x)"'`}, true},
+		{"cmd-subst-as-command", "Bash", map[string]string{"command": `$(echo subfinder) -d x`}, true},
+		{"find-ok", "Bash", map[string]string{"command": `find . -ok subfinder {} \;`}, true},
+		{"deep-env-chain", "Bash", map[string]string{"command": strings.Repeat("env ", 20) + "subfinder -d x"}, true},
 		{"shell-open", "shell_open", map[string]string{"command": "env -i subfinder -d x"}, true},
 		{"wrapper-httpx", "Bash", map[string]string{"command": "artex-bounty-tool httpx --target https://x"}, false},
 		{"wrapper-nuclei", "Bash", map[string]string{"command": "artex-bounty-tool nuclei --target https://x"}, false},
@@ -783,6 +796,11 @@ func TestP4DeepDiveClaimLimitAndVerifiedFindingPipeline(t *testing.T) {
 	pausedNode := &db.Node{ID: dd2, Kind: db.KindIntent, Payload: json.RawMessage(`{"summary":"dd two","deep_dive":true}`)}
 	if _, err := e.reserveDetachedDeepDive(f.task.ID, pausedNode); err == nil {
 		t.Fatal("detached resume must be rejected while another deep-dive is active")
+	}
+	// Even the same active intent ID must be rejected (two concurrent resumes
+	// must not both believe they acquired the reservation).
+	if _, err := e.reserveDetachedDeepDive(f.task.ID, &db.Node{ID: dd1, Kind: db.KindIntent, Payload: json.RawMessage(`{"summary":"dd one","deep_dive":true}`)}); err == nil {
+		t.Fatal("same-intent double reservation must be rejected")
 	}
 	e.releaseDeepDiveClaim(f.task.ID, dd1)
 	reserved, err := e.reserveDetachedDeepDive(f.task.ID, pausedNode)

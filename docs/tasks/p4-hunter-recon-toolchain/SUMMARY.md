@@ -1,7 +1,7 @@
 # P4 — Deep-dive hunter + recon + toolchain (SUMMARY)
 
 Data: 2026-12-25
-Status: correções de QA/reviewer rodada 1 aplicadas; aguardando revalidação (QA/reviewer rodada 2) e deploy incremental.
+Status: correções das rodadas 1 e 2 de QA/reviewer aplicadas; aguardando revalidação final e deploy incremental.
 Commits: `92127df` (implementação + SPEC/PLAN) + commit de correções P4 (QA/reviewer rodada 1).
 
 ## Implementado (P4A–P4D)
@@ -112,7 +112,7 @@ Commits: `92127df` (implementação + SPEC/PLAN) + commit de correções P4 (QA/
   binários fora do PATH (`/opt/artex-tools/bin`), wordlist fixa e bloqueio de
   `ARTEX_TOOL_TOKEN` explícito.
 - `bounty_toolchain_enabled` exige `campaign_enabled` no servidor; tokens de wrapper
-  vinculados a task/intent via HMAC com expiração 12h; authorize retorna proxy canônico e
+  vinculados a task/intent via HMAC (TTL inicial 12h, reduzido para 2h na rodada 3 com redação do token nas atividades); authorize retorna proxy canônico e
   wrapper valida mismatch; overrides de env fixados em produção (testing explícito);
   `ARTEX_*` removidos do env dos filhos; `ffuf` com `/FUZZ`; saída sanitizada/timeout JSON.
 - Recon: redação de PII (e-mail/CPF/cartão/telefone) e tokens em query/path, rejeição de
@@ -123,3 +123,30 @@ Commits: `92127df` (implementação + SPEC/PLAN) + commit de correções P4 (QA/
   e trace truncado por runas; SPEC alinhado (base ilimitada vira caps default no deep-dive).
 - Toolchain ingest: valida escopo do target, rejeita >20 fatos, exige âncora em escopo para
   fatos, sanitiza markup/bidi e marca fatos como não confiáveis; nunca cria findings.
+
+
+## Correções adicionais pós-QA/reviewer rodada 2
+- **Scanner de binários brutos (fail-closed):** `env -S/--split-string`, `export/declare/
+  typeset/local/readonly`, `awk/gawk/mawk/nawk` e interpretadores inline, quotes ANSI-C/locale
+  `$'...'`/`$"..."`, concatenação `sub''finder` em `xargs`/shell stdin, substituições `$()`/
+  backticks em comandos aninhados (`bash -c`), substituição usada como comando/argumento com
+  nome banido, `find -exec/-ok`, profundidade excessiva de wrappers/substituições e acesso ao
+  caminho `/opt/artex-tools/bin` passam a ser bloqueados; testes cobrem todos os casos.
+- **Wrapper sem hook de teste por ambiente:** removido `ARTEX_TOOL_TESTING` e qualquer
+  override por env (API URL loopback fixa, `/opt/artex-tools/bin`, wordlist e templates
+  fixos). Os testes offline carregam o módulo em processo de teste e patcham as constantes;
+  override de API/wordlist via env é ignorado (testes). `ffuf` insere `/FUZZ` no path via
+  `urllib.parse` antes de query/fragmento; wordlist confinada por realpath.
+- **Deep-dive:** `reserveDetachedDeepDive` rejeita qualquer reserva ativa, inclusive o mesmo
+  `node.ID` (evita dupla aquisição em retomadas concorrentes); teste adicionado.
+- **Token/atividade:** TTL do token reduzido para 2h; worker redige o token das atividades
+  (`redactWorkerSecret`) antes de persistir no trace/UI; teste adicionado.
+- **Recon:** PII com padrões ancorados ao valor/segmento (números comuns preservados;
+  chaves de query PII redigem o valor inteiro; telefone formatado redigido integralmente);
+  redação de path propaga por cadeias de palavras sensíveis; testes adicionados.
+- **Ingest toolchain:** resolução DNS para exclusões IP/CIDR com deadline total 5s, cache por
+  host e budget 64; vínculo de proveniência falha reverte a transação (sem órfãos).
+- **Artefatos/limitações atualizadas:** relatório QA/reviewer registra o que foi fechado e o
+  que permanece residual (cópia/symlink de binário ou script arbitrário no mesmo UID/container;
+  token escopado ainda presente no ambiente Bash do worker, porém sem vazamento no trace e
+  com TTL curto; custo do advisory lock global em import grande).

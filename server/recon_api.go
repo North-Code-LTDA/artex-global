@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -528,7 +527,7 @@ func (s *Server) upsertReconAsset(as *db.AssetStore, taskID int64, it recon.Pars
 	}
 	if taskID > 0 && id > 0 {
 		if err := as.SetTaskAssetSource(taskID, id, source, sourceSummary, nil); err != nil {
-			log.Printf("[recon] task %d provenance link asset %d: %v", taskID, id, err)
+			return 0, fmt.Errorf("provenance link asset %d: %w", id, err)
 		}
 	}
 	return id, nil
