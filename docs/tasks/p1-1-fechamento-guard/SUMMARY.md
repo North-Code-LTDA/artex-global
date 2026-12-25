@@ -66,10 +66,26 @@ dura para campanhas reais.**
   concorrência em camada única só para HTTP(S) via proxy; comandos diretos não-HTTP em
   shell ficam só com validação pré-tool de política).
 
-## Pendências
-- QA independente focada no delta P1.1 + reviewer; deploy incremental (backup/smoke/
-  rollback) em `/opt/artex`; atualizar `LOTE_PROGRAM.md`/`LOTE1_SUMMARY.md` e status do
-  guard após deploy.
-- Limitações: sockets diretos/scripts que ignoram proxy e MCP/browser fora do proxy da
-  tarefa continuam sob parser pré-tool (não pinados); buffer 32 MiB/HTTP1.1; `global_proxy`
-  não usado pelo proxy pinado.
+## QA/reviewer e deploy
+- QA 1 (`e5d1947`): FAIL só na dupla contagem de rate (Bash/WebFetch) + observação fail-closed
+  taskNum; demais critérios PASS. Correções em `f051cb4`/`2cd9c86`; reviewer rodada 3
+  (`2cd9c86`) **APPROVE** (observações baixas de documentação/cobertura opcional).
+- QA 2 follow-up focada em `211169c`: **PASS** em ~5 min (timebox 20): build/vet, testes sem
+  DB, server/egress/agent/traffic focados, `-race` budget 3x + proxy, e probe real
+  pré-tool+proxy com `requests_per_minute=30`/`max_concurrent=1` para Bash/WebFetch/
+  shell_open/shell_send (1ª 200, 2ª 403 rate/concurrency; release=nil no preflight; ferramenta
+  não proxyada mantém lease). Frontend inalterado desde `e5d1947` (checks PASS).
+- Deploy: `/api/health` → `sha-211169ceb0c1`; `/` 200; `/api/settings` sem auth 401;
+  `ARTEX_SELFUPDATE_DISABLED=1`; `/app/data/egress-proxy-ca.pem` modo 600; logs sem
+  panic/fatal/migration failed; postgres preservado.
+- Relatórios: `TEST_REPORT.md` e `REVIEW.md` nesta pasta.
+
+## Limitações registradas (operacionais)
+- Sockets diretos/scripts que ignoram `HTTP(S)_PROXY` (ex.: Python raw socket) e
+  MCP/browser fora do proxy da tarefa não são pinados; ficam sob parser pré-tool
+  (escopo/exclusões/IPs proibidos/bloqueio de bypass) e política de ferramentas.
+- Rate/concorrência em camada única valem para HTTP(S) roteado pelo proxy; comandos
+  diretos não-HTTP em shell não têm rate/concorrência (só validação pré-tool).
+- Buffer 32 MiB/HTTP1.1; `global_proxy` não é usado pelo proxy pinado; sem cap dedicado
+  de conexões por tarefa; token do proxy fica no env da tarefa (mesma conta de SO);
+  certificados folha TTL 24h com rotação automática.

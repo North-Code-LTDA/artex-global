@@ -195,12 +195,14 @@
   time window, OPSEC, limpeza, relatório. Reaproveita P0–P3.
 
 ## Primeira tarefa
-- **Lote 1 em execução (2026-12-24):** P0 concluído, testado e deployado em `/opt/artex`
-  com a imagem `ghcr.io/north-code-ltda/artex-global:sha-754124a488a4` (commits
-  `59efa42`..`754124a`; ver `docs/tasks/p0-fundacao-campanha/SUMMARY.md`). P1 concluído e
-  deployado (`sha-5be30a35e852`) com guard determinístico de escopo/egresso; P2 implementado e
-  deployado (`sha-328f8d8eb88d`); P1.1 é o próximo item obrigatório e o guard ainda NÃO
-  é barreira dura para campanhas reais até P1.1 em produção.
+- **Lote 1 concluído (2026-12-24/25):** P0 (`sha-754124a488a4`), P1
+  (`sha-5be30a35e852`) e P2 (`sha-d033df133615`) validados e deployados em `/opt/artex`
+  (resumo em `docs/tasks/LOTE1_SUMMARY.md`). **P1.1 concluído e deployado em
+  2026-12-25** (`ghcr.io/north-code-ltda/artex-global:sha-211169ceb0c1`, backup
+  `/opt/artex/backups/20261225T172114Z`, QA PASS + reviewer APPROVE; ver
+  `docs/tasks/p1-1-fechamento-guard/SUMMARY.md`). O proxy pinado é a barreira para
+  HTTP(S) via proxy; sockets diretos/MCP/browser fora do proxy seguem sob parser
+  pré-tool. Próximo épico do Lote 2: P3 (verificação/triagem independente).
   Programação/estado em `docs/tasks/LOTE_PROGRAM.md`.
   - Intake e mapa em `PROJECT_CONTEXT.md`; contexto em
     `docs/context/2026-12-24-handoff-bugbounty.md`.
