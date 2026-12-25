@@ -1,6 +1,6 @@
 # P3 — Verificação/triagem independente + carry-over P1.2 (SPEC)
 
-Status: em validação no Lote 2 (implementação concluída no workspace; aguardando QA/reviewer e deploy incremental). Depende de P0/P1/P1.1/P2.
+Status: concluído, validado (QA PASS + reviewer APPROVE) e deployado em `/opt/artex` em 2026-12-25 (tag `sha-5dd77df38efa`, backup `20261225T205147Z`); ver `SUMMARY.md`/`TEST_REPORT.md`/`REVIEW.md`. Depende de P0/P1/P1.1/P2.
 
 ## Objetivo
 Transformar o achado candidato em um finding com verificação independente em contexto limpo, auditável e segura por padrão:

@@ -177,10 +177,15 @@
   programa/campanha injetado como digest; fingerprint de finding e dedup
   intra/intertarefas/known issues; ledger de submissões (status, ID/URL, payout,
   feedback); exportação para pasta da campanha.
-- **P3 — Verificação/triagem independente:** agente verificador reproduz PoC em contexto
-  limpo, checa escopo, evidência, impacto, severidade e duplicata; ciclo
-  `candidate → verified/...`; relatório final só após verificação; feedback de rejeição
-  alimenta prompts/skills/avaliação.
+- **P3 — Verificação/triagem independente + P1.2 (concluído em 2026-12-25, em produção):**
+  verificador independente em contexto limpo via proxy/guard pinados, lifecycle
+  `unverified→queued→verifying→verified/needs_evidence/rejected/duplicate/error`, dedup/
+  duplicata, PII/segredos, budget/usage, relatório final e submission-ready só após
+  `verified`, reporter adiado/pós-verified, decisão manual auditada, UI/APIs/i18n; P1.2
+  default-deny de MCP/browser/Playwright/`web_search` em bounty + runtime pinado para runs
+  triggered. Tag `sha-5dd77df38efa`, backup `/opt/artex/backups/20261225T205147Z`, QA PASS +
+  reviewer APPROVE; ver `docs/tasks/p3-verificacao-triagem/SUMMARY.md`. Residual/gates:
+  sockets diretos em Bash/scripts e browser/Playwright do P4 via proxy pinado.
 - **P4 — Deep-dive hunter + recon + toolchain:** modo/worker de caça com orçamento maior,
   scratchpad e sub-todo; ingestão em lote de recon com normalização/diff/fila; imagem com
   toolchain de bug bounty e wrappers JSON; reduzir tokens desperdiçados.
@@ -216,6 +221,16 @@
   - PLAN do P0 **v2** em `docs/tasks/p0-fundacao-campanha/PLAN.md` (T1–T13).
   - Proposta de pipeline de build/deploy do fork (v2) em
     `docs/ops/deploy-pipeline.md`.
-- **Estado:** nenhum código de implementação alterado; nenhum commit/push; nenhuma
-  alteração em `/opt/artex` (apenas leitura). Aguardando **aprovação final** do gate
-  para criar a branch `feat/p0-fundacao-campanha` e iniciar T1.
+- **Estado atual (2026-12-25):** Lote 1 (P0/P1/P2), P1.1 e P3/P1.2 concluídos, validados e
+  deployados em `/opt/artex`; imagem ativa
+  `ghcr.io/north-code-ltda/artex-global:sha-5dd77df38efa` (backup
+  `/opt/artex/backups/20261225T205147Z`, anterior `sha-211169ceb0c1`). Flags P3
+  `finding_verification_enabled`/`bounty_nonproxy_tools_enabled` default false;
+  `campaign_enabled=true`. Próximo épico do Lote 2: P4 (deep-dive hunter + recon +
+  toolchain; browser/Playwright deve usar proxy pinado em bounty). Nenhuma campanha/tarefa
+  real contra alvos AUVP até escopo/autorização em `/srv/work/bugbounty/` e gates
+  (sockets diretos em Bash/scripts e browser/Playwright do P4). Programação/estado em
+  `docs/tasks/LOTE_PROGRAM.md`.
+- **Histórico do intake inicial:** o texto abaixo registra o estado da aprovação do gate do
+  P0 (mantido como histórico); a execução seguiu com fallback manual autorizado e deploy
+  incremental em produção.

@@ -68,7 +68,15 @@ Imagem ativa: `ghcr.io/north-code-ltda/artex-global:sha-d033df133615`
 - **P1.1 concluído e deployado em 2026-12-25** (Lote 2): imagem
   `ghcr.io/north-code-ltda/artex-global:sha-211169ceb0c1`, backup
   `/opt/artex/backups/20261225T172114Z`, QA independente PASS + reviewer APPROVE;
-  ver `docs/tasks/p1-1-fechamento-guard/SUMMARY.md`. Próximo épico do Lote 2: P3.
+  ver `docs/tasks/p1-1-fechamento-guard/SUMMARY.md`.
+- **P3 + carry-over P1.2 concluídos e deployados em 2026-12-25** (Lote 2): imagem
+  `ghcr.io/north-code-ltda/artex-global:sha-5dd77df38efa`, backup
+  `/opt/artex/backups/20261225T205147Z`, QA independente PASS (após correções) +
+  reviewer APPROVE; commits `d5cf1e4`, `b188f4a`, `0ef2521`, `5dd77df`; flags
+  `finding_verification_enabled`/`bounty_nonproxy_tools_enabled` default false; ver
+  `docs/tasks/p3-verificacao-triagem/SUMMARY.md`. Próximo épico do Lote 2: P4
+  (browser/Playwright via proxy pinado; residual de sockets diretos em Bash/scripts é
+  gate antes da primeira campanha real).
 
 ## Limitações/riscos e próximos passos
 - **P1.1 concluído (texto histórico do fechamento do Lote 1):**
