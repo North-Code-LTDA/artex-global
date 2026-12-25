@@ -32,7 +32,7 @@ func TestServerCheckEgressBountyScopeKillSwitchAndPentestBypass(t *testing.T) {
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
-	defer m.Close()
+	t.Cleanup(func() { _ = m.Close() })
 	suffix := time.Now().UnixNano()
 	coID, _, err := m.pg.Companies().UpsertCompany(fmt.Sprintf("P1 Egress Co %d", suffix), "")
 	if err != nil {

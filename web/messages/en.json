@@ -3301,12 +3301,14 @@
       "desc": "Deterministic egress guard status/switches and server-side export directory. UI downloads work without export_dir.",
       "guardLabel": "Egress guard enabled",
       "killLabel": "Egress kill switch",
-      "guardNote": "The P1 guard is not a hard barrier for real campaigns until P1.1 (pinned-IP proxy + redirect handling) is deployed. Use the kill switch to stop guarded egress immediately.",
+      "guardNote": "P1.1 pinned-IP egress proxy is active: HTTP(S) clients (curl/Bash env, WebFetch) are validated through the dedicated proxy, the validated IP is dialed directly (no DNS re-resolution), and redirect targets are checked before following. Non-proxy/direct-socket tools remain covered by pre-tool parsing/fail-closed checks; keep the kill switch for emergency stop.",
       "exportDir": "Server-side export_dir (absolute path; empty disables server writes)",
       "exportPlaceholder": "/opt/artex/data/exports",
       "downloadNote": "Finding and campaign bundles can always be downloaded from the Findings/Campaigns UI (authenticated) and saved by you/OpenCode under the campaign folder outside the container.",
       "savedGuard": "Egress guard settings saved",
-      "savedExport": "Export directory saved"
+      "savedExport": "Export directory saved",
+      "proxyActive": "Pinned-IP egress proxy: active (P1.1)",
+      "proxyInactive": "Pinned-IP egress proxy: unavailable (fail-closed for guarded tasks)"
     }
   },
   "llmPage": {

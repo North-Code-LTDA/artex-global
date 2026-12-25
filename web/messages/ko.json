@@ -3301,12 +3301,14 @@
       "desc": "결정적 이그레스 가드 상태/스위치와 서버 측 내보내기 디렉터리. UI 다운로드는 export_dir 없이 동작합니다.",
       "guardLabel": "이그레스 가드 활성화",
       "killLabel": "이그레스 킬 스위치",
-      "guardNote": "P1.1(고정 IP 프록시 + 리디렉트 처리) 배포 전까지 P1 가드는 실제 캠페인의 하드 배리어가 아닙니다. 킬 스위치로 가드 이그레스를 즉시 중지하세요.",
+      "guardNote": "P1.1 고정 IP 이그레스 프록시가 활성화되었습니다: HTTP(S) 클라이언트(curl/Bash 환경, WebFetch)는 전용 프록시에서 검증되고, 검증된 IP로 직접 연결되며(DNS 재조회 없음), 리디렉트 대상은 따라가기 전에 검사됩니다. 비프록시/직접 소켓 도구는 사전 파싱/fail-closed 검사로 커버됩니다. 비상 정지는 킬 스위치를 사용하세요.",
       "exportDir": "서버 측 export_dir(절대 경로, 비우면 서버 쓰기 비활성)",
       "exportPlaceholder": "/opt/artex/data/exports",
       "downloadNote": "발견/캠페인 번들은 언제든 Findings/Campaigns UI에서 인증 다운로드하여 컨테이너 밖 캠페인 폴더에 저장할 수 있습니다.",
       "savedGuard": "이그레스 가드 설정 저장됨",
-      "savedExport": "내보내기 디렉터리 저장됨"
+      "savedExport": "내보내기 디렉터리 저장됨",
+      "proxyActive": "고정 IP 이그레스 프록시: 활성 (P1.1)",
+      "proxyInactive": "고정 IP 이그레스 프록시: 사용 불가(보호 작업 fail-closed)"
     }
   },
   "llmPage": {

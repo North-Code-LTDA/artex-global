@@ -3301,12 +3301,14 @@
       "desc": "确定性出口防护状态/开关以及服务器端导出目录。UI 下载不依赖 export_dir。",
       "guardLabel": "启用出口防护",
       "killLabel": "出口紧急停止开关",
-      "guardNote": "在 P1.1（固定 IP 代理 + 重定向处理）部署前，P1 防护并非真实活动的硬性屏障。可用紧急开关立即停止受控出口。",
+      "guardNote": "P1.1 固定 IP 出口代理已启用：HTTP(S) 客户端（curl/Bash 环境、WebFetch）通过专用代理校验，直接连接已校验的 IP（不再二次 DNS 解析），并在跟随重定向前检查目标。非代理/直连套接字工具仍由调用前解析与 fail-closed 检查覆盖；紧急情况请使用终止开关。",
       "exportDir": "服务器端 export_dir（绝对路径；留空禁用服务器写入）",
       "exportPlaceholder": "/opt/artex/data/exports",
       "downloadNote": "发现/活动包始终可在 UI 中认证下载，并由你/OpenCode 保存到容器外的活动目录。",
       "savedGuard": "出口防护设置已保存",
-      "savedExport": "导出目录已保存"
+      "savedExport": "导出目录已保存",
+      "proxyActive": "固定 IP 出口代理：已启用（P1.1）",
+      "proxyInactive": "固定 IP 出口代理：不可用（受保护任务 fail-closed）"
     }
   },
   "llmPage": {

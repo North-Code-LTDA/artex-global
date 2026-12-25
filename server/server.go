@@ -212,6 +212,7 @@ type Server struct {
 	campaignEval   *CampaignEvaluator
 	egressEngine   *egress.Engine
 	egressResolver egress.Resolver
+	egressProxy    *egress.Proxy
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -247,6 +248,35 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1)}
 	s.egressEngine = egress.NewEngine()
 	m.SetEgressCheck(s.checkEgress)
+	proxyDir := dataDir
+	if strings.TrimSpace(proxyDir) == "" && m != nil {
+		proxyDir = m.dir
+	}
+	if strings.TrimSpace(proxyDir) == "" {
+		proxyDir = os.TempDir()
+	}
+	egressProxy, proxyErr := egress.NewProxy(egress.ProxyConfig{
+		CAFile:     filepath.Join(proxyDir, "egress-proxy-ca.pem"),
+		Authorizer: s.authorizeEgressProxy,
+		OnExchange: func(ex egress.ProxyExchange) {
+			if s.m == nil || !s.m.TrafficEnabled() {
+				return
+			}
+			if tr := s.m.Traffic(); tr != nil {
+				tr.RecordExchange(ex.Request, ex.RequestBody, ex.Response, ex.ResponseBody)
+			}
+		},
+	})
+	if proxyErr != nil {
+		log.Fatalf("[egress-proxy] init: %v", proxyErr)
+	}
+	s.egressProxy = egressProxy
+	if ctx != nil {
+		go func() {
+			<-ctx.Done()
+			egressProxy.Close()
+		}()
+	}
 	s.campaignEval = s.engine.CampaignEvaluator()
 	s.campaignEval.SetOnTaskStopped(func() { go s.reconcileConcurrency() })
 	// First-run protection: cache the password hash and, while none is set, issue
@@ -3557,6 +3587,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"campaign_enabled":           s.campaignEnabled(),
 		"egress_guard_enabled":       s.m.pg.GetBool(settingEgressGuardEnabled, true),
 		"egress_kill_switch":         s.m.pg.GetBool(settingEgressKillSwitch, false),
+		"egress_proxy_active":        s.egressProxy != nil,
 		"export_dir":                 func() string { v, _, _ := s.m.pg.GetSetting(settingExportDir); return v }(),
 	}
 }

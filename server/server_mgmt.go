@@ -243,6 +243,11 @@ func (s *Server) pgDeleteTask(w http.ResponseWriter, r *http.Request) {
 			s.taskAgentMu.Lock()
 			delete(s.taskAgents, id)
 			s.taskAgentMu.Unlock()
+			if s.egressProxy != nil {
+				if tid, perr := parseTaskID(id); perr == nil {
+					s.egressProxy.ForgetTask(tid)
+				}
+			}
 			deleted = true
 			writeCommittedTaskDelete(w, result, err)
 			return
@@ -257,6 +262,11 @@ func (s *Server) pgDeleteTask(w http.ResponseWriter, r *http.Request) {
 	s.taskAgentMu.Lock()
 	delete(s.taskAgents, id)
 	s.taskAgentMu.Unlock()
+	if s.egressProxy != nil {
+		if tid, perr := parseTaskID(id); perr == nil {
+			s.egressProxy.ForgetTask(tid)
+		}
+	}
 	deleted = true
 	writeJSON(w, 200, result)
 }

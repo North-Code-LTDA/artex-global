@@ -3301,12 +3301,14 @@
       "desc": "決定論的エグレスガードの状態/スイッチとサーバー側エクスポートディレクトリ。UI ダウンロードは export_dir なしで動作します。",
       "guardLabel": "エグレスガード有効",
       "killLabel": "エグレスキルスイッチ",
-      "guardNote": "P1.1(固定 IP プロキシ + リダイレクト処理)のデプロイまで、P1 ガードは実キャンペーンのハードバリアではありません。キルスイッチでガード対象のエグレスを即時停止できます。",
+      "guardNote": "P1.1 固定 IP エグレスプロキシが有効です: HTTP(S) クライアント(curl/Bash 環境、WebFetch)は専用プロキシで検証され、検証済み IP へ直接接続し(DNS 再解決なし)、リダイレクト先は追従前に検査されます。非プロキシ/直接ソケットのツールは実行前パース/fail-closed チェックでカバーされます。緊急停止にはキルスイッチを使用してください。",
       "exportDir": "サーバー側 export_dir(絶対パス、空ならサーバー書き込み無効)",
       "exportPlaceholder": "/opt/artex/data/exports",
       "downloadNote": "検出/キャンペーンのバンドルは常に Findings/Campaigns UI から認証付きでダウンロードし、コンテナ外のキャンペーンフォルダに保存できます。",
       "savedGuard": "エグレスガード設定を保存しました",
-      "savedExport": "エクスポートディレクトリを保存しました"
+      "savedExport": "エクスポートディレクトリを保存しました",
+      "proxyActive": "固定 IP エグレスプロキシ: 有効 (P1.1)",
+      "proxyInactive": "固定 IP エグレスプロキシ: 利用不可(保護タスクは fail-closed)"
     }
   },
   "llmPage": {

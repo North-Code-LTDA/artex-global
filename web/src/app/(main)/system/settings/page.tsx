@@ -39,6 +39,7 @@ export default function SystemSettingsPage() {
   const [campaignEnabled, setCampaignEnabled] = React.useState(false);
   const [egressGuardEnabled, setEgressGuardEnabled] = React.useState(true);
   const [egressKillSwitch, setEgressKillSwitch] = React.useState(false);
+  const [egressProxyActive, setEgressProxyActive] = React.useState(false);
   const [exportDir, setExportDir] = React.useState("");
   const [savingExportDir, setSavingExportDir] = React.useState(false);
   const [savingGuard, setSavingGuard] = React.useState(false);
@@ -77,6 +78,7 @@ export default function SystemSettingsPage() {
     setCampaignEnabled(!!s.campaign_enabled);
     setEgressGuardEnabled(s.egress_guard_enabled !== false);
     setEgressKillSwitch(!!s.egress_kill_switch);
+    setEgressProxyActive(!!s.egress_proxy_active);
     setExportDir(s.export_dir ?? "");
     setAgentTrafficBinding(!!s.agent_traffic_binding);
     setWebSearch(!!s.web_search_enabled);
@@ -402,6 +404,9 @@ export default function SystemSettingsPage() {
                 onCheckedChange={toggleEgressKillSwitch}
               />
             </div>
+            <p className="text-muted-foreground text-xs">
+              {egressProxyActive ? t("guardExport.proxyActive") : t("guardExport.proxyInactive")}
+            </p>
             <p className="text-muted-foreground text-xs">{t("guardExport.guardNote")}</p>
             <div className="flex flex-col gap-2 border-t pt-3">
               <Label htmlFor="export-dir" className="text-sm font-normal text-muted-foreground">

@@ -123,35 +123,46 @@ func (e *Engine) Check(ctx context.Context, taskID int64, p *Policy, t Target, m
 	if p == nil {
 		return Decision{Reason: "egress: no campaign policy/scope available"}
 	}
-	if method == "" {
-		method = t.Method
-	}
-	if method == "" {
-		method = "GET"
-	}
-	method = strings.ToUpper(method)
+	method = normalizeMethod(method, t.Method)
 	if t.Host == "" {
 		return Decision{Reason: "egress: target has no host"}
 	}
-	if err := checkWindow(p.Window, now); err != nil {
+	if err := validateWindowAndMethod(p, t, method, now); err != nil {
 		return Decision{Reason: err.Error()}
 	}
-	if p.AllowedMethods != nil {
-		ok := false
-		for _, m := range *p.AllowedMethods {
-			if strings.EqualFold(strings.TrimSpace(m), method) {
-				ok = true
-				break
-			}
-		}
-		if !ok {
-			return Decision{Reason: fmt.Sprintf("egress: method %s is not allowed by policy", method)}
-		}
-	}
 	host := strings.ToLower(strings.TrimSuffix(t.Host, "."))
-	ips, err := resolveHost(ctx, p.Resolver, host)
+	ips, err := ResolveHost(ctx, p.Resolver, host)
 	if err != nil {
 		return Decision{Reason: "egress: " + err.Error()}
+	}
+	return e.CheckWithIPs(ctx, taskID, p, t, method, now, ips, true)
+}
+
+// CheckWithIPs validates a target using an already-resolved IP set. The egress
+// proxy uses this to validate and dial the exact IPs that were checked, closing
+// the DNS-rebinding TOCTOU window between preflight validation and connect.
+// When applyRate is false only scope/exclusions/forbidden-IP/window/method are
+// enforced (used to validate redirect targets; the followed request still goes
+// through the full rate-limited check).
+func (e *Engine) CheckWithIPs(ctx context.Context, taskID int64, p *Policy, t Target, method string, now time.Time, ips []net.IP, applyRate bool) Decision {
+	if p == nil {
+		return Decision{Reason: "egress: no campaign policy/scope available"}
+	}
+	method = normalizeMethod(method, t.Method)
+	if t.Host == "" {
+		return Decision{Reason: "egress: target has no host"}
+	}
+	if err := validateWindowAndMethod(p, t, method, now); err != nil {
+		return Decision{Reason: err.Error()}
+	}
+	host := strings.ToLower(strings.TrimSuffix(t.Host, "."))
+	if len(ips) == 0 {
+		return Decision{Reason: "egress: DNS resolution returned no addresses"}
+	}
+	for _, ip := range ips {
+		if ip == nil {
+			return Decision{Reason: "egress: DNS resolution returned an invalid address"}
+		}
 	}
 	for _, ex := range p.Exclusions {
 		if exclusionMatches(ex, host, t.Path, t.Raw, ips) {
@@ -173,7 +184,7 @@ func (e *Engine) Check(ctx context.Context, taskID int64, p *Policy, t Target, m
 			}
 		}
 	}
-	allIPsInScope := len(ips) > 0
+	allIPsInScope := true
 	for _, ip := range ips {
 		if !ipInScope(ip, p.Scope) {
 			allIPsInScope = false
@@ -188,8 +199,8 @@ func (e *Engine) Check(ctx context.Context, taskID int64, p *Policy, t Target, m
 			return Decision{Reason: fmt.Sprintf("egress: target %s resolves to forbidden address %s", host, ip)}
 		}
 	}
-	if len(ips) == 0 {
-		return Decision{Reason: "egress: DNS resolution returned no addresses"}
+	if !applyRate {
+		return Decision{Allowed: true}
 	}
 
 	// Rate limits / concurrency (token bucket with fractional rate support).
@@ -242,6 +253,48 @@ func (e *Engine) Check(ctx context.Context, taskID int64, p *Policy, t Target, m
 		}
 	}
 	return Decision{Allowed: true, Release: release}
+}
+
+func normalizeMethod(method, fallback string) string {
+	if method == "" {
+		method = fallback
+	}
+	if method == "" {
+		method = "GET"
+	}
+	return strings.ToUpper(method)
+}
+
+func validateWindowAndMethod(p *Policy, t Target, method string, now time.Time) error {
+	if err := checkWindow(p.Window, now); err != nil {
+		return err
+	}
+	if p.AllowedMethods != nil {
+		ok := false
+		for _, m := range *p.AllowedMethods {
+			if strings.EqualFold(strings.TrimSpace(m), method) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return fmt.Errorf("egress: method %s is not allowed by policy", method)
+		}
+	}
+	return nil
+}
+
+// ResolveHost resolves a hostname once via the configured resolver (or the
+// system resolver) and returns all IPs. Literal IPs bypass DNS.
+func ResolveHost(ctx context.Context, r Resolver, host string) ([]net.IP, error) {
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if ip := net.ParseIP(host); ip != nil {
+		return []net.IP{ip}, nil
+	}
+	if r == nil {
+		r = net.DefaultResolver
+	}
+	return resolveHost(ctx, r, host)
 }
 
 func rateRuleKey(rule db.RateLimitRule, host, path string) string {

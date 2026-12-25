@@ -52,17 +52,19 @@ type WebSearchOpts struct {
 }
 
 type Worker struct {
-	findingRecorder FindingRecorder
-	prov            llm.Provider
-	model           string
-	workDir         string
-	proxyAddr       string
-	proxyCACert     string            // recording proxy's CA cert path (for WebFetch HTTPS verify)
-	webSearch       WebSearchOpts     // web_search tool backend selection (off by default)
-	tx              *transcript.Store // raw LLM conversation persistence (nil = off)
-	window          int               // context window in tokens (for compaction)
-	windowFn        func() int        // optional dynamic task-chain minimum
-	maxTurns        int               // max agent turns per run (0 = unlimited)
+	findingRecorder     FindingRecorder
+	prov                llm.Provider
+	model               string
+	workDir             string
+	proxyAddr           string
+	proxyCACert         string // proxy CA path for WebFetch HTTPS verify
+	trafficRecording    bool   // traffic capture on (enables traffic_* prompt note)
+	trafficRecordingSet bool
+	webSearch           WebSearchOpts     // web_search tool backend selection (off by default)
+	tx                  *transcript.Store // raw LLM conversation persistence (nil = off)
+	window              int               // context window in tokens (for compaction)
+	windowFn            func() int        // optional dynamic task-chain minimum
+	maxTurns            int               // max agent turns per run (0 = unlimited)
 	// runTimeout is the wall-clock budget for the main exploration of one intent
 	// (0 = unlimited). When it fires, the run is cut and a settlement round is
 	// forced so already-identified facts get written back instead of being lost.
@@ -211,6 +213,13 @@ func (w *Worker) compactionWindow() int {
 // that MITM proxy. Empty addr disables the hint.
 func (w *Worker) SetProxy(addr, caCert string) { w.proxyAddr, w.proxyCACert = addr, caCert }
 
+// SetTrafficRecordingEnabled decouples the traffic_* prompt note from the CA
+// path (the egress guard proxy also supplies a CA when capture is off).
+func (w *Worker) SetTrafficRecordingEnabled(on bool) {
+	w.trafficRecording = on
+	w.trafficRecordingSet = true
+}
+
 // SetWebSearch selects the web_search backend for this worker (off by default).
 func (w *Worker) SetWebSearch(o WebSearchOpts) { w.webSearch = o }
 
@@ -313,11 +322,16 @@ func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
 }
 
 func workerSystemForMode(mode, proxyAddr, caCert, dataDir, runDir string) string {
-	body := renderSystemForMode("worker", mode, workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr, DataDir: dataDir, Now: nowStr()})
-	// caCert is present only when the recording MITM is on, which is exactly when
-	// the traffic_* tools are registered — so it gates the traffic-tool note.
-	// Optional finding guidance is added for every role after tool resolution.
-	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir) + langDirective(resolveOutputLang())
+	// Backwards-compatible helper: callers without an explicit recording flag use
+	// CA presence as the recording signal.
+	return workerSystemForModeWithTraffic(mode, proxyAddr, caCert, caCert != "", dataDir, runDir)
+}
+
+func workerSystemForModeWithTraffic(mode, proxyAddr, caCert string, recording bool, dataDir, runDir string) string {
+	body := renderSystemForMode("worker", mode, workerDefaultTmpl, WorkerVars{ProxyAddr: displayProxyAddr(proxyAddr), DataDir: dataDir, Now: nowStr()})
+	// Recording tool note is gated on the explicit traffic-capture flag; the CA is
+	// also present for the pinned-IP egress guard proxy when capture is off.
+	return body + workerTrafficBlock(recording) + workerArtifactSpec(runDir) + langDirective(resolveOutputLang())
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:
@@ -422,7 +436,12 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// inherit a parent run's background into the action reviewer.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
 	overview := renderWorkerGraphOverview(tsx.graphOverviewData())
-	sysBody := workerSystemForMode(mode, w.proxyAddr, w.proxyCACert, w.workDir, runDir)
+	recording := w.trafficRecording
+	if !w.trafficRecordingSet {
+		// Preserve legacy behavior for direct callers/tests that only SetProxy.
+		recording = w.proxyCACert != ""
+	}
+	sysBody := workerSystemForModeWithTraffic(mode, w.proxyAddr, w.proxyCACert, recording, w.workDir, runDir)
 	if w.wantConstraints() {
 		sysBody += constraintBlock(ts) // 操作约束(若有)注入系统提示,worker 执行时严格遵守
 	}

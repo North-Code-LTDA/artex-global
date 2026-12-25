@@ -383,6 +383,36 @@ func (t *Traffic) stopping() bool {
 }
 func (t *Traffic) DB() *sql.DB { return t.db }
 
+// RecordExchange records one completed upstream HTTP exchange captured by the
+// deterministic egress proxy (used for guarded bounty tasks instead of the
+// go-mitmproxy listener). The request/response bodies are the target payloads;
+// proxy credentials must already be stripped by the caller.
+func (t *Traffic) RecordExchange(req *http.Request, reqBody []byte, resp *http.Response, respBody []byte) {
+	if t == nil || req == nil || req.URL == nil || resp == nil {
+		return
+	}
+	u := *req.URL
+	proto := req.Proto
+	if proto == "" {
+		proto = "HTTP/1.1"
+	}
+	f := &mproxy.Flow{
+		Request: &mproxy.Request{
+			Method: req.Method,
+			URL:    &u,
+			Proto:  proto,
+			Header: req.Header.Clone(),
+			Body:   reqBody,
+		},
+		Response: &mproxy.Response{
+			StatusCode: resp.StatusCode,
+			Header:     resp.Header.Clone(),
+			Body:       respBody,
+		},
+	}
+	t.record(f)
+}
+
 // sink is the go-mitmproxy addon that records completed exchanges.
 type sink struct {
 	mproxy.BaseAddon

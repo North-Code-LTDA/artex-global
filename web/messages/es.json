@@ -3301,12 +3301,14 @@
       "desc": "Estado/interruptores del guardia determinista de egreso y directorio de exportación del servidor. Las descargas de la UI funcionan sin export_dir.",
       "guardLabel": "Guardia de egreso activado",
       "killLabel": "Interruptor de emergencia de egreso",
-      "guardNote": "El guardia P1 no es una barrera dura para campañas reales hasta desplegar P1.1 (proxy con IP fijada + redirects). Usa el interruptor de emergencia para detener el egreso vigilado.",
+      "guardNote": "El proxy de egreso P1.1 con IP fijada está activo: los clientes HTTP(S) (curl/entorno Bash, WebFetch) se validan mediante el proxy dedicado, se conecta directamente a la IP validada (sin nueva resolución DNS) y los destinos de redirección se comprueban antes de seguirlos. Las herramientas sin proxy/sockets directos siguen cubiertas por el parser previo y fail-closed; usa el interruptor de emergencia para parar.",
       "exportDir": "export_dir del servidor (ruta absoluta; vacío desactiva escritura en servidor)",
       "exportPlaceholder": "/opt/artex/data/exports",
       "downloadNote": "Los bundles de hallazgos/campañas siempre se pueden descargar desde la UI (autenticado) y guardar fuera del contenedor en la carpeta de la campaña.",
       "savedGuard": "Ajustes del guardia guardados",
-      "savedExport": "Directorio de exportación guardado"
+      "savedExport": "Directorio de exportación guardado",
+      "proxyActive": "Proxy de egreso con IP fijada: activo (P1.1)",
+      "proxyInactive": "Proxy de egreso con IP fijada: no disponible (fail-closed para tareas protegidas)"
     }
   },
   "llmPage": {
