@@ -156,13 +156,18 @@ legado, rodando já com a correção, comprova o fluxo de verificação. A difer
 com `--seeds N` para múltiplas seeds.
 
 ## Recalibração do estimador/orçamento
-- Com a telemetria real do smoke (prompt = input + cache_read + cache_write), o
-  piso de prompt do estimador sobe de 32.768 para ~92k tokens/chamada (média
-  observada); o piso de output 3.072 cobre a média observada (~1k).
-- Estimativa generosa resultante (features default ON + deep-dive 160 turnos)
-  fica acima do observado (ver `GET /api/budget/estimates` na instância
-  descartável): ~29M tokens/task vs observado 7,8–19,3M (fator ~1,5–3,7x de
-  folga), mantendo o BudgetGuard de 100M/task e 1B campanha.
+- Snapshot de telemetria coletado após smoke+legado na stack descartável
+  (`GET /api/budget/estimates`, 1.013 calls/10 tasks): com prompt = input +
+  cache_read + cache_write (código final), a média global de prompt é ~74,5k
+  tokens/chamada e a de output ~0,9k (piso 3.072); o smoke isolado teve média
+  de ~92,2k tokens totais/chamada (input 47,1k + cache 44,0k + output 1,0k).
+  O estimador eleva o piso de prompt de 32.768 para ~74,5k e usa
+  `tokens_per_call` ~77,5k.
+- Estimativa generosa resultante (features default ON + deep-dive 160 turnos,
+  310 calls no bounty): ~24,0M tokens/task (~28,4M pentest/redteam), acima do
+  observado 7,8–19,3M (folga ~1,25x no pico e ~1,9x na média), mantendo o
+  BudgetGuard de 100M/task e 1B campanha (presets sugeridos: task ~240M /
+  campaign 1B; não são caps automáticos).
 - Consumo do smoke: 37,4M tokens (3,74% do teto de 1B; 12,5% do teto de 300M
   para 3 tasks de 100M; pico 19,3% do cap de 100M/task). O teto de 1B é
   suficiente para smoke + matriz inicial; se a matriz completa com múltiplas
