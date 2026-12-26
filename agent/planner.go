@@ -45,6 +45,8 @@ type Planner struct {
 	// P4 deep-dive/toolchain resolvers (nil/disabled = legacy prompts only).
 	deepDiveEnabledFn  func() bool
 	toolchainContextFn func(context.Context) string
+	toolchainEnvFn     func(taskID, intentID int64, mode string) []string
+	toolchainCleanupFn func(taskID, intentID int64, token string)
 	compactor          *Compactor // cold-node compaction (§7); nil = disabled
 
 	// todos keeps ONE plan-scratchpad per task (keyed by exploration id) so the
@@ -106,8 +108,19 @@ func (p *Planner) SetProxy(addr, caCert string) { p.proxyAddr, p.proxyCACert = a
 // SetWebSearch selects the web_search backend for the planner (off by default).
 func (p *Planner) SetWebSearch(o WebSearchOpts) { p.webSearch = o }
 
-// SetToolchainContext wires the bounty toolchain prompt block for the planner.
+// SetToolchainContext wires the toolchain prompt block for the planner.
 func (p *Planner) SetToolchainContext(fn func(context.Context) string) { p.toolchainContextFn = fn }
+
+// SetToolchainEnv wires the non-sandbox per-run wrapper env (token/API URL) for
+// pentest/redteam planner runs.
+func (p *Planner) SetToolchainEnv(fn func(taskID, intentID int64, mode string) []string) {
+	p.toolchainEnvFn = fn
+}
+
+// SetToolchainCleanup wires revocation of the planner's per-run wrapper token.
+func (p *Planner) SetToolchainCleanup(fn func(taskID, intentID int64, token string)) {
+	p.toolchainCleanupFn = fn
+}
 
 // SetConstraintInject wires a resolver deciding whether this task's operation
 // constraints get injected into the planner system prompt. Read per round so the
@@ -456,6 +469,23 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask("planner", nil, clamped)
 	}
+	bashEnv := plannerBashEnv(sandboxed, p.proxyAddr, p.proxyCACert)
+	var toolToken string
+	if p.toolchainEnvFn != nil {
+		for _, kv := range p.toolchainEnvFn(taskID, 0, mode) {
+			if strings.HasPrefix(kv, "ARTEX_TOOL_TOKEN=") {
+				toolToken = strings.TrimPrefix(kv, "ARTEX_TOOL_TOKEN=")
+				if sandboxed {
+					continue
+				}
+			}
+			bashEnv = append(bashEnv, kv)
+		}
+		if toolToken != "" && p.toolchainCleanupFn != nil {
+			tokenCopy := toolToken
+			defer p.toolchainCleanupFn(taskID, 0, tokenCopy)
+		}
+	}
 	opts := agentcore.Options{
 		Provider:        p.prov,
 		SystemPrompt:    system,
@@ -469,7 +499,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		WebFetchCACert:  p.proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
 		// WebSearchProxy 是独立出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
-		EnableWebSearch:        p.webSearch.Enabled && !bountyNonProxyToolsDisabled(mode),
+		EnableWebSearch:        p.webSearch.Enabled && !webSearchDisabled(mode),
 		WebSearchBackend:       p.webSearch.Backend,
 		BraveSearchAPIKey:      p.webSearch.BraveKey,
 		TavilySearchAPIKey:     p.webSearch.TavilyKey,
@@ -477,8 +507,8 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		DeepSeekSearchAPIKey:   p.webSearch.DeepSeekAPIKey,
 		DeepSeekSearchModel:    p.webSearch.DeepSeekModel,
 		WebSearchProxy:         p.webSearch.Proxy,
-		BashEnv:                plannerBashEnv(sandboxed, p.proxyAddr, p.proxyCACert),
-		DisableBackgroundTasks: sandboxed,
+		BashEnv:                bashEnv,
+		DisableBackgroundTasks: backgroundTasksDisabled(mode),
 		WorkingDir:             taskDir, // 本任务工作目录 <workDir>/tasks/<taskID>
 		ToolOutputDir:          cmdOutDir(taskDir),
 		MaxTurns:               p.maxTurns, // 0 = unlimited (configurable in agent management)
@@ -528,6 +558,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	_, _, err = captureRun(ctx, opts, input,
 		func(r db.Activity) {
 			if emit != nil {
+				r = redactWorkerSecret(r, toolToken)
 				r.Worker = "planner" // planner activity has no intent_id (it generates them)
 				emit(r)
 			}

@@ -7,7 +7,6 @@ import (
 	"log"
 	"runtime/debug"
 
-	"github.com/Autumn-27/artex/db"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -62,16 +61,18 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 		out = ToolResolve(ctx, agentKey, out)
 	}
 	// Engagement-mode tool filter runs AFTER ToolResolve so DB tool bindings or
-	// domainReg injection can never re-introduce tools forbidden by the mode
-	// (e.g. goal_met in continuous bounty mode).
-	if mode := RunInfoFrom(ctx).EngagementMode; mode != "" {
-		out = filterModeDisallowedTools(mode, out)
-		if ResolvePromptMode(mode) == db.EngagementModeBounty && !bountyAllowsNonProxyTools() {
-			def.Deferred = filterNonProxyNames(def.Deferred)
-			def.GlobalNames = filterNonProxyNames(def.GlobalNames)
-			if def.Unlock != nil {
-				def.Unlock = actool.NewUnlockSet(def.GlobalNames...)
-			}
+	// domainReg injection can never re-introduce tools forbidden by the mode or
+	// disabled by capability-profile overrides (e.g. goal_met in bounty, or an
+	// operator disabling MCP/browser/web_search in pentest/redteam).
+	mode := RunInfoFrom(ctx).EngagementMode
+	out = filterModeDisallowedTools(mode, out)
+	filteredDeferred := filterCapabilityDisabledNames(mode, def.Deferred)
+	filteredGlobal := filterCapabilityDisabledNames(mode, def.GlobalNames)
+	if len(filteredDeferred) != len(def.Deferred) || len(filteredGlobal) != len(def.GlobalNames) {
+		def.Deferred = filteredDeferred
+		def.GlobalNames = filteredGlobal
+		if def.Unlock != nil {
+			def.Unlock = actool.NewUnlockSet(def.GlobalNames...)
 		}
 	}
 	out, def.FindingGuidance = findingWorkflowTools(agentKey, out)
@@ -86,9 +87,25 @@ func AugmentTools(ctx context.Context, agentKey string, base []actool.CoreTool) 
 	return out, def, cleanup
 }
 
+// filterCapabilityDisabledNames filters deferred/global MCP/skill names using
+// the same mode/capability rules as the actual tool list.
+func filterCapabilityDisabledNames(mode string, in []string) []string {
+	if len(in) == 0 {
+		return in
+	}
+	out := make([]string, 0, len(in))
+	for _, n := range in {
+		if toolAvailableForMode(mode, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // filterNonProxyNames removes non-proxied network tool names (MCP/browser/web
 // search) from deferred/global prompt listings in bounty mode unless explicitly
-// opted in (P1.2 gate).
+// opted in (P1.2 gate). Kept for callers/tests; mode-aware filtering uses
+// filterCapabilityDisabledNames.
 func filterNonProxyNames(in []string) []string {
 	if len(in) == 0 {
 		return in

@@ -134,6 +134,9 @@ type Server struct {
 	// scheduler tick and an HTTP settings change / task creation can't both count
 	// free slots off the same snapshot and over-promote past the limit.
 	concMu sync.Mutex
+	// capabilityMu serializes capability-profile read/merge/save operations and
+	// clearing of feature overrides.
+	capabilityMu sync.Mutex
 
 	cfgMu     sync.Mutex
 	chatAgent *agent.ChatAgent // conversational runner for the chat page; nil w/o LLM
@@ -262,6 +265,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
 		verificationWake: make(chan struct{}, 1)}
+	agent.CapabilityFeature = s.capabilityFeatureEnabled
 	s.applyCapabilityHooks()
 	s.engine.SetDeepDiveFeatureResolver(s.deepDiveEnabledForMode)
 	s.egressEngine = egress.NewEngine()

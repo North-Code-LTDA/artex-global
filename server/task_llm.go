@@ -638,6 +638,11 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	wk.SetToolchainEnv(func(taskID, intentID int64, mode string) []string {
 		return s.toolchainEnv(taskID, intentID, mode)
 	})
+	wk.SetToolchainCleanup(func(taskID, intentID int64, token string) {
+		if token != "" {
+			s.revokeToolToken(token, time.Now().Add(toolTokenTTL))
+		}
+	})
 	wk.SetCampaignContext(func(context.Context) string {
 		if s.m == nil || s.m.pg == nil || taskNum <= 0 {
 			return ""
@@ -659,6 +664,14 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	pl.SetEngagementMode(engagementMode)
 	pl.SetDeepDiveEnabled(func() bool { return s.deepDiveEnabledForMode(engagementMode()) })
 	pl.SetToolchainContext(func(context.Context) string { return s.toolchainPromptBlock(engagementMode()) })
+	pl.SetToolchainEnv(func(taskID, intentID int64, mode string) []string {
+		return s.toolchainEnv(taskID, intentID, mode)
+	})
+	pl.SetToolchainCleanup(func(taskID, intentID int64, token string) {
+		if token != "" {
+			s.revokeToolToken(token, time.Now().Add(toolTokenTTL))
+		}
+	})
 	pl.SetCampaignContext(func(context.Context) string {
 		if s.m == nil || s.m.pg == nil || taskNum <= 0 {
 			return ""

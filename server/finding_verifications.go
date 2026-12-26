@@ -167,6 +167,10 @@ VALUES ($1,1,$2,'内置默认','system') RETURNING id`, id, agent.VerifierDefaul
 	return tx.Commit()
 }
 
+// settingFindingVerificationEnabled is the campaign-level (bounty) verification
+// capability gate shared by dispatcher/routes. It is documented as global to the
+// campaign/verification pipeline; task-mode profile overrides for toolchain/
+// deep-dive remain mode-specific.
 func (s *Server) settingFindingVerificationEnabled() bool {
 	if s == nil || s.m == nil || s.m.pg == nil {
 		return false

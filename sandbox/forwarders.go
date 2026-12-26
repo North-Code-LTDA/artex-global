@@ -271,7 +271,8 @@ func newToolAPIForwarder(apiBase, token string) (*toolAPIForwarder, error) {
 		token:   token,
 		client: &http.Client{
 			// Per-request contexts bound the call; /api/toolchain/exec can run up
-			// to the tool timeout (max 300s), so do not cap at 60s here.
+			// to the profile toolchain timeout (sanity max 7200s), so do not cap
+			// at 60s here.
 			Timeout: 0,
 			Transport: &http.Transport{
 				Proxy:               nil, // internal broker call; never inherit proxy env
@@ -302,6 +303,13 @@ func (f *toolAPIForwarder) Close() {
 	_ = f.srv.Close()
 }
 
+func toolForwarderCallTimeout(path string) time.Duration {
+	if path == "/api/toolchain/exec" {
+		return maxToolchainCallTimeout
+	}
+	return maxToolchainOtherTimeout
+}
+
 func (f *toolAPIForwarder) handle(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -318,10 +326,7 @@ func (f *toolAPIForwarder) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "request too large", http.StatusRequestEntityTooLarge)
 		return
 	}
-	callTimeout := 55 * time.Second
-	if r.URL.Path == "/api/toolchain/exec" {
-		callTimeout = 330 * time.Second
-	}
+	callTimeout := toolForwarderCallTimeout(r.URL.Path)
 	ctx, cancel := context.WithTimeout(r.Context(), callTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.apiBase+r.URL.Path, bytes.NewReader(body))

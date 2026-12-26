@@ -99,6 +99,7 @@ type Worker struct {
 	// P4C toolchain: per-run prompt block + wrapper env (bounty only).
 	toolchainContextFn func(context.Context) string
 	toolchainEnvFn     func(taskID, intentID int64, mode string) []string
+	toolchainCleanupFn func(taskID, intentID int64, token string)
 }
 
 // WorkerSessionID returns the stable transcript key used by a worker intent.
@@ -549,6 +550,10 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			}
 			bashEnv = append(bashEnv, kv)
 		}
+		if toolToken != "" && w.toolchainCleanupFn != nil {
+			tokenCopy := toolToken
+			defer w.toolchainCleanupFn(taskID, intent.ID, tokenCopy)
+		}
 	}
 	opts := agentcore.Options{
 		Provider:        w.prov,
@@ -565,7 +570,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		WebFetchCACert: w.proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
 		// WebSearchProxy 是独立的出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
-		EnableWebSearch:       w.webSearch.Enabled && !bountyNonProxyToolsDisabled(mode),
+		EnableWebSearch:       w.webSearch.Enabled && !webSearchDisabled(mode),
 		WebSearchBackend:      w.webSearch.Backend,
 		BraveSearchAPIKey:     w.webSearch.BraveKey,
 		TavilySearchAPIKey:    w.webSearch.TavilyKey,
@@ -578,7 +583,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		WorkingDir: runDir,
 		// Bounty sandbox has no background shell; disable SDK background tasks
 		// so no local TaskManager child process surface is exposed.
-		DisableBackgroundTasks: sandboxed,
+		DisableBackgroundTasks: backgroundTasksDisabled(mode),
 		MaxTurns:               effectiveTurns, // deep-dive extends (bounded); otherwise w.maxTurns (0 = unlimited)
 		// 墙钟预算,轮边界判,不打断半路;0 = 不限。有任务级 deadline 时夹逼到 min(自身预算,
 		// 距 deadline 剩余),让本 run 在任务到点时自然进收尾(见 taskclock.go)。
@@ -667,6 +672,12 @@ func (w *Worker) SetToolchainContext(fn func(context.Context) string) { w.toolch
 // SetToolchainEnv wires the per-run wrapper env (API URL/token/task ids).
 func (w *Worker) SetToolchainEnv(fn func(taskID, intentID int64, mode string) []string) {
 	w.toolchainEnvFn = fn
+}
+
+// SetToolchainCleanup wires revocation of a per-run wrapper token when the
+// worker run returns (non-sandbox pentest/redteam runs).
+func (w *Worker) SetToolchainCleanup(fn func(taskID, intentID int64, token string)) {
+	w.toolchainCleanupFn = fn
 }
 
 // redactWorkerSecret scrubs the per-run toolchain bearer token from persisted

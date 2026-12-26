@@ -10,12 +10,14 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Autumn-27/artex/db"
 )
 
 var (
+	autoBindLimitsMu       sync.RWMutex
 	MaxAutoBindPerFinding  = 25
 	AutoBindPrefilterLimit = 10000
 )
@@ -23,12 +25,20 @@ var (
 // SetAutoBindLimits updates the deterministic auto-bind volume protections from
 // the operator capability profile.
 func SetAutoBindLimits(perFindingCap, prefilterLimit int) {
+	autoBindLimitsMu.Lock()
+	defer autoBindLimitsMu.Unlock()
 	if perFindingCap > 0 {
 		MaxAutoBindPerFinding = perFindingCap
 	}
 	if prefilterLimit > 0 {
 		AutoBindPrefilterLimit = prefilterLimit
 	}
+}
+
+func autoBindLimits() (int, int) {
+	autoBindLimitsMu.RLock()
+	defer autoBindLimitsMu.RUnlock()
+	return MaxAutoBindPerFinding, AutoBindPrefilterLimit
 }
 
 // AutoBindEnabled gates the automatic discovery/verification binding hook used
@@ -115,7 +125,8 @@ FROM findings f WHERE f.id=$1`, findingID).Scan(&endpoint, &param, &summary, &ev
 		if err != nil {
 			return err
 		}
-		remaining := MaxAutoBindPerFinding - len(current.Bindings)
+		perFindingCap, prefilterLimit := autoBindLimits()
+		remaining := perFindingCap - len(current.Bindings)
 		if remaining <= 0 {
 			return nil
 		}
@@ -190,7 +201,7 @@ WHERE ts >= ? AND ts <= ? AND lower(host) = ?
   AND (url LIKE ? ESCAPE '\' OR url LIKE ? ESCAPE '\' OR url LIKE ? ESCAPE '\' OR url LIKE ? ESCAPE '\')
 ORDER BY ts ASC, id ASC LIMIT ?`,
 					w.start.Unix(), w.end.Unix(), host,
-					likePatterns[0], likePatterns[1], likePatterns[2], likePatterns[3], AutoBindPrefilterLimit)
+					likePatterns[0], likePatterns[1], likePatterns[2], likePatterns[3], prefilterLimit)
 				if qerr != nil {
 					// Traffic capture is an external SQLite index; failure to read it
 					// must not break finding/verification flows.

@@ -207,12 +207,95 @@ var bountyDisallowedTools = map[string]bool{"goal_met": true}
 // documented residual covered by the deterministic pre-tool guard.
 var BountyAllowNonProxyTools func() bool
 
+// Capability feature identifiers read from the server capability profiles.
+const (
+	CapFeatureNonProxyTools    = "non_proxy_tools"
+	CapFeatureWebSearch        = "web_search"
+	CapFeatureMCPTools         = "mcp_tools"
+	CapFeatureInteractiveShell = "interactive_shell"
+	CapFeatureBackgroundTasks  = "background_tasks"
+)
+
+// CapabilityFeature, when wired by the server, returns whether a capability
+// feature is enabled for an engagement mode (pentest|bounty|redteam). nil keeps
+// the legacy behavior (enabled for non-bounty; bounty hard blocks still apply).
+var CapabilityFeature func(feature, mode string) bool
+
+func capabilityMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case db.EngagementModeBounty:
+		return db.EngagementModeBounty
+	case db.EngagementModeRedteam:
+		return db.EngagementModeRedteam
+	default:
+		return db.EngagementModePentest
+	}
+}
+
+// CapabilityFeatureEnabled reports the effective feature state with legacy
+// default-on behavior when no server hook is installed. Bounty/pentest/redteam
+// are preserved distinctly (prompt storage collapses redteam into pentest, but
+// capability overrides are per engagement mode).
+func CapabilityFeatureEnabled(feature, mode string) bool {
+	if CapabilityFeature == nil {
+		return true
+	}
+	return CapabilityFeature(feature, capabilityMode(mode))
+}
+
+func capabilityFeatureForTool(name string) string {
+	l := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case l == "web_search" || l == "websearch":
+		return CapFeatureWebSearch
+	case strings.HasPrefix(l, "mcp__"):
+		return CapFeatureMCPTools
+	case l == "shell_open" || l == "shell_send" || l == "shell_read" || l == "shell_close" || l == "shell_list":
+		return CapFeatureInteractiveShell
+	case strings.HasPrefix(l, "browser") || strings.HasPrefix(l, "playwright") ||
+		strings.Contains(l, "playwright") || strings.Contains(l, "chromium") || strings.Contains(l, "browser"):
+		return CapFeatureNonProxyTools
+	}
+	return ""
+}
+
 func isNonProxyNetworkTool(name string) bool {
 	l := strings.ToLower(strings.TrimSpace(name))
 	return strings.HasPrefix(l, "mcp__") || l == "web_search" || l == "websearch" ||
 		strings.HasPrefix(l, "browser_") || strings.HasPrefix(l, "playwright_") ||
 		strings.Contains(l, "playwright") || strings.Contains(l, "chromium") ||
 		strings.Contains(l, "browser")
+}
+
+// toolAvailableForMode applies capability-profile overrides in every mode, and
+// keeps the bounty hard block on non-proxied network surfaces (no verified
+// pinned-proxy routing).
+func toolAvailableForMode(mode, name string) bool {
+	cm := capabilityMode(mode)
+	if cm == db.EngagementModeBounty {
+		if bountyDisallowedTools[name] {
+			return false
+		}
+		if isNonProxyNetworkTool(name) {
+			return false
+		}
+	}
+	if feature := capabilityFeatureForTool(name); feature != "" {
+		return CapabilityFeatureEnabled(feature, cm)
+	}
+	return true
+}
+
+// webSearchDisabled reports whether the web_search tool must be hidden/disabled
+// for a run: bounty hard block OR capability override / kill switch.
+func webSearchDisabled(mode string) bool {
+	return bountyNonProxyToolsDisabled(mode) || !CapabilityFeatureEnabled(CapFeatureWebSearch, mode)
+}
+
+// backgroundTasksDisabled reports whether SDK background tasks must be disabled
+// for a run: bounty sandbox OR capability override.
+func backgroundTasksDisabled(mode string) bool {
+	return RequiresSandbox(mode) || !CapabilityFeatureEnabled(CapFeatureBackgroundTasks, mode)
 }
 
 func bountyAllowsNonProxyTools() bool {
@@ -228,20 +311,12 @@ func bountyNonProxyToolsDisabled(mode string) bool {
 	return ResolvePromptMode(mode) == db.EngagementModeBounty && !bountyAllowsNonProxyTools()
 }
 
-// filterModeDisallowedTools removes tools forbidden for mode. Pentest, redteam,
-// empty, and unknown modes return tools unchanged.
+// filterModeDisallowedTools removes tools forbidden for the mode or disabled by
+// capability-profile feature overrides (pentest/redteam) and bounty hard blocks.
 func filterModeDisallowedTools(mode string, tools []actool.CoreTool) []actool.CoreTool {
-	if ResolvePromptMode(mode) != db.EngagementModeBounty {
-		return tools
-	}
-	allowNonProxy := bountyAllowsNonProxyTools()
 	out := make([]actool.CoreTool, 0, len(tools))
 	for _, tool := range tools {
-		name := tool.Name()
-		if bountyDisallowedTools[name] {
-			continue
-		}
-		if !allowNonProxy && isNonProxyNetworkTool(name) {
+		if !toolAvailableForMode(mode, tool.Name()) {
 			continue
 		}
 		out = append(out, tool)
@@ -253,10 +328,7 @@ func filterModeDisallowedTools(mode string, tools []actool.CoreTool) []actool.Co
 // engagement mode (e.g. goal_met in bounty mode). Pentest/redteam/legacy return
 // tools unchanged.
 func (t *ToolSet) DropModeDisallowedTools(tools []actool.CoreTool) []actool.CoreTool {
-	if !t.isBountyMode() {
-		return tools
-	}
-	return filterModeDisallowedTools(t.engagementMode, tools)
+	return filterModeDisallowedTools(t.EngagementMode(), tools)
 }
 
 // SetCoverageEnabled records whether this task has the asset-coverage feature on
@@ -2167,3 +2239,9 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 	}
 	return t.DropModeDisallowedTools(tools)
 }
+
+// WebSearchDisabled reports web search disabled state (used by tests).
+func WebSearchDisabled(mode string) bool { return webSearchDisabled(mode) }
+
+// BackgroundTasksDisabled reports background task disabled state.
+func BackgroundTasksDisabled(mode string) bool { return backgroundTasksDisabled(mode) }

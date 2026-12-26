@@ -340,3 +340,41 @@ func TestPrepareWorkDirDoesNotFollowSymlink(t *testing.T) {
 		t.Fatalf("root dir mode = %v, want 0770+setgid", ri.Mode())
 	}
 }
+
+func TestSandboxGrantTTLAndTimeoutBoundsAligned(t *testing.T) {
+	if maxCommandTimeout < 7200*time.Second {
+		t.Fatalf("maxCommandTimeout=%v must cover 7200s toolchain/sandbox ceiling", maxCommandTimeout)
+	}
+	if maxGrantTTL < 7200*time.Second+60*time.Second {
+		t.Fatalf("maxGrantTTL=%v must cover max sandbox timeout +60s", maxGrantTTL)
+	}
+	if got := toolForwarderCallTimeout("/api/toolchain/exec"); got < 7200*time.Second {
+		t.Fatalf("toolchain forwarder timeout=%v must cover 7200s profile ceiling", got)
+	}
+	if got := toolForwarderCallTimeout("/api/toolchain/authorize"); got >= 10*time.Minute {
+		t.Fatalf("non-exec toolchain forwarder timeout unexpectedly long: %v", got)
+	}
+	dir := t.TempDir()
+	r := &Runner{cfg: RunnerConfig{GrantsDir: dir}}
+	write := func(runID string, expires time.Time) error {
+		g := Grant{RunID: runID, TaskID: 7, ProxyToken: "x", ExpiresAt: expires.Unix()}
+		raw, _ := json.Marshal(g)
+		return os.WriteFile(filepath.Join(dir, runID+".json"), raw, 0o600)
+	}
+	// 7200s timeout + 60s TTL buffer is accepted (previously rejected >3600).
+	runID := "abcdef0123456789"
+	if err := write(runID, time.Now().Add(7200*time.Second+60*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.consumeGrant(runID); err != nil {
+		t.Fatalf("grant with 7260s TTL rejected: %v", err)
+	}
+	// Beyond maxGrantTTL is still fail-closed.
+	runID2 := "abcdef012345678a"
+	if err := write(runID2, time.Now().Add(maxGrantTTL+2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.consumeGrant(runID2); err == nil {
+		t.Fatal("grant beyond maxGrantTTL must be rejected")
+	}
+}

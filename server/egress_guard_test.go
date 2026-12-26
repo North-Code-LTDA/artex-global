@@ -84,9 +84,13 @@ func TestServerCheckEgressBountyScopeKillSwitchAndPentestBypass(t *testing.T) {
 		"excluded.allowed.example": {net.ParseIP("198.51.100.11")},
 		"rebind.allowed.example":   {net.ParseIP("127.0.0.1")},
 		"evil.example":             {net.ParseIP("203.0.113.9")},
+		"anything.example":         {net.ParseIP("203.0.113.50")},
 	}
 	bountyID, _ := strconv.ParseInt(bountyTask.ID, 10, 64)
 	pentestID, _ := strconv.ParseInt(pentestTask.ID, 10, 64)
+	if _, err := m.pg.Assets().AddAgentScope(pentestID, "root_domain", "anything.example", "p1 pentest scope", "manual"); err != nil {
+		t.Fatalf("add pentest task scope: %v", err)
+	}
 	ctxBounty := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: bountyID, EngagementMode: db.EngagementModeBounty})
 	ctxPentest := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: pentestID, EngagementMode: db.EngagementModePentest})
 	fetch := func(url string) json.RawMessage {
@@ -110,8 +114,22 @@ func TestServerCheckEgressBountyScopeKillSwitchAndPentestBypass(t *testing.T) {
 	if ok, _, _ := s.checkEgress(ctxBounty, "Bash", json.RawMessage(`{"command":"curl --noproxy '*' https://api.allowed.example/"}`)); ok {
 		t.Fatal("proxy bypass command allowed")
 	}
-	if ok, _, _ := s.checkEgress(ctxPentest, "WebFetch", fetch("https://anything.example/")); !ok {
-		t.Fatal("pentest task must bypass campaign egress guard")
+	if ok, reason, _ := s.checkEgress(ctxPentest, "WebFetch", fetch("https://anything.example/")); !ok {
+		t.Fatalf("pentest in-scope egress denied: %s", reason)
+	}
+	if ok, _, _ := s.checkEgress(ctxPentest, "WebFetch", fetch("https://evil.example/")); ok {
+		t.Fatal("pentest out-of-scope target allowed")
+	}
+	// Fail closed when no task/company scope exists for the engagement.
+	noScopeTask, err := m.CreateTaskWithOptions("pentest no scope", "test", db.TaskCreateOptions{EngagementMode: db.EngagementModePentest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = m.DeleteTask(noScopeTask.ID, DeleteTaskOptions{}) })
+	noScopeID, _ := strconv.ParseInt(noScopeTask.ID, 10, 64)
+	ctxNoScope := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: noScopeID, EngagementMode: db.EngagementModePentest})
+	if ok, _, _ := s.checkEgress(ctxNoScope, "WebFetch", fetch("https://anything.example/")); ok {
+		t.Fatal("pentest task without scope must fail closed")
 	}
 	t.Cleanup(func() {
 		_ = m.pg.SetBool(settingEgressKillSwitch, false)

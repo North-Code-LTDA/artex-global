@@ -165,7 +165,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 		WebFetchCACert:  m.proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
 		// WebSearchProxy 是独立出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
-		EnableWebSearch:        m.webSearch.Enabled && !bountyNonProxyToolsDisabled(mode),
+		EnableWebSearch:        m.webSearch.Enabled && !webSearchDisabled(mode),
 		WebSearchBackend:       m.webSearch.Backend,
 		BraveSearchAPIKey:      m.webSearch.BraveKey,
 		TavilySearchAPIKey:     m.webSearch.TavilyKey,
@@ -174,7 +174,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 		DeepSeekSearchModel:    m.webSearch.DeepSeekModel,
 		WebSearchProxy:         m.webSearch.Proxy,
 		BashEnv:                plannerBashEnv(sandboxed, m.proxyAddr, m.proxyCACert),
-		DisableBackgroundTasks: sandboxed,
+		DisableBackgroundTasks: backgroundTasksDisabled(mode),
 		WorkingDir:             mainDir, // 本任务工作目录 <workDir>/tasks/<taskID>
 		ToolOutputDir:          cmdOutDir(mainDir),
 		MaxTurns:               m.maxTurns,                             // 0 = unlimited (configurable in agent management)

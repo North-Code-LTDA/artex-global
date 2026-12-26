@@ -314,7 +314,7 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 		if err != nil {
 			return nil, "", false, err
 		}
-		if err := s.checkToolchainScope(ctx, pol, host, "", ""); err != nil {
+		if err := s.checkToolchainScope(ctx, pol, mode, host, "", ""); err != nil {
 			return nil, "", false, err
 		}
 		sources := intersectStrings(s.toolchainAllowedPassive(tool), req.Datasources)
@@ -327,7 +327,7 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 		if err != nil {
 			return nil, "", false, err
 		}
-		if err := s.checkToolchainScope(ctx, pol, host, "", ""); err != nil {
+		if err := s.checkToolchainScope(ctx, pol, mode, host, "", ""); err != nil {
 			return nil, "", false, err
 		}
 		sources := intersectStrings(s.toolchainAllowedPassive("gau"), req.Datasources)
@@ -340,7 +340,7 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 		if err != nil {
 			return nil, "", false, err
 		}
-		if err := s.checkToolchainScope(ctx, pol, host, "", ""); err != nil {
+		if err := s.checkToolchainScope(ctx, pol, mode, host, "", ""); err != nil {
 			return nil, "", false, err
 		}
 		sources := intersectStrings(s.toolchainAllowedPassive("waybackurls"), req.Datasources)
@@ -353,7 +353,7 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 		if err != nil {
 			return nil, "", false, errors.New("invalid DNS target")
 		}
-		if err := s.checkToolchainScope(ctx, pol, host, "", ""); err != nil {
+		if err := s.checkToolchainScope(ctx, pol, mode, host, "", ""); err != nil {
 			return nil, "", false, err
 		}
 		record := strings.ToLower(strings.TrimSpace(req.Record))
@@ -378,7 +378,7 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 		if err != nil {
 			return nil, "", false, err
 		}
-		if err := s.checkToolchainScope(ctx, pol, u.Hostname(), u.Path, target); err != nil {
+		if err := s.checkToolchainScope(ctx, pol, mode, u.Hostname(), u.Path, target); err != nil {
 			return nil, "", false, err
 		}
 		return []string{"-u", target, "-json", "-silent", "-nc", "-proxy", "{{PROXY_URL}}"}, "", true, nil
@@ -387,7 +387,7 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 		if err != nil {
 			return nil, "", false, err
 		}
-		if err := s.checkToolchainScope(ctx, pol, u.Hostname(), u.Path, target); err != nil {
+		if err := s.checkToolchainScope(ctx, pol, mode, u.Hostname(), u.Path, target); err != nil {
 			return nil, "", false, err
 		}
 		depth := req.Depth
@@ -410,7 +410,7 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 		if !strings.Contains(target, "FUZZ") {
 			return nil, "", false, errors.New("ffuf target must contain FUZZ")
 		}
-		if err := s.checkToolchainScope(ctx, pol, u.Hostname(), u.Path, target); err != nil {
+		if err := s.checkToolchainScope(ctx, pol, mode, u.Hostname(), u.Path, target); err != nil {
 			return nil, "", false, err
 		}
 		wl := strings.TrimSpace(req.Wordlist)
@@ -440,7 +440,7 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 		if err != nil {
 			return nil, "", false, err
 		}
-		if err := s.checkToolchainScope(ctx, pol, u.Hostname(), u.Path, target); err != nil {
+		if err := s.checkToolchainScope(ctx, pol, mode, u.Hostname(), u.Path, target); err != nil {
 			return nil, "", false, err
 		}
 		if info, err := os.Stat(toolchainTemplatesDir); err != nil || !info.IsDir() {
@@ -452,7 +452,7 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 		if err != nil {
 			return nil, "", false, err
 		}
-		if err := s.checkToolchainScope(ctx, pol, u.Hostname(), u.Path, target); err != nil {
+		if err := s.checkToolchainScope(ctx, pol, mode, u.Hostname(), u.Path, target); err != nil {
 			return nil, "", false, err
 		}
 		args := []string{"-u", target, "--batch", "--proxy", "{{PROXY_URL}}", "--output-dir", "{{TMPDIR}}",

@@ -25,8 +25,14 @@ const (
 	DefaultWorkRootSess  = "/app/data/sessions"
 	DefaultCARuntimePath = "/tmp/artex-egress-ca.pem"
 
-	maxCommandTimeout = 30 * time.Minute
-	maxOutputBytes    = 16 << 20
+	// High sanity bounds (configurable via capability profiles with matching
+	// server-side caps). Grant TTL covers sandbox_max_timeout_sec up to 2h +60s;
+	// tool API forwarder covers toolchain timeout up to 2h (+ margin).
+	maxCommandTimeout        = 2*time.Hour + 5*time.Minute
+	maxOutputBytes           = 16 << 20
+	maxGrantTTL              = 4 * time.Hour
+	maxToolchainCallTimeout  = 2*time.Hour + 5*time.Minute
+	maxToolchainOtherTimeout = 55 * time.Second
 )
 
 // Grant is the one-shot per-run capability written by ARTEX (mode 0600) into

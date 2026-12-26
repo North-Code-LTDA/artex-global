@@ -138,11 +138,12 @@ func TestP8CapabilitiesProfilesAdminAPIOverridesAuditAndLimits(t *testing.T) {
 					"toolchain_dns_rate_limit":         7,
 					"toolchain_max_depth":              4,
 					"toolchain_max_output_bytes":       65536,
-					"campaign_planner_context_bytes":   8000,
-					"campaign_worker_context_bytes":    6000,
-					"auto_bind_max_per_finding":        9,
-					"auto_bind_prefilter_limit":        5000,
-					"confined_file_max_bytes":          16 << 20,
+					"campaign_planner_context_bytes":   30000,
+					"campaign_worker_context_bytes":    20000,
+					"auto_bind_max_per_finding":        40,
+					"auto_bind_prefilter_limit":        15000,
+					"confined_file_max_bytes":          96 << 20,
+					"sandbox_max_timeout_sec":          2400,
 				},
 			},
 			"redteam": map[string]any{
@@ -209,14 +210,17 @@ func TestP8CapabilitiesProfilesAdminAPIOverridesAuditAndLimits(t *testing.T) {
 	if got := (agent.DeepDivePolicy{Enabled: true, MaxTurns: 600, MaxDuration: 7200 * time.Second}).Normalized(); got.MaxTurns != 600 || got.MaxDuration != 7200*time.Second {
 		t.Fatalf("deep dive policy did not keep profile caps: %+v", got)
 	}
-	if agent.CampaignPlannerContextMaxBytes != 8000 || agent.CampaignWorkerContextMaxBytes != 6000 {
+	if agent.CampaignPlannerContextMaxBytes != 30000 || agent.CampaignWorkerContextMaxBytes != 20000 {
 		t.Fatalf("campaign context limits not updated: %d/%d", agent.CampaignPlannerContextMaxBytes, agent.CampaignWorkerContextMaxBytes)
 	}
-	if evidence.MaxAutoBindPerFinding != 9 || evidence.AutoBindPrefilterLimit != 5000 {
+	if evidence.MaxAutoBindPerFinding != 40 || evidence.AutoBindPrefilterLimit != 15000 {
 		t.Fatalf("auto-bind limits not updated: %d/%d", evidence.MaxAutoBindPerFinding, evidence.AutoBindPrefilterLimit)
 	}
-	if agent.ConfinedFileLimit() != 16<<20 {
+	if agent.ConfinedFileLimit() != 96<<20 {
 		t.Fatalf("confined file limit not updated: %d", agent.ConfinedFileLimit())
+	}
+	if agent.SandboxMaxTimeout() != 2400*time.Second {
+		t.Fatalf("sandbox timeout not updated: %v", agent.SandboxMaxTimeout())
 	}
 	// Redteam default budget from redteam profile override.
 	rtTask, err := f.m.CreateTaskWithOptions("p8 cap redteam", "goal", db.TaskCreateOptions{EngagementMode: db.EngagementModeRedteam})
@@ -419,6 +423,13 @@ func TestP8FlagsDefaultOnExplicitOffPrerequisitesKillSwitch(t *testing.T) {
 	}
 	if !f.s.deepDiveEnabledBool() {
 		t.Fatal("kill switch must not disable deep dive")
+	}
+	for _, mode := range []string{db.EngagementModeBounty, db.EngagementModePentest, db.EngagementModeRedteam} {
+		for _, feature := range []string{CapFeatureWebSearch, CapFeatureMCPTools, CapFeatureNonProxyTools, CapFeatureToolchain, CapFeatureActiveTools} {
+			if f.s.capabilityFeatureEnabled(feature, mode) {
+				t.Fatalf("kill switch must disable %s in mode %s", feature, mode)
+			}
+		}
 	}
 }
 

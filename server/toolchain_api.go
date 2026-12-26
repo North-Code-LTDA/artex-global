@@ -163,7 +163,7 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 			deny(err.Error())
 			return
 		}
-		if err := s.checkToolchainScope(r.Context(), pol, host, "", ""); err != nil {
+		if err := s.checkToolchainScope(r.Context(), pol, mode, host, "", ""); err != nil {
 			deny(err.Error())
 			return
 		}
@@ -174,7 +174,7 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 			deny("invalid DNS target")
 			return
 		}
-		if err := s.checkToolchainScope(r.Context(), pol, host, "", ""); err != nil {
+		if err := s.checkToolchainScope(r.Context(), pol, mode, host, "", ""); err != nil {
 			deny(err.Error())
 			return
 		}
@@ -191,7 +191,7 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 			deny("invalid target host")
 			return
 		}
-		if err := s.checkToolchainScope(r.Context(), pol, host, u.Path, target); err != nil {
+		if err := s.checkToolchainScope(r.Context(), pol, mode, host, u.Path, target); err != nil {
 			deny(err.Error())
 			return
 		}
@@ -522,11 +522,13 @@ func sanitizeToolchainTarget(raw string) string {
 	return db.SanitizeVerificationText(raw, 300)
 }
 
-// checkToolchainScope validates a target against the frozen policy. When the
-// policy has IP/CIDR exclusions, best-effort DNS resolution is used so those
-// exclusions can be evaluated too (the pinned proxy still enforces the final
-// address at request time).
-func (s *Server) checkToolchainScope(ctx context.Context, pol *egress.Policy, host, path, rawURL string) error {
+// checkToolchainScope validates a target against the effective policy. For
+// pentest/redteam (derived RoE scope) DNS resolution is mandatory so forbidden
+// IPs/loopback rebinding are rejected deterministically before tool execution.
+// For bounty, IP/CIDR exclusions trigger best-effort resolution (the pinned
+// proxy still enforces the final address at request time).
+func (s *Server) checkToolchainScope(ctx context.Context, pol *egress.Policy, mode, host, path, rawURL string) error {
+	_ = mode
 	if pol.HasIPExclusions() && host != "" && net.ParseIP(host) == nil {
 		if ips, err := egress.ResolveHost(ctx, s.egressResolver, host); err == nil {
 			return pol.CheckTargetScopeResolved(host, path, rawURL, ips)

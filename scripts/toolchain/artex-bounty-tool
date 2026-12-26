@@ -120,12 +120,13 @@ def sanitize_sample_asset(asset: dict) -> dict:
 
 
 def parse_timeout() -> int:
-    raw = os.environ.get("ARTEX_TOOL_TIMEOUT", "120").strip()
+    raw = os.environ.get("ARTEX_TOOL_TIMEOUT", "300").strip()
     try:
         n = int(raw)
     except (TypeError, ValueError):
         fail("ARTEX_TOOL_TIMEOUT must be an integer", 2)
-    return max(5, min(n, 300))
+    # Matches the server capability-profile sanity bound (up to 2h).
+    return max(5, min(n, 7200))
 
 
 def api_post(path: str, payload: dict, timeout: int = 40) -> dict:

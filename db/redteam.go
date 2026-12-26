@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -82,11 +83,16 @@ type RedTeamCleanupItem struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-var defaultRedTeamBudget = RedTeamBudget{MaxActions: 500, MaxTechniques: 200, MaxFindings: 100}
+var (
+	defaultRedTeamBudgetMu sync.RWMutex
+	defaultRedTeamBudget   = RedTeamBudget{MaxActions: 500, MaxTechniques: 200, MaxFindings: 100}
+)
 
 // SetDefaultRedTeamBudget overrides the default red-team plan budget (wired
 // from the operator capability profile).
 func SetDefaultRedTeamBudget(b RedTeamBudget) {
+	defaultRedTeamBudgetMu.Lock()
+	defer defaultRedTeamBudgetMu.Unlock()
 	if b.MaxActions > 0 {
 		defaultRedTeamBudget.MaxActions = b.MaxActions
 	}
@@ -99,11 +105,14 @@ func SetDefaultRedTeamBudget(b RedTeamBudget) {
 }
 
 func defaultRedTeamPlan(taskID int64) *RedTeamPlan {
+	defaultRedTeamBudgetMu.RLock()
+	budget := defaultRedTeamBudget
+	defaultRedTeamBudgetMu.RUnlock()
 	return &RedTeamPlan{
 		TaskID: taskID, Phase: "recon", Status: "active",
 		Objectives: []string{}, RoE: RedTeamRoE{NoTouch: []string{}},
 		OpSec:  RedTeamOpSec{Level: "medium", EvidenceRedaction: true, CleanupRequired: true},
-		Budget: defaultRedTeamBudget,
+		Budget: budget,
 	}
 }
 

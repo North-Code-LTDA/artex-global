@@ -1,42 +1,41 @@
 # SUMMARY — P8: Auditoria e desbloqueio de capacidade
 
-Status: implementação backend concluída e validada (sem commit/push; UI de perfis e eval real local ficam como residuais documentados).
+Status: implementação P8 + correções QA/reviewer concluídas no workspace (sem commit/push). Browser/Playwright/MCP/web_search em bounty continuam hard-blocked; UI de perfis e eval real local permanecem deferidos/documentados.
 
-## O que foi implementado
+## Correções QA/reviewer aplicadas nesta rodada
+1. **Toolchain pentest/redteam operacional (bloqueador QA):**
+   - `server/toolchain_prompt.go` `toolchainEnv` fornece `ARTEX_TOOL_TOKEN` efêmero (HMAC vinculado a task/intent, TTL derivado do timeout máximo do perfil + 120s, limitado a 4h) e `ARTEX_TOOL_API_URL` (default `http://127.0.0.1:8787`, override `ARTEX_API_URL`) além de `ARTEX_TOOL_TIMEOUT` para runs não-sandbox (pentest/redteam). Bounty continua sem token/URL no env (broker do sandbox injeta por run).
+   - Worker e Planner revogam o token ao fim do run (`SetToolchainCleanup`/`revokeToolToken`); saída de atividade é redigida (`redactWorkerSecret`). Token não vai para system prompt; fica apenas no BashEnv do run não-sandbox.
+   - `db/egress.go` `LoadTaskEgressPolicy`: pentest/redteam derivam `EgressPolicyData` próprio a partir de `task_scope` (root_domain/subdomain/ip/cidr/company/icp/keyword), `tasks.company_id`, `company_scope`, `task_asset_links`/`assets.task_ids` e assets das empresas ligadas; Policy default sem restrições artificiais (AllowedMethods nil, RateLimits vazio, Window zero, Exclusions vazias); retorna nil (fail-closed) se não houver escopo algum. Bounty mantém snapshot de campanha.
+   - `checkEgress` e `authorizeEgressProxy` passam a validar escopo/exclusões/IPs proibidos/janela/métodos/redirect/rate também para pentest/redteam (quando há policy derivada; sem escopo -> fail-closed). `toolchainAuthorize`/`toolchainExec` usam a policy derivada e continuam validando escopo/exclusões, proxy pinado, janela (`egress.CheckWindow`) e rate DNS do perfil; sem bypass de escopo.
+   - Wrapper `scripts/toolchain/artex-bounty-tool`: timeout default 300s e teto 7200s (alinhado ao perfil/servidor).
+2. **Feature overrides de perfil no runtime:**
+   - Hook `agent.CapabilityFeature` ligado no `server.New` a `capabilityFeatureEnabled` (preservando `bounty`/`pentest`/`redteam` distintos; `ResolvePromptMode` continua colapsando redteam só para prompts).
+   - `agent/tools.go` filtra ferramentas por feature em todos os modos (`web_search`, `mcp_tools`, `non_proxy_tools`/browser/Playwright, `interactive_shell`/shell_*); bounty mantém hard block de não-proxy independentemente de hook/override.
+   - `agent/assembly.go` filtra também nomes diferidos/globais de MCP/ferramentas; `server/assembly.go` condiciona shell interativo à feature `interactive_shell`.
+   - `agent/worker.go`/`planner.go`/`mainagent.go`/`chat.go`: `EnableWebSearch` e `DisableBackgroundTasks` respeitam `web_search`/`background_tasks`; `agent/chat.go` desliga web_search por modo/override.
+   - Kill switch (`egress_kill_switch`) estendido a `web_search`, `mcp_tools`, `non_proxy_tools` (browser/Playwright) além de toolchain/active em todos os modos (perfil efetivo origem `kill_switch` e checkEgress bloqueia tudo).
+3. **Limites por modo/globais e proteção de corrida:**
+   - `applyCapabilityHooks` usa o máximo entre os três perfis para knobs globais (deep-dive hard, contexto de campanha, arquivo confinado, timeout sandbox, auto-bind cap/prefiltro), então overrides de pentest/redteam têm efeito coerente em runtime; budget redteam continua usando o perfil redteam; toolchain/deep-dive policy usam o perfil do modo da task.
+   - Knobs globais protegidos: `evidence` auto-bind caps com RWMutex; `agent` campanha/sandbox/hunter e `db` redteam budget com locks; `server.Server.capabilityMu` serializa RMW/clear de overrides.
+   - `finding_verification_enabled` documentado como gate global de campanha/bounty (dispatcher/rotas campaign), coerente com o pipeline P3/P5.
+4. **TTL/timeouts do sandbox:**
+   - `sandbox/types.go`: `maxGrantTTL = 4h`, `maxCommandTimeout = 2h05m`, `maxToolchainCallTimeout = 2h05m` (cobre `toolchain_max_timeout_sec` com teto 7200 no perfil), `maxToolchainOtherTimeout = 55s`.
+   - `sandbox/runner.go` aceita grant até `now + maxGrantTTL` (antes 3600s); `sandbox/forwarders.go` usa timeout de 7500s apenas no `/api/toolchain/exec` (demais 55s, respeitando contexto/cancelamento); `server/sandbox.go` grant/ttl até o perfil (7200+60s) com token de 4h e revogação; testes de fronteira sem sleeps longos.
 
-### 1. Perfis de capacidade por modo (`server/capability_profiles.go`)
-- Setting JSON `capability_profiles` com overrides parciais por modo (`bounty`, `pentest`, `redteam`), distinguindo ausente de `false`/valor explícito.
-- `GET /api/capabilities` (JWT admin): perfis efetivos por modo com `features`, `feature_origins`, `limits`, `limit_origins`, `prerequisites`, `overrides` e últimas entradas de auditoria.
-- `PUT /api/capabilities` (JWT admin): valida features/limites e faixas de sanidade, aplica overrides parciais (ou `reset:true`), persiste no setting, reaplica hooks de runtime e grava auditoria na tabela `capability_audit` (`db/schema.sql`).
-- Perfis default-máximo: `pentest`/`redteam` têm todas as capacidades liberadas; em `bounty`, capacidades de rede não roteadas pelo proxy pinado (`web_search`, MCP/browser/Playwright, `non_proxy_tools`) e shell interativo/background do sandbox permanecem hard-blocked e não podem ser habilitadas pelo perfil (erro 400/origem `hard_blocked_proxy_routing_unavailable`).
+## Implementação P8 anterior (preservada)
+- Perfis de capacidade `capability_profiles` com GET/PUT `/api/capabilities` (JWT admin), validação, overrides parciais, reset, auditoria `capability_audit` e origens efetivas por modo.
+- Flags P4/P3 default ON quando pré-requisito de campanha existe, override explícito OFF, gate mestre `campaign_enabled`, kill switch.
+- Caps generosos/configuráveis: deep-dive 160/60m (hard 320/4h), toolchain timeout 300s/max 1800s(default)/sqlmap 1200s, output 16MiB, stderr 1MiB, DNS rate 20, depth 5, contexto 24k/16k, auto-bind 25/10k, redteam budget 500/200/100, arquivo confinado 64MiB, sandbox timeout default 30m configurável.
+- Pentest/redteam liberam shell interativo/background/MCP/browser/Playwright/web_search/toolchain conforme perfil e RoE própria; bounty mantém toolchain/active default ON com escopo/exclusões/proxy/kill switch e scanner com menos falso positivo (menções ao diretório de binários não bloqueiam; invocações reais e `ARTEX_TOOL_TOKEN` continuam bloqueados; sandbox é barreira dura).
 
-### 2. Flags P4/P3/P5 default ON com override explícito
-- `server/p4_flags.go`: `deep_dive_enabled`, `recon_ingest_enabled`, `bounty_toolchain_enabled`, `bounty_active_tools_enabled` passam a default ON (quando o pré-requisito de campanha existe); `false` explícito via setting ou perfil desliga; `campaign_enabled` segue gate mestre; kill switch desliga toolchain/active.
-- `server/finding_verifications.go`: `finding_verification_enabled` default ON com `campaign_enabled` como pré-requisito, override explícito OFF mantido.
-- `PUT /api/settings` continua compatível com os toggles legados e, ao alterar uma feature, limpa o override de perfil correspondente para que o toggle da UI seja escolha explícita efetiva.
-- `server/engine.go`/`server/task_llm.go`: resolução de deep-dive por modo via perfil (worker/planner/engine), mantendo fallback legado fail-closed em erro de DB.
-
-### 3. Caps configuráveis e defaults generosos
-- Deep-dive (`agent/hunter.go`): default 160 turnos / 60 min, hard 320 / 4h (antes 48/64 e 20/30 min); `deep_dive_default_*`/`deep_dive_max_*` configuráveis via perfil e aplicados no worker/planner e nos hard limits do agente.
-- Toolchain (`server/toolchain_api.go`, `server/toolchain_exec.go`): DNS rate default 20 configurável; timeout default 300s, máximo 1800s, sqlmap 1200s; output 16 MiB e stderr 1 MiB configuráveis; profundidade katana default 5; limites lidos do perfil do modo da task.
-- Contexto de campanha (`agent/campaign_context.go`): planner 24.000 bytes / worker 16.000 bytes default, configuráveis via perfil (hooks aplicados no boot e no PUT de capacidades).
-- Auto-bind de evidência (`evidence/auto_bind.go`, hooks em `server/capability_profiles.go`): cap 25 achados/auto-bind e prefiltro 10.000 (antes 5 e LIMIT 2000), configuráveis via perfil; `LIMIT ?` parametrizado.
-- Redteam (`db/redteam.go`): budget default 500 ações / 200 técnicas / 100 achados (antes 50/20/10), configurável via perfil redteam.
-- Arquivos/sandbox (`agent/sandbox.go`, `sandbox/types.go`, `server/sandbox.go`): `confinedFileTool` 64 MiB configurável via perfil; timeout máximo do sandbox 30 min configurável via perfil (limites altos de sanidade preservados no protocolo); output do sidecar 16 MiB.
-
-### 4. Desbloqueio de ferramentas legítimas e fronteiras mantidas
-- `pentest`/`redteam`: ferramentas legítimas liberadas (shell interativo/background, MCP/browser/Playwright/web_search quando configurados, toolchain); toolchain API deixou de ser exclusiva de bounty e usa perfil do modo + política/escopo (fail-closed sem policy; mantém validação de escopo/exclusões/IPs proibidos, janela do RoE via `egress.CheckWindow` e proxy pinado).
-- `bounty`: toolchain/active default ON com scope/exclusions/kill-switch preservados; scanner de binários (`server/toolchain_guard.go`) deixou de bloquear menção ao diretório `/opt/artex-tools/bin` (ex.: `ls`, documentação), mantendo bloqueio de invocações reais e de inspeção de `ARTEX_TOOL_TOKEN`; o sandbox segue como barreira dura. Browser/Playwright/MCP/web_search continuam sem bypass direto (sem roteamento proxy/sandbox verificado nesta rodada).
-- Fronteiras preservadas: autorização/escopo/exclusões, egress guard/proxy/kill switch, RoE redteam (no-touch/cleanup/deconfliction), segredos/redação, `os.Root` do file tool e auditoria.
-
-## Arquivos principais
-- Novos: `server/capability_profiles.go`, `server/p8_test.go`, `agent/p8_test.go`, `evidence/p8_test.go`.
-- Alterados: `server/server.go`, `server/p4_flags.go`, `server/finding_verifications.go`, `server/engine.go`, `server/task_llm.go`, `server/toolchain_api.go`, `server/toolchain_exec.go`, `server/toolchain_prompt.go`, `server/toolchain_guard.go`, `server/sandbox.go`, `agent/hunter.go`, `agent/campaign_context.go`, `agent/sandbox.go`, `agent/worker.go`, `agent/planner.go`, `evidence/auto_bind.go`, `db/redteam.go`, `db/schema.sql`, `sandbox/types.go`; testes legados ajustados (`server/p4_test.go`, `server/p2_api_test.go`, `server/p7_test.go`, `agent/hunter_test.go`, `agent/campaign_context_test.go`, `agent/sandbox_test.go`, `evidence/p5_test.go`).
+## Arquivos alterados nesta rodada
+- `db/egress.go`, `db/redteam.go`, `evidence/auto_bind.go`, `agent/tools.go`, `agent/assembly.go`, `agent/worker.go`, `agent/planner.go`, `agent/mainagent.go`, `agent/chat.go`, `agent/p8_test.go`, `server/toolchain_prompt.go`, `server/toolchain_api.go`, `server/toolchain_exec.go`, `server/egress_guard.go`, `server/egress_proxy.go`, `server/assembly.go`, `server/server.go`, `server/capability_profiles.go`, `server/p4_flags.go`, `server/task_llm.go`, `server/finding_verifications.go`, `sandbox/types.go`, `sandbox/runner.go`, `sandbox/forwarders.go`, `sandbox/sandbox_test.go`, `scripts/toolchain/artex-bounty-tool`, `server/p8_test.go`, `server/p8_fixes_test.go`, `server/egress_guard_test.go`, docs.
 
 ## Residuais / limitações
-- UI 6 locales para perfis/controles de capacidade não foi implementada nesta rodada (API backend completa; toggles legados existentes seguem funcionando). `docs`/README de UI podem ser incrementados no próximo bloco.
-- `bounty`: browser/Playwright/MCP/web_search permanecem bloqueados por ausência de roteamento proxy/sandbox verificado; perfil rejeita habilitá-los e a origem efetiva é `hard_blocked_proxy_routing_unavailable`. Alternativa atual: usar `WebFetch`/Bash sandboxed via proxy pinado e toolchain estruturado.
-- Sidecar sandbox: constantes de protocolo (`sandbox/types.go`) foram elevadas para 30 min / 16 MiB, mas o container do sidecar precisa ser reconstruído/reiniciado no deploy para adotar os novos limites (servidor/host já leem o perfil).
-- Métodos/rate/janela de RoE continuam sendo impostos pelo egress guard/proxy pinado em bounty; em pentest/redteam não herdam restrições de bounty (RoE redteam validado na camada redteam). Overrides de perfil para rate/timeout são auditados; não foi criado motor novo de override de métodos/janela além do Policy existente.
-- Limites de anexos de evidência/templates/API token TTL não foram ampliados nesta rodada (permanecem proteções de volume atuais); auto-bind/prefiltro, arquivos confinados e sandbox foram ampliados/configurados.
-- Eval real local (RF7) não executado nesta rodada.
+- **UI 6 locales de perfis/controles:** explicitamente deferida nesta rodada (backend/API completos; toggles legados existentes funcionam; painel Settings com GET/PUT `/api/capabilities` e i18n fica para bloco UI).
+- **Bounty browser/Playwright/MCP/web_search:** continuam hard-blocked (`hard_blocked_proxy_routing_unavailable`) por ausência de roteamento proxy/sandbox verificado; perfil rejeita habilitá-los em bounty. Alternativa: WebFetch/Bash sandboxed via proxy pinado + toolchain estruturado.
+- **Token de toolchain em transcript:** token não entra em system prompt e atividades são redigidas; se o modelo imprimir explicitamente `env` no Bash de pentest/redteam, o transcript bruto do SDK pode conter o valor até ser revogado ao fim do run/TTL (4h máx). Mitigação adicional possível: scrub pós-run do transcript.
+- **Sidecar sandbox:** constantes de protocolo atualizadas no código (`sandbox/`), mas a imagem/sidecar em produção precisa ser reconstruída/reiniciada no deploy para adotar os novos limites de grant/timeout.
+- **Anexos/templates/API token TTL:** limites de evidência/templates não foram ampliados; permanecem proteções atuais.
+- **Eval real local (RF7)** não executado.

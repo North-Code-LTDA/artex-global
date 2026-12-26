@@ -91,8 +91,8 @@ var capabilityLimitBounds = map[string][2]int64{
 	CapLimitDeepDiveDefaultDuration: {60, 86400},
 	CapLimitDeepDiveMaxDuration:     {60, 86400},
 	CapLimitToolchainDefaultTimeout: {5, 7200},
-	CapLimitToolchainMaxTimeout:     {5, 14400},
-	CapLimitToolchainSqlmapTimeout:  {5, 14400},
+	CapLimitToolchainMaxTimeout:     {5, 7200},
+	CapLimitToolchainSqlmapTimeout:  {5, 7200},
 	CapLimitToolchainOutputBytes:    {64 << 10, 256 << 20},
 	CapLimitToolchainStderrBytes:    {16 << 10, 64 << 20},
 	CapLimitToolchainDNSRate:        {1, 500},
@@ -264,7 +264,8 @@ func (s *Server) capabilityFeatureValue(feature, mode string) (bool, string) {
 	}
 	// Kill switch and campaign prerequisites are hard boundaries and always win.
 	prereq := s.capabilityPrerequisites()
-	if prereq["egress_kill_switch"] && (feature == CapFeatureToolchain || feature == CapFeatureActiveTools || feature == CapFeatureNonProxyTools) {
+	if prereq["egress_kill_switch"] && (feature == CapFeatureToolchain || feature == CapFeatureActiveTools ||
+		feature == CapFeatureNonProxyTools || feature == CapFeatureWebSearch || feature == CapFeatureMCPTools) {
 		return false, "kill_switch"
 	}
 	if mode == db.EngagementModeBounty && !prereq["campaign_enabled"] {
@@ -300,6 +301,20 @@ func (s *Server) capabilityLimitValue(key, mode string) int64 {
 
 func (s *Server) capabilityLimitInt(key, mode string) int {
 	return int(s.capabilityLimitValue(key, mode))
+}
+
+// capabilityGlobalLimitValue returns the max of a limit across all three mode
+// profiles. Package/runtime knobs without a task-mode context use this so an
+// override in pentest/redteam is never silently ignored.
+func (s *Server) capabilityGlobalLimitValue(key string) int64 {
+	modes := []string{db.EngagementModeBounty, db.EngagementModePentest, db.EngagementModeRedteam}
+	maxVal := int64(0)
+	for _, m := range modes {
+		if v := s.capabilityLimitValue(key, m); v > maxVal {
+			maxVal = v
+		}
+	}
+	return maxVal
 }
 
 func (s *Server) capabilityProfileView(mode string) capabilityProfileView {
@@ -345,29 +360,22 @@ func (s *Server) applyCapabilityHooks() {
 	if s == nil || s.m == nil || s.m.pg == nil {
 		return
 	}
-	mode := db.EngagementModeBounty
-	// Deep-dive hard bounds are global in the agent package; use the max across
-	// all mode profiles so a pentest/redteam override is never silently clamped.
-	maxTurns := s.capabilityLimitInt(CapLimitDeepDiveMaxTurns, mode)
-	maxDur := s.capabilityLimitValue(CapLimitDeepDiveMaxDuration, mode)
-	for _, m := range []string{db.EngagementModePentest, db.EngagementModeRedteam} {
-		if v := s.capabilityLimitInt(CapLimitDeepDiveMaxTurns, m); v > maxTurns {
-			maxTurns = v
-		}
-		if v := s.capabilityLimitValue(CapLimitDeepDiveMaxDuration, m); v > maxDur {
-			maxDur = v
-		}
-	}
-	agent.SetDeepDiveHardLimits(maxTurns, time.Duration(maxDur)*time.Second)
+	maxAcrossModes := s.capabilityGlobalLimitValue
+	// Global package knobs are mode-blind; use the max across all mode profiles
+	// so an override in any profile takes effect coherently (per-mode toolchain/
+	// deep-dive values stay mode-specific where callers know the mode).
+	maxTurns := maxAcrossModes(CapLimitDeepDiveMaxTurns)
+	maxDur := maxAcrossModes(CapLimitDeepDiveMaxDuration)
+	agent.SetDeepDiveHardLimits(int(maxTurns), time.Duration(maxDur)*time.Second)
 	agent.SetCampaignContextLimits(
-		s.capabilityLimitInt(CapLimitCampaignPlannerBytes, mode),
-		s.capabilityLimitInt(CapLimitCampaignWorkerBytes, mode),
+		int(maxAcrossModes(CapLimitCampaignPlannerBytes)),
+		int(maxAcrossModes(CapLimitCampaignWorkerBytes)),
 	)
-	agent.SetConfinedFileLimit(s.capabilityLimitValue(CapLimitConfinedFileBytes, mode))
-	agent.SetSandboxMaxTimeout(time.Duration(s.capabilityLimitValue(CapLimitSandboxMaxTimeout, mode)) * time.Second)
+	agent.SetConfinedFileLimit(maxAcrossModes(CapLimitConfinedFileBytes))
+	agent.SetSandboxMaxTimeout(time.Duration(maxAcrossModes(CapLimitSandboxMaxTimeout)) * time.Second)
 	evidence.SetAutoBindLimits(
-		s.capabilityLimitInt(CapLimitAutoBindCap, mode),
-		s.capabilityLimitInt(CapLimitAutoBindPrefilter, mode),
+		int(maxAcrossModes(CapLimitAutoBindCap)),
+		int(maxAcrossModes(CapLimitAutoBindPrefilter)),
 	)
 	db.SetDefaultRedTeamBudget(db.RedTeamBudget{
 		MaxActions:    s.capabilityLimitInt(CapLimitRedteamMaxActions, db.EngagementModeRedteam),
@@ -380,6 +388,8 @@ func (s *Server) clearCapabilityFeatureOverrides(features ...string) {
 	if s == nil || s.m == nil || s.m.pg == nil || len(features) == 0 {
 		return
 	}
+	s.capabilityMu.Lock()
+	defer s.capabilityMu.Unlock()
 	ov := s.loadCapabilityOverrides()
 	changed := false
 	for mode, p := range ov {
@@ -530,6 +540,8 @@ func mergeCapabilityOverride(dst capabilityProfileOverride, src capabilityProfil
 }
 
 func (s *Server) putCapabilities(w http.ResponseWriter, r *http.Request) {
+	s.capabilityMu.Lock()
+	defer s.capabilityMu.Unlock()
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	var req capabilityPutRequest
 	dec := json.NewDecoder(r.Body)

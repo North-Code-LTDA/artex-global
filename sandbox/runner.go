@@ -438,7 +438,7 @@ func (r *Runner) consumeGrant(runID string) (Grant, error) {
 		return Grant{}, fmt.Errorf("sandbox grant mismatch")
 	}
 	now := time.Now().Unix()
-	if g.ExpiresAt <= now-2 || g.ExpiresAt > now+3600 {
+	if g.ExpiresAt <= now-2 || g.ExpiresAt > now+int64(maxGrantTTL/time.Second) {
 		return Grant{}, fmt.Errorf("sandbox grant expired or invalid")
 	}
 	return g, nil

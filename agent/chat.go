@@ -162,7 +162,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	if !webSearch {
 		ws.Enabled = false
 	}
-	if bountyNonProxyToolsDisabled(RunInfoFrom(ctx).EngagementMode) {
+	if webSearchDisabled(RunInfoFrom(ctx).EngagementMode) {
 		ws.Enabled = false
 		webSearch = false
 	}
@@ -229,7 +229,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		MaxDuration:            maxDuration,
 		Compaction:             compactionConfig(c.window),
 		Todos:                  todos,
-		DisableBackgroundTasks: strictTools || sandboxed,
+		DisableBackgroundTasks: strictTools || backgroundTasksDisabled(ri.EngagementMode),
 		// large tool output spills to cmd-output/ under the session dir.
 		// 截断上限用 SDK 默认(tool.Capture 的 30000 字符)。
 		ToolOutputDir: filepath.Join(sessionWorkDir, "cmd-output"),

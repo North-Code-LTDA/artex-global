@@ -328,7 +328,8 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		// dangles when off. See docs/交互式shell设计.md §14.2.
 		// P4.1/P1.3: interactive PTY shells run local processes and are omitted in
 		// bounty mode; those tasks only get the isolated sandboxed Bash tool.
-		if !actool.InteractiveShellDisabled() && !agent.RequiresSandbox(runInfo.EngagementMode) {
+		if !actool.InteractiveShellDisabled() && !agent.RequiresSandbox(runInfo.EngagementMode) &&
+			agent.CapabilityFeatureEnabled(agent.CapFeatureInteractiveShell, runInfo.EngagementMode) {
 			if a, err := pg.GetAgentByKey(agentKey); err == nil && a != nil && a.InteractiveShell {
 				out = append(out, actool.ShellSessionTools()...)
 				for i, t := range out {

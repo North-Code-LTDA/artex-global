@@ -8,13 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/egress"
 )
 
 // authorizeEgressProxy is the server-side policy hook for the dedicated
 // pinned-IP egress proxy. It resolves the target host exactly once, validates
-// the resolved IPs against the task's frozen Policy + live Company scope, and
+// the resolved IPs against the task's effective policy/scope (frozen campaign
+// policy for bounty; derived task/company RoE scope for pentest/redteam), and
 // returns the exact IP the proxy must dial (no second DNS lookup). Redirect
 // targets are validated with the same policy before a 3xx response is relayed.
 func (s *Server) authorizeEgressProxy(ctx context.Context, taskID int64, target *url.URL, method string, redirect bool) (egress.ProxyDecision, error) {
@@ -51,17 +51,15 @@ func (s *Server) authorizeEgressProxy(ctx context.Context, taskID int64, target 
 		// the exact IP it resolved so tool traffic stays on one address.
 		return resolvePin()
 	}
-	if pt.EngagementMode != db.EngagementModeBounty {
-		return resolvePin()
-	}
+	_ = pt
 	data, err := s.m.pg.LoadTaskEgressPolicy(taskID)
 	if err != nil {
 		log.Printf("[egress-proxy] BLOCK task_id=%d host=%s reason=policy_load_failed:%v", taskID, host, err)
-		return egress.ProxyDecision{Reason: "egress: failed to load campaign policy/scope"}, nil
+		return egress.ProxyDecision{Reason: "egress: failed to load engagement policy/scope"}, nil
 	}
 	if data == nil {
-		log.Printf("[egress-proxy] BLOCK task_id=%d host=%s reason=no_campaign_policy", taskID, host)
-		return egress.ProxyDecision{Reason: "egress: no campaign policy/scope available (fail-closed)"}, nil
+		log.Printf("[egress-proxy] BLOCK task_id=%d host=%s reason=no_engagement_policy", taskID, host)
+		return egress.ProxyDecision{Reason: "egress: no engagement policy/scope available (fail-closed)"}, nil
 	}
 	pol := egress.BuildPolicy(data, resolver)
 	tgt := egress.Target{

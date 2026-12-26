@@ -19,8 +19,9 @@ const (
 )
 
 // checkEgress is the deterministic RoE/scope/rate/window/method guard wired
-// into task guards. It applies only to bounty tasks; pentest/redteam/chat pass
-// through untouched. Any lookup/parse error is fail-closed for bounty tasks.
+// into task guards. Bounty tasks use the frozen campaign policy; pentest/redteam
+// use a policy derived from their own task/company scope (fail-closed when no
+// scope exists). Any lookup/parse error is fail-closed for network targets.
 func (s *Server) checkEgress(ctx context.Context, tool string, input json.RawMessage) (bool, string, func()) {
 	if s == nil || s.m == nil || s.m.pg == nil {
 		return true, "", nil
@@ -43,23 +44,22 @@ func (s *Server) checkEgress(ctx context.Context, tool string, input json.RawMes
 		}
 		mode = pt.EngagementMode
 	}
-	if mode != db.EngagementModeBounty {
-		return true, "", nil
-	}
-	if tool == "WebSearch" || tool == "web_search" {
-		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=web_search_not_allowed", taskID, tool)
-		return false, "egress: web search is not permitted by the campaign egress policy", nil
-	}
-	if ltool := strings.ToLower(strings.TrimSpace(tool)); strings.HasPrefix(ltool, "mcp__") ||
-		strings.HasPrefix(ltool, "browser") || strings.Contains(ltool, "browser") ||
-		strings.HasPrefix(ltool, "playwright") || strings.Contains(ltool, "playwright") {
-		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=nonproxy_network_tool_disabled", taskID, tool)
-		return false, "egress: non-proxied network tools (MCP/browser/Playwright) are disabled in bounty mode", nil
-	}
-	if rawTool, ok := bountyDirectToolchainInvocation(tool, input); ok {
-		reason := "egress: direct invocation of bundled recon tool " + rawTool + " is not allowed in bounty mode; use the structured artex-bounty-tool wrapper"
-		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=raw_toolchain_binary tool=%s", taskID, tool, rawTool)
-		return false, reason, nil
+	if mode == db.EngagementModeBounty {
+		if tool == "WebSearch" || tool == "web_search" {
+			log.Printf("[egress] BLOCK task_id=%d tool=%s reason=web_search_not_allowed", taskID, tool)
+			return false, "egress: web search is disabled in bounty mode (no verified pinned-proxy/sandbox route)", nil
+		}
+		if ltool := strings.ToLower(strings.TrimSpace(tool)); strings.HasPrefix(ltool, "mcp__") ||
+			strings.HasPrefix(ltool, "browser") || strings.Contains(ltool, "browser") ||
+			strings.HasPrefix(ltool, "playwright") || strings.Contains(ltool, "playwright") {
+			log.Printf("[egress] BLOCK task_id=%d tool=%s reason=nonproxy_network_tool_disabled", taskID, tool)
+			return false, "egress: non-proxied network tools (MCP/browser/Playwright) are disabled in bounty mode (no verified pinned-proxy route)", nil
+		}
+		if rawTool, ok := bountyDirectToolchainInvocation(tool, input); ok {
+			reason := "egress: direct invocation of bundled recon tool " + rawTool + " is not allowed in bounty mode; use the structured artex-bounty-tool wrapper"
+			log.Printf("[egress] BLOCK task_id=%d tool=%s reason=raw_toolchain_binary tool=%s", taskID, tool, rawTool)
+			return false, reason, nil
+		}
 	}
 	if !s.m.pg.GetBool(settingEgressGuardEnabled, true) {
 		return true, "", nil
@@ -75,11 +75,11 @@ func (s *Server) checkEgress(ctx context.Context, tool string, input json.RawMes
 	data, err := s.m.pg.LoadTaskEgressPolicy(taskID)
 	if err != nil {
 		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=policy_load_failed:%v", taskID, tool, err)
-		return false, "egress: failed to load campaign policy/scope", nil
+		return false, "egress: failed to load engagement policy/scope", nil
 	}
 	if data == nil {
-		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=no_campaign_policy", taskID, tool)
-		return false, "egress: no campaign policy/scope available (fail-closed)", nil
+		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=no_engagement_policy mode=%s", taskID, tool, mode)
+		return false, "egress: no engagement policy/scope available (fail-closed)", nil
 	}
 	pol := egress.BuildPolicy(data, s.egressResolver)
 	now := time.Now().UTC()
