@@ -38,7 +38,7 @@
 ## 2. Sessões de rede gerenciadas (pivôs/SOCKS/port-forward/listeners/C2)
 - Features/limites: `network_sessions` default ON em pentest/redteam, OFF e
   vedado em bounty; limites configuráveis `network_session_max_active` (8,
-  1..64) e `network_session_max_ttl_sec` (3600, 30..7200) em
+  1..16) e `network_session_max_ttl_sec` (3600, 30..7200) em
   `GET/PUT /api/capabilities`, UI e 6 locales.
 - Gate: pentest/redteam, `network_sessions` + `raw_sockets` explícitos,
   campanha/escopo/RoE/janela, kill switch inativo, escopo/`no_touch` por host,
@@ -131,3 +131,22 @@
   Gemfile.lock sem checksums por gem; hashes Python cobrem todas as
   plataformas mas build real validado em amd64; imagem ~4,46 GB.
 - Nenhuma campanha/tarefa real contra AUVP/terceiros foi iniciada.
+
+
+## Correções pós-revisão
+- `DirectScopeCIDRs` fail-closed para IPs proibidos resolvidos de hosts/domínios
+  do escopo sem IP/CIDR explícito; `checkDirectToolchainHost` (DNS obrigatório
+  com timeout + `CheckTargetScopeResolved`) aplicado aos wrappers AD/rede e
+  sessões de rede; testes de rebinding loopback/metadados.
+- Cancelamento de sessão no runner agora é síncrono/confirmado (200 só após
+  finalize; 404/410 sessão ausente); stop/expiração/kill switch mantêm
+  ativo/pending em falha de cancelamento e reconciliam depois; `EmergencyStop`
+  bem-sucedido antecede closeAll.
+- Lockdown iptables com chain shield `ARTEX_SANDBOX_LOCK` instalada antes do
+  flush/rebuild da chain principal (sem janela fail-open); resume remove shield
+  e só então destrava.
+- Nmap NSE restrito a allowlist host-scoped; revoke/delete do vault propagam
+  falha de auditoria; vault valida owner/0700/0600 sem chmod silencioso;
+  artefatos BloodHound apenas `.zip` via openat seguro; senha Impacket rejeita
+  delimitadores; `network_session_max_active` máximo 16; build de deploy envia
+  `ARTEX_VERSION=<tag>` ao SBOM.

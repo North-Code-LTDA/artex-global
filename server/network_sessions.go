@@ -290,7 +290,7 @@ func (s *Server) startNetworkSessionInternal(ctx context.Context, task *db.Task,
 		if herr != nil {
 			return nil, nsErr(http.StatusBadRequest, "invalid target_host")
 		}
-		if serr := s.checkToolchainScope(ctx, pol, mode, host, "", ""); serr != nil {
+		if serr := s.checkDirectToolchainHost(ctx, pol, mode, host, "", ""); serr != nil {
 			return nil, nsErr(http.StatusForbidden, serr.Error())
 		}
 		targetHost = host
@@ -554,7 +554,7 @@ func (s *Server) cancelNetworkSessionRunner(row *db.NetworkSession) string {
 	if row == nil || strings.TrimSpace(row.RunnerSessionID) == "" || s.sandboxClient == nil || strings.TrimSpace(s.sandboxSocket) == "" {
 		return ""
 	}
-	cctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	cctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := s.sandboxClient.CancelSession(cctx, row.RunnerSessionID); err != nil {
 		msg := err.Error()
@@ -569,22 +569,22 @@ func (s *Server) cancelNetworkSessionRunner(row *db.NetworkSession) string {
 	return ""
 }
 
-func (s *Server) closeNetworkSessionRecord(ctx context.Context, row *db.NetworkSession, status, reason, actor, action string) *db.NetworkSession {
+// closeNetworkSessionRecord cancels the runner session and closes/verifies the
+// record only after cancellation is confirmed. On cancel failure the row stays
+// active and the cleanup item stays pending for retry/list reconciliation.
+func (s *Server) closeNetworkSessionRecord(ctx context.Context, row *db.NetworkSession, status, reason, actor, action string) (*db.NetworkSession, error) {
 	if row == nil || s == nil || s.m == nil || s.m.pg == nil {
-		return row
+		return row, errors.New("network session unavailable")
 	}
-	cancelErr := s.cancelNetworkSessionRunner(row)
-	lastErr := reason
-	if cancelErr != "" {
-		if lastErr != "" {
-			lastErr += "; "
-		}
-		lastErr += cancelErr
+	if cancelErr := s.cancelNetworkSessionRunner(row); cancelErr != "" {
+		s.appendNetworkSessionAudit(ctx, &row.ID, row.TaskID, actor, action, "failed",
+			"reason="+reason+" cancel_error="+cancelErr+"; session remains active for retry")
+		return row, errors.New("runner cancel not confirmed")
 	}
-	updated, err := s.m.pg.CloseNetworkSession(row.ID, status, lastErr)
+	updated, err := s.m.pg.CloseNetworkSession(row.ID, status, reason)
 	if err != nil {
 		log.Printf("[network-sessions] close record %d failed: %v", row.ID, err)
-		updated = row
+		return row, err
 	}
 	if updated == nil {
 		updated = row
@@ -592,8 +592,8 @@ func (s *Server) closeNetworkSessionRecord(ctx context.Context, row *db.NetworkS
 	s.revokeNetworkSessionToken(row.RunID)
 	s.verifyNetworkSessionCleanup(updated, status)
 	s.appendNetworkSessionAudit(ctx, &row.ID, row.TaskID, actor, action, "ok",
-		"status="+status+" reason="+reason+" cancel_error="+cancelErr)
-	return updated
+		"status="+status+" reason="+reason)
+	return updated, nil
 }
 
 func (s *Server) stopNetworkSessionInternal(ctx context.Context, taskID, id int64, actor string) (*db.NetworkSession, error) {
@@ -634,14 +634,27 @@ func (s *Server) reconcileExpiredNetworkSessions(ctx context.Context) {
 	if s == nil || s.m == nil || s.m.pg == nil {
 		return
 	}
-	expired, err := s.m.pg.TouchExpiredNetworkSessions()
+	expired, err := s.m.pg.ListExpiredNetworkSessions(100)
 	if err != nil {
 		return
 	}
 	for _, row := range expired {
-		_ = s.cancelNetworkSessionRunner(row)
+		if row == nil {
+			continue
+		}
+		if cancelErr := s.cancelNetworkSessionRunner(row); cancelErr != "" {
+			// Keep active/pending so the next reconcile can retry; the runner's
+			// own TTL timer still enforces termination independently.
+			s.appendNetworkSessionAudit(ctx, &row.ID, row.TaskID, "system", "expire", "failed",
+				"ttl expired but runner cancel not confirmed; pending retry")
+			continue
+		}
+		updated, cerr := s.m.pg.CloseNetworkSession(row.ID, "expired", "ttl expired")
+		if cerr != nil || updated == nil {
+			continue
+		}
 		s.revokeNetworkSessionToken(row.RunID)
-		s.verifyNetworkSessionCleanup(row, "expired")
+		s.verifyNetworkSessionCleanup(updated, "expired")
 		s.appendNetworkSessionAudit(ctx, &row.ID, row.TaskID, "system", "expire", "ok", "ttl expired")
 	}
 }
@@ -693,7 +706,9 @@ func (s *Server) closeAllNetworkSessions(ctx context.Context, reason string) {
 		return
 	}
 	for _, row := range rows {
-		_ = s.closeNetworkSessionRecord(ctx, row, "closed", reason, "system", "kill_switch")
+		if _, cerr := s.closeNetworkSessionRecord(ctx, row, "closed", reason, "system", "kill_switch"); cerr != nil {
+			log.Printf("[network-sessions] close for %q failed (session=%d): %v", reason, row.ID, cerr)
+		}
 	}
 }
 

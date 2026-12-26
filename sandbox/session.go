@@ -394,8 +394,19 @@ func (r *Runner) handleSessionCancel(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	s.requestTerminate()
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = io.WriteString(w, `{"ok":true}`)
+	// Confirm process termination and cleanup (kill tree, iptables rules,
+	// forwarders, run dir, session removal) before acknowledging, so callers
+	// (P12 network-session stop/expiry/kill switch) never release a local port
+	// or mark cleanup verified while the old process is still alive.
+	select {
+	case <-s.done:
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	case <-req.Context().Done():
+		writeSandboxError(w, http.StatusGatewayTimeout, "session cancel not confirmed")
+	case <-time.After(10 * time.Second):
+		writeSandboxError(w, http.StatusGatewayTimeout, "session cancel not confirmed")
+	}
 }
 
 func (s *session) status() string {

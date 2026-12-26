@@ -49,6 +49,7 @@ build_image() {
       -ldflags "-s -w -X main.version=${tag}" \
       -o dist/amd64/artex ./cmd/artex
     docker build --platform linux/amd64 --build-arg TARGETARCH=amd64 \
+      --build-arg ARTEX_VERSION="${tag}" \
       -t "${IMAGE_REPO}:${tag}" .
   )
   info "imagem local pronta: ${IMAGE_REPO}:${tag}"

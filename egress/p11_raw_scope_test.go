@@ -125,3 +125,33 @@ func TestP11DirectScopeCIDRsSubtractionAndIPv6(t *testing.T) {
 		t.Fatalf("IPv6 subtraction wrong: %v", out)
 	}
 }
+
+func TestP12DirectScopeCIDRsRejectsForbiddenResolvedIPsUnlessExplicit(t *testing.T) {
+	res := rawTestResolver{
+		"rebind.example":   {"127.0.0.1"},
+		"metadata.example": {"169.254.169.254"},
+		"mixed.example":    {"198.51.100.20", "10.0.0.5"},
+	}
+	for _, host := range []string{"rebind.example", "metadata.example", "mixed.example"} {
+		data := &db.EgressPolicyData{Scope: db.EgressScope{Hosts: []string{host}}}
+		if out, err := DirectScopeCIDRs(context.Background(), data, res, 64); err == nil {
+			t.Fatalf("forbidden resolved IP for %s accepted in raw allowlist: %v", host, out)
+		}
+	}
+	// Explicit scope IP/CIDR authorizes loopback/private as before.
+	data := &db.EgressPolicyData{
+		Scope:  db.EgressScope{Hosts: []string{"rebind.example"}, Networks: []string{"127.0.0.1/32"}},
+		Policy: db.Policy{},
+	}
+	out, err := DirectScopeCIDRs(context.Background(), data, res, 64)
+	if err != nil || !directScopeContains(out, "127.0.0.1") {
+		t.Fatalf("explicit loopback scope failed: %v err=%v", out, err)
+	}
+	data2 := &db.EgressPolicyData{
+		Scope: db.EgressScope{Hosts: []string{"metadata.example"}, IPs: []string{"169.254.169.254"}},
+	}
+	out2, err := DirectScopeCIDRs(context.Background(), data2, res, 64)
+	if err != nil || !directScopeContains(out2, "169.254.169.254") {
+		t.Fatalf("explicit metadata scope failed: %v err=%v", out2, err)
+	}
+}

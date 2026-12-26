@@ -180,6 +180,9 @@ func DirectScopeCIDRs(ctx context.Context, data *db.EgressPolicyData, resolver R
 			return fmt.Errorf("raw scope: cannot resolve scope host %q: %w", name, err)
 		}
 		for _, ip := range ips {
+			if isForbiddenIP(ip) && !rawIPExplicitlyInScope(ip, data.Scope) {
+				return fmt.Errorf("raw scope: scope host %q resolves to forbidden address %s (add an explicit scoped IP/CIDR or keep raw_sockets off)", name, ip.String())
+			}
 			addr, ok := netip.AddrFromSlice(ip)
 			if !ok {
 				continue
@@ -248,6 +251,26 @@ func DirectScopeCIDRs(ctx context.Context, data *db.EgressPolicyData, resolver R
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// rawIPExplicitlyInScope reports whether ip is explicitly listed in the
+// scope IPs/networks (an explicit operator authorization that overrides the
+// forbidden-address default for private/loopback/link-local/metadata ranges).
+func rawIPExplicitlyInScope(ip net.IP, scope db.EgressScope) bool {
+	if ip == nil {
+		return false
+	}
+	for _, raw := range scope.IPs {
+		if x := net.ParseIP(strings.TrimSpace(raw)); x != nil && x.Equal(ip) {
+			return true
+		}
+	}
+	for _, raw := range scope.Networks {
+		if _, n, err := net.ParseCIDR(strings.TrimSpace(raw)); err == nil && n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func appendExclPrefix(dst []netip.Prefix, p netip.Prefix) []netip.Prefix {

@@ -379,8 +379,11 @@ func (s *Server) revokeVaultSecret(w http.ResponseWriter, r *http.Request) {
 		writeCampaignDBErr(w, err)
 		return
 	}
-	_ = s.appendVaultAudit(r.Context(), &updated.ID, 0, s.vaultActor(r), "revoke", "ok",
-		"scope="+updated.ScopeKind+"/"+strconv.FormatInt(updated.ScopeID, 10)+" name="+updated.Name)
+	if err := s.appendVaultAudit(r.Context(), &updated.ID, 0, s.vaultActor(r), "revoke", "ok",
+		"scope="+updated.ScopeKind+"/"+strconv.FormatInt(updated.ScopeID, 10)+" name="+updated.Name); err != nil {
+		writeErr(w, http.StatusInternalServerError, "vault secret revoked but audit write failed")
+		return
+	}
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -406,8 +409,11 @@ func (s *Server) deleteVaultSecret(w http.ResponseWriter, r *http.Request) {
 		writeCampaignDBErr(w, err)
 		return
 	}
-	_ = s.appendVaultAudit(r.Context(), nil, 0, s.vaultActor(r), "delete", "ok",
-		"id="+strconv.FormatInt(id, 10)+" scope="+existing.ScopeKind+"/"+strconv.FormatInt(existing.ScopeID, 10)+" name="+existing.Name)
+	if err := s.appendVaultAudit(r.Context(), nil, 0, s.vaultActor(r), "delete", "ok",
+		"id="+strconv.FormatInt(id, 10)+" scope="+existing.ScopeKind+"/"+strconv.FormatInt(existing.ScopeID, 10)+" name="+existing.Name); err != nil {
+		writeErr(w, http.StatusInternalServerError, "vault secret deleted but audit write failed")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
 }
 

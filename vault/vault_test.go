@@ -104,6 +104,16 @@ func TestP12VaultEncryptAADAndKeyFile(t *testing.T) {
 	if err != nil || !bytes.Equal(again, key) {
 		t.Fatalf("reload key mismatch: %v", err)
 	}
+	// Permissive directory fails closed (no silent chmod).
+	if err := os.Chmod(keyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateKey(keyDir); err == nil {
+		t.Fatal("0755 key dir accepted")
+	}
+	if err := os.Chmod(keyDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	// Permissive key file fails closed.
 	if err := os.Chmod(filepath.Join(keyDir, KeyFile), 0o644); err != nil {
 		t.Fatal(err)

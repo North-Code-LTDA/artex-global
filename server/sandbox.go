@@ -413,11 +413,15 @@ func (s *Server) syncSandboxKillSwitch(ctx context.Context, on bool) error {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if on {
-		err := s.sandboxClient.EmergencyStop(cctx)
-		// The runner cancelled all sessions; close/verify tracked network
-		// sessions (cleanup items) and revoke their egress proxy tokens.
+		if err := s.sandboxClient.EmergencyStop(cctx); err != nil {
+			// Leave network-session rows active/pending so reconciliation can
+			// retry after the runner is reachable again (no false verified).
+			return err
+		}
+		// The runner cancelled all sessions; confirm each cancellation, close/
+		// verify tracked network sessions and revoke their egress tokens.
 		s.closeAllNetworkSessions(ctx, "kill switch")
-		return err
+		return nil
 	}
 	return s.sandboxClient.Resume(cctx)
 }

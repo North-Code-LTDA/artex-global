@@ -139,7 +139,7 @@ var capabilityLimitBounds = map[string][2]int64{
 	CapLimitAPITokenMinTTL:          {30, 3600},
 	CapLimitAPITokenDefaultTTL:      {60, 30 * 24 * 3600},
 	CapLimitAPITokenMaxTTL:          {300, 365 * 24 * 3600},
-	CapLimitNetworkSessionMaxActive: {1, 64},
+	CapLimitNetworkSessionMaxActive: {1, 16},
 	CapLimitNetworkSessionMaxTTL:    {30, 7200},
 }
 

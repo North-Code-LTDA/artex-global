@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -221,6 +222,9 @@ func LoadOrCreateKey(keyDir string) ([]byte, error) {
 		if info.Mode().Perm()&0o077 != 0 {
 			return nil, errors.New("vault key file permissions must be 0600")
 		}
+		if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() {
+			return nil, errors.New("vault key file owner must match the server user")
+		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return nil, fmt.Errorf("read vault key: %w", err)
@@ -267,11 +271,11 @@ func ensurePrivateDir(dir string) error {
 		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 			return errors.New("vault key dir is not a directory")
 		}
+		if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() {
+			return errors.New("vault key dir owner must match the server user")
+		}
 		if info.Mode().Perm()&0o077 != 0 {
-			// Tighten only our own runtime dir; never accept group/world access.
-			if err := os.Chmod(dir, 0o700); err != nil {
-				return fmt.Errorf("vault key dir permissions: %w", err)
-			}
+			return errors.New("vault key dir permissions must be 0700 (fail-closed)")
 		}
 		return nil
 	} else if !os.IsNotExist(err) {

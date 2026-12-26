@@ -519,3 +519,105 @@ func TestP12NetworkSessionsExpiryReconcileKillSwitchAndAgentHooks(t *testing.T) 
 		t.Fatalf("agent stop hook: %v", err)
 	}
 }
+
+func TestP12NetworkSessionCleanupRequiresConfirmedCancel(t *testing.T) {
+	f := newP4Fixture(t)
+	restore := p8SaveCapabilitySetting(t, f)
+	t.Cleanup(restore)
+	task, err := f.pg.CreateTaskWithOptions("p12 cleanup confirm", "goal", db.TaskCreateOptions{
+		EngagementMode: db.EngagementModeRedteam, CompanyIDs: []int64{f.company},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = f.m.DeleteTask(strconv.FormatInt(task.ID, 10), DeleteTaskOptions{}) })
+	grantsDir := t.TempDir()
+	fr := startP12FakeRunner(t, grantsDir)
+	f.s.sandboxDir = filepath.Dir(fr.sockPath)
+	f.s.sandboxSocket = fr.sockPath
+	f.s.sandboxGrantsDir = grantsDir
+	f.s.sandboxClient = sandbox.NewClient(fr.sockPath)
+	p12EnableNetworkSessions(t, f, db.EngagementModeRedteam, true)
+
+	// Expiry with runner cancel failure keeps the session active/cleanup pending.
+	st, row := p12NetworkStart(t, f, task.ID, map[string]any{
+		"kind": "listener", "tool": "pivot", "local_port": 25200, "ttl_sec": 120,
+	})
+	if st != http.StatusCreated {
+		t.Fatalf("start expiry session: %d %v", st, row)
+	}
+	id := int64(row["id"].(float64))
+	cleanupID := int64(row["cleanup_id"].(float64))
+	if _, err := f.pg.Exec(`UPDATE network_sessions SET expires_at=now()-interval '1 minute' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	fr.mu.Lock()
+	fr.failCancel = true
+	fr.mu.Unlock()
+	if st, _ := p12NetworkList(t, f, task.ID); st != http.StatusOK {
+		t.Fatalf("list with cancel failure status=%d", st)
+	}
+	dbRow, _ := f.pg.GetNetworkSessionByID(id)
+	if dbRow == nil || dbRow.Status != "active" {
+		t.Fatalf("expired session closed/verified despite cancel failure: %+v", dbRow)
+	}
+	item, _ := f.pg.GetRedTeamCleanupItem(task.ID, cleanupID)
+	if item == nil || item.Status != "pending" {
+		t.Fatalf("cleanup verified despite cancel failure: %+v", item)
+	}
+	fr.mu.Lock()
+	fr.failCancel = false
+	fr.mu.Unlock()
+	if st, _ := p12NetworkList(t, f, task.ID); st != http.StatusOK {
+		t.Fatalf("list retry status=%d", st)
+	}
+	dbRow, _ = f.pg.GetNetworkSessionByID(id)
+	if dbRow == nil || dbRow.Status != "expired" {
+		t.Fatalf("expired session not closed after confirmed cancel: %+v", dbRow)
+	}
+	item, _ = f.pg.GetRedTeamCleanupItem(task.ID, cleanupID)
+	if item == nil || item.Status != "verified" {
+		t.Fatalf("cleanup not verified after confirmed cancel: %+v", item)
+	}
+
+	// Kill switch with cancel failure leaves row active/cleanup pending; retry closes.
+	st, row2 := p12NetworkStart(t, f, task.ID, map[string]any{
+		"kind": "listener", "tool": "pivot", "local_port": 25201, "ttl_sec": 120,
+	})
+	if st != http.StatusCreated {
+		t.Fatalf("start kill switch session: %d %v", st, row2)
+	}
+	id2 := int64(row2["id"].(float64))
+	cleanup2 := int64(row2["cleanup_id"].(float64))
+	fr.mu.Lock()
+	fr.failCancel = true
+	fr.mu.Unlock()
+	if err := f.s.syncSandboxKillSwitch(context.Background(), true); err != nil {
+		t.Fatalf("kill switch (emergency stop): %v", err)
+	}
+	dbRow2, _ := f.pg.GetNetworkSessionByID(id2)
+	if dbRow2 == nil || dbRow2.Status != "active" {
+		t.Fatalf("kill switch verified session despite cancel failure: %+v", dbRow2)
+	}
+	item2, _ := f.pg.GetRedTeamCleanupItem(task.ID, cleanup2)
+	if item2 == nil || item2.Status != "pending" {
+		t.Fatalf("kill switch verified cleanup despite cancel failure: %+v", item2)
+	}
+	fr.mu.Lock()
+	fr.failCancel = false
+	fr.mu.Unlock()
+	if err := f.s.syncSandboxKillSwitch(context.Background(), true); err != nil {
+		t.Fatalf("kill switch retry (emergency stop): %v", err)
+	}
+	dbRow2, _ = f.pg.GetNetworkSessionByID(id2)
+	if dbRow2 == nil || dbRow2.Status != "closed" {
+		t.Fatalf("kill switch retry did not close session: %+v", dbRow2)
+	}
+	item2, _ = f.pg.GetRedTeamCleanupItem(task.ID, cleanup2)
+	if item2 == nil || item2.Status != "verified" {
+		t.Fatalf("kill switch retry did not verify cleanup: %+v", item2)
+	}
+	if err := f.s.syncSandboxKillSwitch(context.Background(), false); err != nil {
+		t.Fatalf("kill switch resume: %v", err)
+	}
+}

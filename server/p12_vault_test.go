@@ -279,7 +279,7 @@ func TestP12VaultToolchainSecretInjectionAndRedaction(t *testing.T) {
 	_ = egress.BuildPolicy(data, f.s.egressResolver)
 
 	status, created := p12CreateVaultSecret(t, f, map[string]any{
-		"scope_kind": "task", "scope_id": taskID, "name": "psexec-pass", "value": "P@ss-Arg-Secret-99",
+		"scope_kind": "task", "scope_id": taskID, "name": "psexec-pass", "value": "Pass-Arg-Secret-99",
 	})
 	if status != http.StatusCreated {
 		t.Fatalf("create secret status=%d resp=%v", status, created)
@@ -312,7 +312,7 @@ func TestP12VaultToolchainSecretInjectionAndRedaction(t *testing.T) {
 		t.Fatalf("exec failed: %v", out)
 	}
 	body := rec.Body.String()
-	if strings.Contains(body, "P@ss-Arg-Secret-99") {
+	if strings.Contains(body, "Pass-Arg-Secret-99") {
 		t.Fatalf("toolchain output leaked secret: %s", body)
 	}
 	if !strings.Contains(body, "[REDACTED]") {
@@ -336,7 +336,7 @@ func TestP12VaultToolchainSecretInjectionAndRedaction(t *testing.T) {
 		if e.Action == "inject" && e.Result == "ok" && strings.Contains(e.Detail, "toolchain:impacket") {
 			found = true
 		}
-		if strings.Contains(e.Detail, "P@ss-Arg-Secret-99") {
+		if strings.Contains(e.Detail, "Pass-Arg-Secret-99") {
 			t.Fatal("audit leaked secret")
 		}
 	}

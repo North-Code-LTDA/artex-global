@@ -69,6 +69,14 @@ func TestP12NetworkSessionsCapabilityDefaultsAndOverrides(t *testing.T) {
 	if recRange.Code != http.StatusBadRequest {
 		t.Fatalf("out-of-range network ttl status=%d want 400", recRange.Code)
 	}
+	recRange2, _ := p8Do(t, f, http.MethodPut, "/api/capabilities", map[string]any{
+		"profiles": map[string]any{"pentest": map[string]any{"limits": map[string]any{
+			"network_session_max_active": 17,
+		}}},
+	}, jwt)
+	if recRange2.Code != http.StatusBadRequest {
+		t.Fatalf("out-of-range network max_active status=%d want 400", recRange2.Code)
+	}
 	// Kill switch disables feature/value.
 	_ = f.pg.SetBool(settingEgressKillSwitch, true)
 	t.Cleanup(func() { _ = f.pg.SetBool(settingEgressKillSwitch, false) })

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -37,7 +38,7 @@ func TestP12ADNetworkWrapperArgvValidation(t *testing.T) {
 	f, _, pol := p12ADFixture(t)
 	ctx := context.Background()
 	host := f.host
-	pw := "P@ss-Test-99"
+	pw := "Pass-Test-99"
 	hash := "0123456789abcdef0123456789abcdef"
 
 	// nmap argv + option validation.
@@ -60,6 +61,18 @@ func TestP12ADNetworkWrapperArgvValidation(t *testing.T) {
 		Target: host, Scripts: "bad script!",
 	}, host, db.EngagementModePentest, nil); err == nil {
 		t.Fatal("invalid nmap script accepted")
+	}
+	for _, badScript := range []string{"broadcast-arp", "vuln", "default", "dns-brute", "http-brute", "smb-brute", "targets-asn", "http-vuln-"} {
+		if _, _, _, err := f.s.buildADNetworkArgv(ctx, "nmap", "network", pol, toolchainExecRequest{
+			Target: host, Scripts: badScript,
+		}, host, db.EngagementModePentest, nil); err == nil {
+			t.Fatalf("unsafe/unsupported nmap script %q accepted", badScript)
+		}
+	}
+	if args, _, _, err := f.s.buildADNetworkArgv(ctx, "nmap", "network", pol, toolchainExecRequest{
+		Target: host, Scripts: "http-vuln-cve2017-5638,smb-vuln-ms17-010",
+	}, host, db.EngagementModePentest, nil); err != nil || !strings.Contains(strings.Join(args, " "), "http-vuln-cve2017-5638,smb-vuln-ms17-010") {
+		t.Fatalf("allowed vuln scripts rejected: args=%v err=%v", args, err)
 	}
 	if _, _, _, err := f.s.buildADNetworkArgv(ctx, "nmap", "network", pol, toolchainExecRequest{
 		Target: "evil.example",
@@ -122,6 +135,13 @@ func TestP12ADNetworkWrapperArgvValidation(t *testing.T) {
 		Script: "psexec", Target: host, Username: "alice",
 	}, host, db.EngagementModePentest, map[string]string{"password": pw}); err == nil {
 		t.Fatal("psexec without command accepted")
+	}
+	for _, badPw := range []string{"pa:ss", "pa@ss", "pa/ss", "pa ss", "pa\tss"} {
+		if _, _, _, err := f.s.buildADNetworkArgv(ctx, "impacket", "ad", pol, toolchainExecRequest{
+			Script: "secretsdump", Target: host, Username: "alice",
+		}, host, db.EngagementModePentest, map[string]string{"password": badPw}); err == nil {
+			t.Fatalf("impacket accepted delimiter password %q", badPw)
+		}
 	}
 	if _, _, _, err := f.s.buildADNetworkArgv(ctx, "impacket", "ad", pol, toolchainExecRequest{
 		Script: "bogus", Target: host, Username: "alice",
@@ -301,6 +321,7 @@ XML
 echo "args:$*"
 echo "pw:$ARTEX_SECRET_PASSWORD"
 echo "zipdata-ok" > out.zip
+echo "not-an-artifact" > debug.txt
 exit 0
 `
 	if err := os.WriteFile(filepath.Join(toolchainBinDir, "bloodhound-python"), []byte(bhScript), 0o755); err != nil {
@@ -331,7 +352,7 @@ exit 0
 	}
 	arts, _ := out2["artifacts"].([]any)
 	if len(arts) != 1 {
-		t.Fatalf("bloodhound artifacts missing: %v", out2)
+		t.Fatalf("bloodhound artifacts missing/non-zip included: %v", out2)
 	}
 	art := arts[0].(map[string]any)
 	rel := art["path"].(string)
@@ -386,5 +407,68 @@ exit 0
 	ventries, _ := os.ReadDir(victim)
 	if len(ventries) != 0 {
 		t.Fatalf("symlink victim directory written: %v", ventries)
+	}
+}
+
+func TestP12DirectWrappersRejectForbiddenResolvedHost(t *testing.T) {
+	f := newP4Fixture(t)
+	coID, _, err := f.pg.Companies().UpsertCompany("P12 Rebind Co", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = f.pg.Companies().DeleteCompanyWithAssets(coID, true) })
+	if _, _, _, errs := f.pg.Companies().AddScope(coID, []string{"rebind.example"}, "p12 rebind scope"); len(errs) > 0 {
+		t.Fatalf("AddScope: %v", errs)
+	}
+	task, err := f.pg.CreateTaskWithOptions("p12 rebind", "goal", db.TaskCreateOptions{
+		EngagementMode: db.EngagementModePentest, CompanyIDs: []int64{coID},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = f.m.DeleteTask(strconv.FormatInt(task.ID, 10), DeleteTaskOptions{}) })
+	f.s.egressResolver = fakeEgressResolver{
+		"rebind.example": {net.ParseIP("127.0.0.1")},
+		"meta.example":   {net.ParseIP("169.254.169.254")},
+	}
+	data, err := f.pg.LoadTaskEgressPolicy(task.ID)
+	if err != nil || data == nil {
+		t.Fatalf("policy: %v %v", data, err)
+	}
+	pol := egress.BuildPolicy(data, f.s.egressResolver)
+	ctx := context.Background()
+	for _, host := range []string{"rebind.example", "meta.example"} {
+		if err := f.s.checkDirectToolchainHost(ctx, pol, db.EngagementModePentest, host, "", ""); err == nil {
+			t.Fatalf("direct scope check allowed forbidden resolved host %s", host)
+		}
+		if _, _, _, err := f.s.buildADNetworkArgv(ctx, "nmap", "network", pol, toolchainExecRequest{Target: host}, host, db.EngagementModePentest, nil); err == nil {
+			t.Fatalf("AD wrapper argv accepted forbidden resolved host %s", host)
+		}
+	}
+	// Authorize must deny too (server-side wrappers resolve DNS unconditionally).
+	restore := p8SaveCapabilitySetting(t, f)
+	t.Cleanup(restore)
+	ov := f.s.loadCapabilityOverrides()
+	pp := ov[db.EngagementModePentest]
+	if pp.Features == nil {
+		pp.Features = map[string]*bool{}
+	}
+	yes := true
+	pp.Features[CapFeatureActiveTools] = &yes
+	pp.Features[CapFeatureToolchain] = &yes
+	ov[db.EngagementModePentest] = pp
+	if err := f.s.saveCapabilityOverrides(ov); err != nil {
+		t.Fatal(err)
+	}
+	f.s.applyCapabilityHooks()
+	tok, err := f.s.toolTokenFor(task.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, out := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{
+		"task_id": task.ID, "tool": "nmap", "target": "rebind.example",
+	}, tok)
+	if st != http.StatusOK || out["allowed"] == true {
+		t.Fatalf("authorize allowed forbidden resolved host status=%d out=%v", st, out)
 	}
 }

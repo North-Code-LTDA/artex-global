@@ -285,17 +285,24 @@ func (r *Runner) emergencyStop() error {
 	return nil
 }
 
-func (r *Runner) resume() {
+func (r *Runner) resume() error {
+	if r.ipt != nil {
+		if err := r.ipt.resume(); err != nil {
+			return err
+		}
+	}
 	r.mu.Lock()
 	r.lockedDown = false
 	r.mu.Unlock()
-	if r.ipt != nil {
-		r.ipt.resume()
-	}
+	return nil
 }
 
 func (r *Runner) handleResume(w http.ResponseWriter, _ *http.Request) {
-	r.resume()
+	if err := r.resume(); err != nil {
+		log.Printf("[sandbox] resume failed: %v", err)
+		writeSandboxError(w, http.StatusInternalServerError, "sandbox resume failed")
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = io.WriteString(w, `{"ok":true}`)
 }

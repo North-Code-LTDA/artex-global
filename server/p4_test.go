@@ -65,7 +65,7 @@ func newP4Fixture(t *testing.T) *p4Fixture {
 	}
 	f.company = coID
 	t.Cleanup(func() { _, _ = pg.Companies().DeleteCompanyWithAssets(coID, true) })
-	if _, _, _, errs := pg.Companies().AddScope(coID, []string{f.host, "203.0.113.0/24"}, "p4 test scope"); len(errs) > 0 {
+	if _, _, _, errs := pg.Companies().AddScope(coID, []string{f.host, "203.0.113.0/24", "127.0.0.1/32"}, "p4 test scope"); len(errs) > 0 {
 		t.Fatalf("AddScope: %v", errs)
 	}
 	prog, err := pg.CreateProgram(db.ProgramCreateInput{CompanyID: coID, Name: fmt.Sprintf("P4 Prog %d", suffix)})

@@ -235,11 +235,16 @@ WHERE id=$1 AND status IN ('starting','active')`, id, status, lastError)
 	return d.GetNetworkSessionByID(id)
 }
 
-// TouchExpiredNetworkSessions marks open sessions past expires_at as expired
-// and returns them (caller cancels runner sessions/best-effort).
-func (d *DB) TouchExpiredNetworkSessions() ([]*NetworkSession, error) {
-	rows, err := d.Query(`UPDATE network_sessions SET status='expired',closed_at=COALESCE(closed_at,now())
-WHERE status IN ('starting','active') AND expires_at <= now() RETURNING ` + networkSessionCols)
+// ListExpiredNetworkSessions lists still-open sessions past expires_at without
+// mutating them. Callers must confirm runner cancellation (or reconcile a
+// confirmed-absent session) before closing/verifying cleanup, so a failed
+// cancellation leaves the row active/pending for retry.
+func (d *DB) ListExpiredNetworkSessions(limit int) ([]*NetworkSession, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	rows, err := d.Query(`SELECT `+networkSessionCols+` FROM network_sessions
+WHERE status IN ('starting','active') AND expires_at <= now() ORDER BY id LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}

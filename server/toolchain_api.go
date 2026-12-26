@@ -164,7 +164,7 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 			deny("invalid host target")
 			return
 		}
-		if err := s.checkToolchainScope(r.Context(), pol, mode, host, "", ""); err != nil {
+		if err := s.checkDirectToolchainHost(r.Context(), pol, mode, host, "", ""); err != nil {
 			deny(err.Error())
 			return
 		}
@@ -546,6 +546,32 @@ func sanitizeToolchainTarget(raw string) string {
 		}
 	}
 	return db.SanitizeVerificationText(raw, 300)
+}
+
+// checkDirectToolchainHost is the mandatory DNS-resolved scope check for
+// server-side direct wrappers (AD/network tools and managed raw network
+// sessions) that do not traverse the pinned HTTP proxy. It always resolves the
+// host and fails closed on resolution errors or forbidden IPs (loopback,
+// private, link-local, metadata) unless explicitly included in scope.
+func (s *Server) checkDirectToolchainHost(ctx context.Context, pol *egress.Policy, mode, host, path, rawURL string) error {
+	_ = mode
+	if pol == nil {
+		return errors.New("egress: no campaign policy/scope available")
+	}
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if host == "" {
+		return errors.New("egress: target has no host")
+	}
+	rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	ips, err := egress.ResolveHost(rctx, s.egressResolver, host)
+	if err != nil || len(ips) == 0 {
+		if err == nil {
+			err = errors.New("no addresses")
+		}
+		return fmt.Errorf("egress: cannot resolve target %s (fail-closed): %w", host, err)
+	}
+	return pol.CheckTargetScopeResolved(host, path, rawURL, ips)
 }
 
 // checkToolchainScope validates a target against the effective policy. For

@@ -47,6 +47,46 @@ var (
 // resolveToolchainBinaryPath maps wrapper names to hidden/pinned binaries.
 // Existing recon tools keep the historical /opt/artex-tools/bin/<tool> lookup;
 // P11 hidden-binary tests can override toolchainBinDir.
+// nmapAllowedScripts is an explicit host-scoped NSE allowlist. Categories,
+// broadcast/discovery/targets scripts, brute force and dns-* scripts are never
+// accepted because nmap runs server-side outside the pinned egress proxy and
+// those scripts could generate traffic outside the validated target host.
+var nmapAllowedScripts = map[string]bool{
+	"http-title": true, "http-headers": true, "http-enum": true, "http-methods": true,
+	"http-auth-finder": true, "http-server-header": true, "http-git": true,
+	"http-config-backup": true, "http-robots.txt": true, "http-xssed": true,
+	"smb-os-discovery": true, "smb-enum-shares": true, "smb-enum-users": true,
+	"smb-security-mode": true, "smb2-security-mode": true, "smb2-time": true,
+	"smb2-capabilities": true,
+	"ssh-hostkey":       true, "ssh-auth-methods": true, "sshv1": true, "ssh2-enum-algos": true,
+	"ssl-cert": true, "ssl-date": true, "ssl-enum-ciphers": true, "ssl-known-key": true,
+	"tls-alpn": true, "tls-nextprotoneg": true,
+	"rdp-enum-encryption": true, "rdp-ntlm-info": true,
+	"ldap-rootdse": true, "ldap-search": true,
+	"ms-sql-info": true, "ms-sql-ntlm-info": true, "ms-sql-config": true,
+	"mysql-info": true,
+	"nfs-ls":     true, "nfs-showmount": true, "nfs-statfs": true,
+	"ftp-anon": true, "ftp-syst": true, "ftp-vsftpd-backdoor": true,
+	"snmp-info": true, "snmp-sysdescr": true, "vnc-info": true,
+}
+
+var nmapAllowedScriptPrefixes = []string{"http-vuln-", "smb-vuln-"}
+
+func nmapScriptAllowed(name string) bool {
+	if !nmapScriptRe.MatchString(name) {
+		return false
+	}
+	if nmapAllowedScripts[name] {
+		return true
+	}
+	for _, p := range nmapAllowedScriptPrefixes {
+		if strings.HasPrefix(name, p) && len(name) > len(p) {
+			return true
+		}
+	}
+	return false
+}
+
 func resolveToolchainBinaryPath(tool string, req toolchainExecRequest) (string, error) {
 	check := func(p string) (string, error) {
 		info, err := os.Stat(p)
@@ -173,6 +213,21 @@ func validSecretValue(raw string, max int) error {
 	return nil
 }
 
+// validImpacketPassword rejects characters that would be misparsed inside the
+// impacket target spec `domain/user:password@host` (use pass-the-hash or a
+// password without these delimiters instead).
+func validImpacketPassword(pw string) error {
+	if pw == "" {
+		return errors.New("empty password")
+	}
+	for _, r := range pw {
+		if r == '@' || r == ':' || r == '/' || r == '\\' || r == ' ' || r == '\t' || r == '\r' || r == '\n' || r < 0x20 || r == 0x7f {
+			return errors.New("impacket password contains unsupported delimiter/whitespace (use a hash secret or a credential without @ : / whitespace)")
+		}
+	}
+	return nil
+}
+
 func adAuthArgs(secrets map[string]string, userSpec string, pwFlag, hashFlag string) ([]string, error) {
 	pw := secrets["password"]
 	hash := secrets["hash"]
@@ -211,7 +266,7 @@ func (s *Server) buildADNetworkArgv(ctx context.Context, tool, action string, po
 		if err != nil {
 			return nil, "", false, errors.New("invalid nmap target host")
 		}
-		if err := s.checkToolchainScope(ctx, pol, mode, host, "", ""); err != nil {
+		if err := s.checkDirectToolchainHost(ctx, pol, mode, host, "", ""); err != nil {
 			return nil, "", false, err
 		}
 		args := []string{"-Pn", "-n", "-oX", "-"}
@@ -238,8 +293,8 @@ func (s *Server) buildADNetworkArgv(ctx context.Context, tool, action string, po
 			clean := make([]string, 0, len(parts))
 			for _, p := range parts {
 				p = strings.ToLower(strings.TrimSpace(p))
-				if !nmapScriptRe.MatchString(p) {
-					return nil, "", false, errors.New("invalid nmap script name")
+				if !nmapScriptAllowed(p) {
+					return nil, "", false, errors.New("unsupported nmap script (host-scoped allowlist only)")
 				}
 				clean = append(clean, p)
 			}
@@ -260,7 +315,7 @@ func (s *Server) buildADNetworkArgv(ctx context.Context, tool, action string, po
 		if err != nil {
 			return nil, "", false, errors.New("invalid nxc target host")
 		}
-		if err := s.checkToolchainScope(ctx, pol, mode, host, "", ""); err != nil {
+		if err := s.checkDirectToolchainHost(ctx, pol, mode, host, "", ""); err != nil {
 			return nil, "", false, err
 		}
 		args := []string{proto, host}
@@ -294,7 +349,7 @@ func (s *Server) buildADNetworkArgv(ctx context.Context, tool, action string, po
 			if derr != nil {
 				return nil, "", false, errors.New("invalid dc_ip")
 			}
-			if derr := s.checkToolchainScope(ctx, pol, mode, dc, "", ""); derr != nil {
+			if derr := s.checkDirectToolchainHost(ctx, pol, mode, dc, "", ""); derr != nil {
 				return nil, "", false, derr
 			}
 			args = append(args, "--dc-ip", dc)
@@ -320,7 +375,7 @@ func (s *Server) buildADNetworkArgv(ctx context.Context, tool, action string, po
 		if herr != nil {
 			return nil, "", false, errors.New("invalid impacket target host")
 		}
-		if serr := s.checkToolchainScope(ctx, pol, mode, host, "", ""); serr != nil {
+		if serr := s.checkDirectToolchainHost(ctx, pol, mode, host, "", ""); serr != nil {
 			return nil, "", false, serr
 		}
 		user, uerr := validADUsername(req.Username)
@@ -344,7 +399,7 @@ func (s *Server) buildADNetworkArgv(ctx context.Context, tool, action string, po
 			if derr != nil {
 				return nil, "", false, errors.New("invalid dc_ip")
 			}
-			if derr := s.checkToolchainScope(ctx, pol, mode, dc, "", ""); derr != nil {
+			if derr := s.checkDirectToolchainHost(ctx, pol, mode, dc, "", ""); derr != nil {
 				return nil, "", false, derr
 			}
 			args = append(args, "-dc-ip", dc)
@@ -367,6 +422,9 @@ func (s *Server) buildADNetworkArgv(ctx context.Context, tool, action string, po
 			targetSpec = prefix + "@" + host
 		} else if pw != "" {
 			if err := validSecretValue(pw, 4096); err != nil {
+				return nil, "", false, err
+			}
+			if err := validImpacketPassword(pw); err != nil {
 				return nil, "", false, err
 			}
 			targetSpec = prefix + ":" + pw + "@" + host
@@ -403,7 +461,7 @@ func (s *Server) buildADNetworkArgv(ctx context.Context, tool, action string, po
 		if herr != nil {
 			return nil, "", false, errors.New("invalid certipy dc host")
 		}
-		if serr := s.checkToolchainScope(ctx, pol, mode, host, "", ""); serr != nil {
+		if serr := s.checkDirectToolchainHost(ctx, pol, mode, host, "", ""); serr != nil {
 			return nil, "", false, serr
 		}
 		user, uerr := validADUsername(req.Username)
@@ -454,7 +512,7 @@ func (s *Server) buildADNetworkArgv(ctx context.Context, tool, action string, po
 		if herr != nil {
 			return nil, "", false, errors.New("invalid bloodhound nameserver host")
 		}
-		if serr := s.checkToolchainScope(ctx, pol, mode, host, "", ""); serr != nil {
+		if serr := s.checkDirectToolchainHost(ctx, pol, mode, host, "", ""); serr != nil {
 			return nil, "", false, serr
 		}
 		domain, derr := validADDomain(req.Domain)
@@ -491,7 +549,7 @@ func (s *Server) buildADNetworkArgv(ctx context.Context, tool, action string, po
 		if herr != nil {
 			return nil, "", false, errors.New("invalid enum4linux target host")
 		}
-		if serr := s.checkToolchainScope(ctx, pol, mode, host, "", ""); serr != nil {
+		if serr := s.checkDirectToolchainHost(ctx, pol, mode, host, "", ""); serr != nil {
 			return nil, "", false, serr
 		}
 		args := []string{"-A"}
@@ -658,7 +716,7 @@ func (s *Server) saveToolchainArtifacts(taskID int64, tmpDir string) []map[strin
 			break
 		}
 		name := e.Name()
-		if strings.HasPrefix(name, "secret_") || strings.HasPrefix(name, ".") || !artifactNameRe.MatchString(name) {
+		if strings.HasPrefix(name, "secret_") || strings.HasPrefix(name, ".") || !artifactNameRe.MatchString(name) || !strings.HasSuffix(strings.ToLower(name), ".zip") {
 			continue
 		}
 		src := filepath.Join(tmpDir, name)

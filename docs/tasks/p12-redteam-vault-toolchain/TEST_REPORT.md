@@ -15,6 +15,9 @@
 | `go test ./server -run TestP12 -count=1` (DB limpo, iterações pós-correções) | PASS | `ok server 5.355s`/`6.878s`/`9.953s` |
 | `ARTEX_PG_DSN=.../p12full go test ./server -count=1 -timeout 600s` | PASS | `ok server 144.657s` |
 | `ARTEX_PG_DSN=.../p12full2 go test ./server -count=1 -timeout 600s` (pós-ajustes de rede) | PASS | `ok server 154.624s` |
+| `ARTEX_PG_DSN=.../p12fix2 go test ./server -run 'TestP12\|TestP11RawSockets\|TestP11Toolchain\|TestP8' -count=1` (pós-correções de revisão) | PASS | `ok server 20.726s` |
+| `ARTEX_PG_DSN=.../p12fixfull go test ./server -count=1 -timeout 600s` (pós-correções de revisão, DB limpo) | PASS | `ok server 145.359s` |
+| `go test ./vault ./egress ./sandbox ./agent ./db -count=1` (pós-correções) | PASS | todos ok; inclui P12 forbidden resolved IP, lockdown shield, vault perms, pivot |
 | `CGO_ENABLED=0 go test -c ./sandbox` + container descartável rootless/AppArmor/seccomp/caps (`--network none`) `TestRunnerIsolationIntegration -test.v` | PASS | **42.63s** (inclui P12 9e secrets/redação e 9f LoopbackPorts com regra ESTABLISHED + cleanup) |
 | `python3 scripts/toolchain/test_artex_bounty_tool.py` | PASS | 21 testes |
 | `PYTHONDONTWRITEBYTECODE=1 python3 -W ignore scripts/toolchain/test_artex_pivot.py` | PASS | 5 testes loopback (listener/forward/SOCKS5/reverse-shell/inválido) |
@@ -40,3 +43,25 @@
 - Runner/i ptables: regra `ESTABLISHED,RELATED` por UID permite replies de
   listener loopback sem liberar NEW; cleanup remove regra/portas; negative
   bypass e DirectCIDRs P11 continuam passando.
+
+
+## Correções pós-revisão (rodada 2)
+- **Escopo/DNS:** `DirectScopeCIDRs` falha fechado para IP proibido resolvido de
+  host/domínio do escopo sem IP/CIDR explícito (testes loopback/metadados/mixed
+  em `egress/p11_raw_scope_test.go`); `checkDirectToolchainHost` resolve DNS
+  sempre (timeout 3s + `CheckTargetScopeResolved`) para wrappers AD/rede e
+  sessões de rede; teste `TestP12DirectWrappersRejectForbiddenResolvedHost`.
+- **Cleanup confirmado:** `POST /v1/session/cancel` aguarda `session.finalize`
+  (até 10s; 504 se não confirmar); stop/expiração/kill switch só fecham/verificam
+  após confirmação; falha mantém active/pending (teste
+  `TestP12NetworkSessionCleanupRequiresConfirmedCancel`); `EmergencyStop`
+  bem-sucedido antecede closeAll; integração rootless 42.76s passou.
+- **Lockdown atômico:** shield `ARTEX_SANDBOX_LOCK` instalada antes do rebuild
+  da chain principal (`TestP12LockdownShieldInstalledBeforeMainFlush`);
+  `resume` retorna erro e só destrava após remover shield; integração P11/P12
+  42.76s passou.
+- **Nmap NSE allowlist**, senha Impacket sem delimitadores, artefatos BloodHound
+  apenas `.zip` via openat O_NOFOLLOW/O_EXCL, auditoria explícita em
+  revoke/delete do vault, vault sem chmod silencioso + validação de owner,
+  `network_session_max_active` máximo 16 e `--build-arg ARTEX_VERSION=<tag>` no
+  build de deploy.

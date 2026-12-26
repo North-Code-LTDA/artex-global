@@ -56,8 +56,9 @@ expor segredo bruto ao agente/transcript/logs; nenhuma campanha/tarefa real.
 ### 2. Sessões de rede gerenciadas (pivôs/SOCKS/port forwarding/listeners/reverse shell/C2)
 - Nova capability/feature `network_sessions` (ON default em pentest/redteam
   quando há campanha/escopo/RoE; OFF em bounty, configurável/override) e
-  limites `network_session_max_active` (default 8) e
-  `network_session_max_ttl_sec` (default 3600, bounds 30..7200), expostos em
+  limites `network_session_max_active` (default 8, bounds 1..16, alinhado ao
+  teto de 16 portas loopback por run) e `network_session_max_ttl_sec`
+  (default 3600, bounds 30..7200), expostos em
   `GET/PUT /api/capabilities` e UI 6 locales.
 - Exige também `raw_sockets` explicitamente habilitado no modo/task (para
   egresso direto ao alvo), tarefa em `pentest`/`redteam`, política/escopo
@@ -68,7 +69,8 @@ expor segredo bruto ao agente/transcript/logs; nenhuma campanha/tarefa real.
   grant `0600` por run, TTL limitado ao `window_end` e ao máximo configurado,
   `DirectCIDRs` derivados do escopo (`DirectScopeCIDRs`) e portas loopback
   próprias. Kinds/tools estruturados (argv fixo, sem shell):
-  - `socks` + `chisel`: `chisel client <target>:<port> 127.0.0.1:<local>:socks`.
+  - `socks` + `pivot`: helper `artex-pivot socks --listen 127.0.0.1:<local>`
+    (SOCKS5 no-auth; egress limitado aos `DirectCIDRs` do escopo/RoE).
   - `port_forward` + `socat`: `socat TCP-LISTEN:<local>,bind=127.0.0.1,... TCP:<target>:<port>`.
   - `listener` + `socat`: listener loopback (mantido vivo para sessões locais do
     mesmo task).
@@ -183,7 +185,7 @@ expor segredo bruto ao agente/transcript/logs; nenhuma campanha/tarefa real.
   `/bin/cat`; reverse shell usa `/bin/sh` sem PTY).
 - **Sessões de rede:** exigem `network_sessions` (default ON em pentest/redteam,
   OFF/vedado em bounty) **e** `raw_sockets` explícito; limites
-  `network_session_max_active` (8, 1..64) e `network_session_max_ttl_sec`
+  `network_session_max_active` (8, 1..16) e `network_session_max_ttl_sec`
   (3600, 30..7200). `POST` start revalida o limite sob lock; stop com falha de
   cancelamento no runner retorna 502 e mantém a sessão ativa para retry; 404/410
   do runner (sessão já ausente) é tratado como limpo. Auditoria em
@@ -214,3 +216,32 @@ expor segredo bruto ao agente/transcript/logs; nenhuma campanha/tarefa real.
   2.3.15), SBOM CycloneDX 1.5 determinístico em `/usr/share/artex/sbom.json` e
   imagem reduzida de ~4,93 GB para ~4,46 GB (~468 MB) sem remover ferramentas;
   detalhes em `SUPPLY_CHAIN.md`.
+
+## Correções pós-revisão (P12)
+- **Escopo/IPTables (raw/AD/rede):** `egress.DirectScopeCIDRs` rejeita fail-closed
+  qualquer IP resolvido de host/domínio do escopo que seja proibido
+  (loopback/privado/link-local/metadados/forbiddenCIDRs) fora de IP/CIDR
+  explícito no escopo; wrappers server-side AD/rede e sessões de rede usam
+  `checkDirectToolchainHost`, que resolve DNS com timeout e chama
+  `CheckTargetScopeResolved` sempre (falha fechado em erro de resolução ou IP
+  proibido); wrappers HTTP continuam protegidos pelo proxy pinado.
+- **Cleanup confirmado:** `POST /v1/session/cancel` só responde 200 após
+  `session.finalize` (kill/limpeza/regras/run dir/sessão removida) ou 404/410
+  para sessão ausente; stop/expiração/kill switch só fecham o registro,
+  revogam token e marcam cleanup `verified` após confirmação do runner. Falha de
+  cancelamento mantém sessão ativa/cleanup pending para retry e reconcile.
+  `closeAllNetworkSessions` só roda após `EmergencyStop` bem-sucedido.
+- **Lockdown atômico:** `iptablesManager.lockdown` instala primeiro a chain
+  shield `ARTEX_SANDBOX_LOCK` (root RETURN + REJECT) com jump em `OUTPUT 1`,
+  e só então reconstrói a chain principal (sem janela de chain vazia); resume
+  remove o shield e só então limpa `locked` (falha mantém locked).
+- **Nmap NSE:** allowlist explícita host-scoped (`nmapAllowedScripts` +
+  prefixos `http-vuln-`/`smb-vuln-`); categorias, `broadcast-*`, `dns-*`,
+  `brute` e desconhecidos são rejeitados.
+- **Vault/artefatos:** revoke/delete propagam erro explícito se a auditoria
+  falhar; diretório/chave do vault exigem owner do processo e permissões
+  0700/0600 (sem chmod silencioso); BloodHound só copia `.zip` do temp dir
+  (exclui `secret_*`/dotfiles/outros), via openat O_NOFOLLOW/O_EXCL; senha de
+  Impacket rejeita `@ : / \` e espaços/controles no target spec; limite máximo
+  de `network_session_max_active` é 16 (teto de 16 LoopbackPorts por run);
+  build de deploy passa `--build-arg ARTEX_VERSION=<tag>` para o SBOM.

@@ -11,7 +11,10 @@ import (
 	"sync"
 )
 
-const iptablesChain = "ARTEX_SANDBOX"
+const (
+	iptablesChain     = "ARTEX_SANDBOX"
+	iptablesLockChain = "ARTEX_SANDBOX_LOCK"
+)
 
 // iptablesManager owns the dedicated OUTPUT chain. Rule layout:
 //
@@ -87,6 +90,12 @@ func (m *iptablesManager) setupChain(bin string) error {
 func (m *iptablesManager) setup() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// Clean any stale lockdown shield from a prior process in this netns before
+	// serving; the main chain is rebuilt below anyway.
+	_ = m.removeShield(m.ip4)
+	if m.ip6 != "" {
+		_ = m.removeShield(m.ip6)
+	}
 	if err := m.setupChain(m.ip4); err != nil {
 		return fmt.Errorf("sandbox: iptables setup: %w", err)
 	}
@@ -372,31 +381,142 @@ func (m *iptablesManager) removeRunLocked(uid, proxyPort, apiPort int, directCID
 	return firstErr
 }
 
-// lockdown flushes all dynamic per-run rules and restores only the trusted
-// root RETURN + catch-all REJECT layout (kill-switch emergency stop). Active
-// runs are terminated by the runner; future runs re-add their rules normally.
-func (m *iptablesManager) lockdown() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.locked = true
-	if err := m.setupChain(m.ip4); err != nil {
+func iptablesAbsentChainErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	low := strings.ToLower(err.Error())
+	return strings.Contains(low, "no chain/target/match") ||
+		strings.Contains(low, "does not exist") ||
+		strings.Contains(low, "bad rule") ||
+		strings.Contains(low, "does a matching rule exist")
+}
+
+// ensureShield installs (once per lockdown) a jump at OUTPUT position 1 to a
+// chain that only lets root RETURN and rejects every other UID. Building the
+// chain before inserting the jump guarantees there is no window where the main
+// chain is empty/unprotected during lockdown.
+func (m *iptablesManager) ensureShield(bin string) error {
+	if _, err := m.run(bin, "-C", "OUTPUT", "-j", iptablesLockChain); err == nil {
+		return nil
+	}
+	_, _ = m.run(bin, "-F", iptablesLockChain)
+	_, _ = m.run(bin, "-X", iptablesLockChain)
+	if _, err := m.run(bin, "-N", iptablesLockChain); err != nil {
+		return fmt.Errorf("create lockdown shield chain: %w", err)
+	}
+	cleanup := func() {
+		_, _ = m.run(bin, "-F", iptablesLockChain)
+		_, _ = m.run(bin, "-X", iptablesLockChain)
+	}
+	if _, err := m.run(bin, "-A", iptablesLockChain, "-m", "owner", "--uid-owner", "0", "-j", "RETURN"); err != nil {
+		cleanup()
+		return fmt.Errorf("lockdown shield root rule: %w", err)
+	}
+	if _, err := m.run(bin, "-A", iptablesLockChain, "-j", "REJECT", "--reject-with", "icmp-port-unreachable"); err != nil {
+		cleanup()
+		return fmt.Errorf("lockdown shield reject rule: %w", err)
+	}
+	if _, err := m.run(bin, "-I", "OUTPUT", "1", "-j", iptablesLockChain); err != nil {
+		cleanup()
+		return fmt.Errorf("lockdown shield jump: %w", err)
+	}
+	return nil
+}
+
+// removeShield removes the lockdown shield jump/chain if present.
+func (m *iptablesManager) removeShield(bin string) error {
+	if bin == "" {
+		return nil
+	}
+	var lastErr error
+	for i := 0; i < 4; i++ {
+		if _, err := m.run(bin, "-D", "OUTPUT", "-j", iptablesLockChain); err != nil {
+			if !iptablesAbsentChainErr(err) {
+				lastErr = err
+			}
+			break
+		}
+	}
+	if _, err := m.run(bin, "-F", iptablesLockChain); err != nil && !iptablesAbsentChainErr(err) && lastErr == nil {
+		lastErr = err
+	}
+	if _, err := m.run(bin, "-X", iptablesLockChain); err != nil && !iptablesAbsentChainErr(err) && lastErr == nil {
+		lastErr = err
+	}
+	return lastErr
+}
+
+// rebuildMainChain flushes/rebuilds the main isolation chain while a lockdown
+// shield (when present) protects non-root traffic; it never inserts a jump
+// before the shield at OUTPUT position 1.
+func (m *iptablesManager) rebuildMainChain(bin string) error {
+	_, _ = m.run(bin, "-N", iptablesChain)
+	if _, err := m.run(bin, "-F", iptablesChain); err != nil {
 		return err
 	}
-	if m.ipv6OK && m.ip6 != "" {
-		if err := m.setupChain(m.ip6); err != nil {
+	if _, err := m.run(bin, "-A", iptablesChain, "-m", "owner", "--uid-owner", "0", "-j", "RETURN"); err != nil {
+		return err
+	}
+	if _, err := m.run(bin, "-A", iptablesChain, "-j", "REJECT", "--reject-with", "icmp-port-unreachable"); err != nil {
+		return err
+	}
+	if _, err := m.run(bin, "-C", "OUTPUT", "-j", iptablesChain); err != nil {
+		// Shield jump (if installed) is position 1; keep the main chain after it.
+		pos := "2"
+		if _, cerr := m.run(bin, "-C", "OUTPUT", "-j", iptablesLockChain); cerr != nil {
+			pos = "1"
+		}
+		if _, err := m.run(bin, "-I", "OUTPUT", pos, "-j", iptablesChain); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// resume clears the sticky lockdown flag after the operator disables the kill
-// switch; future runs may add their owner-match rules again. Existing runs were
-// terminated at emergency stop and are not resurrected.
-func (m *iptablesManager) resume() {
+// lockdown installs an atomic reject shield for non-root UIDs and rebuilds the
+// main isolation chain with only root RETURN + catch-all REJECT. The shield is
+// inserted only after its rules exist, so there is no empty-chain fail-open
+// window; active runs are terminated by the runner while the shield is active.
+func (m *iptablesManager) lockdown() error {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.locked = true
+	if err := m.ensureShield(m.ip4); err != nil {
+		return fmt.Errorf("sandbox: iptables lockdown: %w", err)
+	}
+	if m.ipv6OK && m.ip6 != "" {
+		if err := m.ensureShield(m.ip6); err != nil {
+			return fmt.Errorf("sandbox: ip6tables lockdown: %w", err)
+		}
+	}
+	if err := m.rebuildMainChain(m.ip4); err != nil {
+		return fmt.Errorf("sandbox: iptables lockdown rebuild: %w", err)
+	}
+	if m.ipv6OK && m.ip6 != "" {
+		if err := m.rebuildMainChain(m.ip6); err != nil {
+			return fmt.Errorf("sandbox: ip6tables lockdown rebuild: %w", err)
+		}
+	}
+	return nil
+}
+
+// resume removes the lockdown shield and clears the sticky lockdown flag after
+// the operator disables the kill switch. On shield-removal failure the manager
+// stays locked (fail-closed).
+func (m *iptablesManager) resume() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.removeShield(m.ip4); err != nil {
+		return fmt.Errorf("sandbox: iptables resume: %w", err)
+	}
+	if m.ipv6OK && m.ip6 != "" {
+		if err := m.removeShield(m.ip6); err != nil {
+			return fmt.Errorf("sandbox: ip6tables resume: %w", err)
+		}
+	}
 	m.locked = false
-	m.mu.Unlock()
+	return nil
 }
 
 func (m *iptablesManager) close() {
@@ -406,6 +526,7 @@ func (m *iptablesManager) close() {
 		if bin == "" {
 			continue
 		}
+		_ = m.removeShield(bin)
 		for i := 0; i < 4; i++ {
 			if _, err := m.run(bin, "-D", "OUTPUT", "-j", iptablesChain); err != nil {
 				break
