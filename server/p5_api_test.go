@@ -244,6 +244,13 @@ VALUES(?,?,?,?,?,?,?,?,?,?,'')`, id, ts.Unix(), fx.host, "GET", fx.host+"/api/us
 
 func (fx *p5APIFixture) markVerified() {
 	fx.t.Helper()
+	// RecordFinding auto-queues a verification while the feature flag is on;
+	// the server's background dispatcher may claim it and reset the finding to
+	// 'verifying' concurrently with this test's synthetic verdict. Cancel any
+	// queued/running row first so only the completed row below is the latest.
+	if _, err := fx.pg.Exec(`DELETE FROM finding_verifications WHERE finding_id=$1 AND status IN ('queued','running')`, fx.findingID); err != nil {
+		fx.t.Fatal(err)
+	}
 	now := time.Now().UTC()
 	if _, err := fx.pg.Exec(`UPDATE findings SET verification_status='verified', verified_at=now(), report_final=true WHERE id=$1`, fx.findingID); err != nil {
 		fx.t.Fatal(err)
