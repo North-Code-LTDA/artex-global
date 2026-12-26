@@ -42,3 +42,9 @@ Ambiente: PostgreSQL descartável `artex-p8-fix-pg` em `127.0.0.1:55445` (removi
 - `go test ./db`, `./egress`, `./agent`, `./evidence`, `./sandbox` com DB descartável próprio (`artex-r3_*`) — OK
 - `go test -race ./server -run 'TestP8PerModeOverridesGlobalKnobsFeatureHooksAndKillSwitch|TestP8RedteamRoEWindowNoTouchAndScopeRestriction' -count=1` — OK
 - Cobertura nova: `TestP8RedteamRoEWindowNoTouchAndScopeRestriction` (janela relativa dentro/fora em egress/proxy/toolchain, no_touch IP/host/URL em egress/proxy/toolchain/técnica, no_touch inválido fail-closed, escopo restrito sem keyword/company asset amplo); asserções de limites por modo e `global_limits` em `TestP8PerModeOverridesGlobalKnobsFeatureHooksAndKillSwitch`/`TestP8CapabilitiesProfilesAdminAPIOverridesAuditAndLimits`.
+
+
+## Rodadas finais
+- `5926684` (toolchain pentest/redteam com token/URL + RoE derivada, overrides runtime, limites por modo, TTL sandbox): QA PASS; reviewer REQUEST_CHANGES.
+- `f971ac4` (RoE redteam no egresso/proxy/toolchain; limites por modo/global_limits; escopo non-bounty restrito): QA delta PASS; reviewer APPROVE. Testes: `server -run 'TestP8|TestP4|TestP41|TestP5|TestP6|TestP7|TestServer(CheckEgress|EgressProxy)'` ok 64.1s (QA) / 58.9s (autor); db/egress/agent/evidence/sandbox ok; -race focado ok.
+- Deploy: tag `sha-f971ac43b2b3`, backup `20261226T063643Z`, smoke verde (health, 401 capabilities/settings/redteam, capability_audit=1, prompts=12, campaign_enabled=true, sandbox listening, logs limpos).
