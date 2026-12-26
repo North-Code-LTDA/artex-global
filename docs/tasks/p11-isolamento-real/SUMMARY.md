@@ -83,3 +83,20 @@ reviewer APPROVE após correções). Produção permanece intocada até o deploy
   única vez (default-on); toggles posteriores preservados.
 - Vault/credenciais reais, pivôs/SOCKS/C2 nativos e eval real com LLM continuam P12/P13.
 - Nenhuma campanha/tarefa real contra AUVP/terceiros executada.
+
+
+## Deploy e fechamento (2026-12-26)
+- **Commit de código:** `063fdc52b6b7` (imagem ativa
+  `ghcr.io/north-code-ltda/artex-global:sha-063fdc52b6b7`); fix de smoke do deploy
+  `85271b8`.
+- **Produção `/opt/artex`:** imagem ativa `sha-063fdc52b6b7` (rollback P10 via
+  `/opt/artex/backups/20261226T184847Z`, previous `sha-87d987ac77de`; segundo backup
+  `20261226T184916Z` é pós-cutover). Deploy validado com rc=0; containers artex+sandbox
+  running, postgres/`artex_pgdata` preservados; health/rota `/` 200; rotas protegidas 401;
+  sandbox `seccomp=unconfined`/`apparmor=artex-p11-sandbox`/`MaskedPaths=[]`/AppArmor
+  enforce; sockets 0600; self-test rootless OK no boot; logs limpos; migração
+  `p11_default_capabilities_v1=true`, browser MCP habilitado/`/usr/local/bin/playwright-mcp`,
+  6 builtins `web_search=true`, ledgers 0600.
+- **QA/reviewer final:** QA delta **PASS** + reviewer **APROVADO** em `063fdc5`; detalhes
+  em `TEST_REPORT.md`/`REVIEW.md`.
+- **Nenhuma campanha/tarefa real AUVP/terceiros executada.**
