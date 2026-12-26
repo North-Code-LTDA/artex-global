@@ -1,0 +1,257 @@
+=== P11 Option A prototype evidence ===
+2026-12-26T17:25:17Z
+repo=/srv/work/dev/artex head=8899c16 branch=feat/p0-fundacao-campanha
+image=ghcr.io/north-code-ltda/artex-global:sha-87d987ac77de
+host_kernel=6.8.0-155-generic docker=29.10.2
+unprivileged_userns_clone=1 max_user_namespaces=47689 apparmor_restrict_unprivileged_userns=1
+
+=== Build static prototype helper ===
+b89c9a4416bc949376fc6d8e35099fa596a74577de0ee83e2c3432fa353c4816  p11proto
+usage: p11proto test|launcher|inner
+
+=== Probe 0: default Docker AppArmor (docker-default) blocks mount inside userns ===
+profile=docker-default (enforce)
+unshare_U_rc=0
+mount_tmpfs_rc -1 errno 13 Permission denied
+
+=== Probe 1: load temporary AppArmor profile (for userns+mount) ===
+loaded profile artex-p11-proto
+
+=== Main disposable container: artex-p11-proto-test (sidecar-like caps, no network, pids_limit=512) ===
+INFO host="e0287337c18f" kernel=6.8.0-155-generic
+INFO preflight: hostname=e0287337c18f apiPort=37867 blockedPort=39577
+CHECK PASS S1-secret-grant-other-uid — other outer UID read grant rc=1 out="cat: /tmp/p11-proto-test/broker/grants/11111111111111111111111111111111.json: Permission denied"
+CHECK PASS S2-secret-grant-run-uid — run outer UID read root-0600 grant rc=1 out="cat: /tmp/p11-proto-test/broker/grants/11111111111111111111111111111111.json: Permission denied"
+CHECK PASS S3-secret-broker-dir — run outer UID list 0700 broker rc=2 out="ls: cannot open directory '/tmp/p11-proto-test/broker': Permission denied"
+INFO markerReady=true run1Proxy=34995 run1API=39473 run2Proxy=39475 run2API=44419
+----- RUN1 OUTPUT -----
+=== ID ===
+uid=0(root) gid=0(root) groups=0(root)
+uid_map=         0      20001          1 
+gid_map=         0      30001          1 
+setgroups=deny
+=== HOSTNAME ===
+p11-11111111
+=== NS ===
+user=user:[4026532611]
+pid=pid:[4026532615]
+mnt=mnt:[4026532612]
+ipc=ipc:[4026532614]
+uts=uts:[4026532613]
+net=net:[4026532554]
+=== STATUS ===
+CapInh:	0000000000000000
+CapPrm:	0000000000000000
+CapEff:	0000000000000000
+CapBnd:	0000000000000000
+CapAmb:	0000000000000000
+NoNewPrivs:	1
+Seccomp:	2
+Seccomp_filters:	1
+=== APPARMOR ===
+artex-p11-proto (enforce)
+=== ROOTFS ===
+bin
+dev
+etc
+lib
+lib64
+ms-playwright
+opt
+proc
+root
+run
+sbin
+sys
+tmp
+usr
+var
+workspace
+/app absent
+/app/data/tasks absent
+/run/artex-sandbox absent
+/tmp/p11-proto-test absent
+/opt/artex-tools/bin exists entries=0
+/opt/sqlmap exists entries=0
+=== PROC ===
+pid1=bash /tmp/cmd.sh 
+proc_pids=1 31 32 33 34 
+=== ENV ===
+ALL_PROXY=http://127.0.0.1:39473
+ARTEX_TASK_ID=7
+ARTEX_TOOL_API_URL=http://127.0.0.1:34995
+DEBIAN_FRONTEND=noninteractive
+GIT_PAGER=cat
+HOME=/tmp
+HOSTNAME=p11-11111111
+HTTPS_PROXY=http://127.0.0.1:39473
+HTTP_PROXY=http://127.0.0.1:39473
+LANG=C.UTF-8
+NODE_USE_ENV_PROXY=1
+NO_PROXY=
+PAGER=cat
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PWD=/workspace
+SHLVL=1
+SYSTEMD_PAGER=
+TEMP=/tmp
+TERM=dumb
+TMP=/tmp
+TMPDIR=/tmp
+_=/usr/bin/env
+all_proxy=http://127.0.0.1:39473
+http_proxy=http://127.0.0.1:39473
+https_proxy=http://127.0.0.1:39473
+no_proxy=
+--- environ ---
+
+ALL_PROXY=http://127.0.0.1:39473
+ARTEX_TASK_ID=7
+ARTEX_TOOL_API_URL=http://127.0.0.1:34995
+DEBIAN_FRONTEND=noninteractive
+GIT_PAGER=cat
+HOME=/tmp
+HOSTNAME=p11-11111111
+HTTPS_PROXY=http://127.0.0.1:39473
+HTTP_PROXY=http://127.0.0.1:39473
+LANG=C.UTF-8
+NODE_USE_ENV_PROXY=1
+NO_PROXY=
+PAGER=cat
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PWD=/workspace
+SHLVL=1
+SYSTEMD_PAGER=
+TEMP=/tmp
+TERM=dumb
+TMP=/tmp
+TMPDIR=/tmp
+_=/usr/local/bin/python3
+all_proxy=http://127.0.0.1:39473
+http_proxy=http://127.0.0.1:39473
+https_proxy=http://127.0.0.1:39473
+no_proxy=
+=== CMDLINE ===
+tr \0   
+bash /tmp/cmd.sh 
+=== PROXY ===
+proxy-ok:11111111111111111111111111111111:/hello
+=== API ===
+{"allowed":true,"ok":true,"run":"11111111111111111111111111111111"}
+=== TOOLS ===
+GNU bash, version 5.2.15(1)-release (x86_64-pc-linux-gnu)
+Python 3.12.16
+curl 7.88.1 (x86_64-pc-linux-gnu) libcurl/7.88.1 OpenSSL/3.0.22 zlib/1.2.13 brotli/1.0.9 zstd/1.5.4 libidn2/2.3.3 libpsl/0.21.2 (+libidn2/2.3.3) libssh2/1.10.0 nghttp2/1.52.0 librtmp/2.3 OpenLDAP/2.5.13
+v22.24.0
+/usr/local/bin/artex-bounty-tool
+wrapper_help_rc=0
+usage: artex-bounty-tool [-h]
+                         {subfinder,httpx,katana,gau,waybackurls,dnsx,ffuf,nuclei,sqlmap,dalfox,arjun}
+=== SECCOMP NEG ===
+SECCOMP unshare RET -1 ERRNO 1 Operation not permitted
+SECCOMP mount RET -1 ERRNO 1 Operation not permitted
+SECCOMP chroot RET -1 ERRNO 1 Operation not permitted
+SECCOMP ptrace RET -1 ERRNO 1 Operation not permitted
+SECCOMP keyctl RET -1 ERRNO 1 Operation not permitted
+SECCOMP bpf RET -1 ERRNO 1 Operation not permitted
+SECCOMP perf_event_open RET -1 ERRNO 1 Operation not permitted
+SECCOMP setns RET -1 ERRNO 1 Operation not permitted
+SECCOMP clone_newns RET -1 ERRNO 1 Operation not permitted
+SECCOMP socket_packet RET -1 ERRNO 1 Operation not permitted
+=== NET NEG ===
+NEG python_socket
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+TimeoutError: timed out
+rc=1
+NEG curl_noproxy
+curl: (28) Connection timed out after 1001 milliseconds
+rc=28
+NEG dev_tcp
+rc=124
+NEG nc
+rc=124
+NEG symlink
+curl: (28) Connection timed out after 1001 milliseconds
+rc=28
+NEG copy
+curl: (28) Connection timed out after 1001 milliseconds
+rc=28
+NEG internet
+curl: (7) Failed to connect to 1.1.1.1 port 80 after 0 ms: Couldn't connect to server
+rc=7
+NEG dns
+curl: (6) Could not resolve host: example.com
+rc=6
+=== OWN IMPORT ===
+one
+
+----- RUN2 OUTPUT -----
+run2=start
+uid_map=         0      20002          1 
+user=user:[4026532616]
+pid=pid:[4026532620]
+mnt=mnt:[4026532617]
+ipc=ipc:[4026532619]
+uts=uts:[4026532618]
+net=net:[4026532554]
+marker_try=cat: /workspace/shared.txt: No such file or directory
+hostpath_try=cat: /tmp/p11-proto-test/workspaces/11111111111111111111111111111111/shared.txt: No such file or directory
+other_proxy:
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+TimeoutError: timed out
+other_proxy_rc=1
+other_api:
+curl: (28) Connection timed out after 2001 milliseconds
+other_api_rc=28
+own_proxy:
+proxy-ok:22222222222222222222222222222222:/run2
+own_api:
+{"allowed":true,"ok":true,"run":"22222222222222222222222222222222"}
+
+----- END RUN OUTPUTS -----
+CHECK PASS N1-userns-pidns-mountns — exit=0 uid_map outer 20001->inner 0=true; ns lines present=true
+CHECK PASS N2-two-runs-distinct-ns — run1 ns=map[ipc:ipc:[4026532614] mnt:mnt:[4026532612] net:net:[4026532554] pid:pid:[4026532615] user:user:[4026532611] uts:uts:[4026532613]] run2 ns=map[ipc:ipc:[4026532619] mnt:mnt:[4026532617] net:net:[4026532554] pid:pid:[4026532620] user:user:[4026532616] uts:uts:[4026532618]] (net shared=true)
+CHECK PASS N3-hostname-uts — run1 hostname set=true host="e0287337c18f"
+CHECK PASS F1-rootfs-private-host-hidden — /app hidden=true broker hidden=true
+CHECK PASS F2-raw-tool-dirs-hidden — tmpfs-hid raw dirs=true
+CHECK PASS F3-pidns-private-proc — pid1 is own bash /tmp/cmd.sh; outer pids hidden=true
+CHECK PASS A1-apparmor-profile-active — profile=artex-p11-proto (enforce) present=true
+CHECK PASS C1-no-new-privs-seccomp-caps — NoNewPrivs=1:true seccomp-filter=2:true caps0=true
+CHECK PASS C2-seccomp-blocks-dangerous-syscalls — 10/10 dangerous syscalls returned EPERM
+CHECK PASS P1-proxy-own-route — run1 own proxy=true run2 own proxy=true
+CHECK PASS P2-tool-api-proxy — run1 api=true run2 api=true
+CHECK PASS P3-network-negative-bypasses — run1 negative bypasses failed as expected (8/8 good), blockedHits=0
+CHECK PASS P4-cross-run-proxy-api-blocked — run2->run1 proxy blocked=true api blocked=true
+CHECK PASS P5-run-secret-not-in-env-argv-output — tokens absent from child env/environ/cmdline/output
+CHECK PASS T1-legit-tools-in-rootfs — bash/python/curl/node/wrapper executed=true
+CHECK PASS R1-timeout-kills-setsid-doublefork — timedOut=true duration=1.605s remainingUIDProcs=0 sentinelHits=0
+CHECK PASS R2-post-run-kill-and-cleanup — exit=0 remainingUIDProcs=0 sentinelHits=0
+----- RUN5 OUTPUT -----
+nofile=64 fsize=1024 nproc=16
+forks_ok 14 fork_fail 1
+BIG_WRITE_ERR OSError
+big_rc=0
+-rw-rw---- 1 root root 1048576 Dec 26 17:25 /workspace/big.bin
+
+CHECK PASS R3-rlimits-nproc-fsize-nofile — ulimits set=true nproc-limit-hit=true fsize-limit-hit=true
+----- RUN6 BROWSER OUTPUT -----
+(node:6) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.
+(Use `node --trace-warnings ...` to show where the warning was created)
+BROWSER_RESULT 200 proxy-ok:66666666666666666666666666666666:/browser
+
+CHECK PASS B1-chromium-playwright-via-proxy — exit=0 browserHits=1 ok=true
+----- RUN7 MCP OUTPUT -----
+{"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": "2024-11-05", "capabilities": {}, "serverInfo": {"name": "p11-proto-mcp", "version": "0.0.1"}}}
+{"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": "proxy-ok:77777777777777777777777777777777:/mcp"}]}}
+
+CHECK PASS M1-mcp-stdio-through-proxy — exit=0 mcpHits=1 ok=true
+CHECK PASS S4-workspace-other-uid-denied — other outer UID read run1 0700 workspace rc=1 out="cat: /tmp/p11-proto-test/workspaces/11111111111111111111111111111111/shared.txt: Permission denied"
+CHECK PASS S5-grant-consumed-revoked-cleanup — grantsRemoved=true activeProxyTokens=0 activeAPITokens=0 revoked=true oldPortClosed=true revokedRejected=true
+CHECK PASS L1-iptables-and-rundir-clean — staleIptablesDport=false runDirResidue=false
+CHECK PASS L2-no-process-residue — processes with proto outer UIDs remaining=0
+SUMMARY total=27 passed=27 failed=0
+SUMMARY blockedListenerHits=0 egressInvalidAuth=1 egressTotalHits=5 apiHits=2
+
+=== Done ===

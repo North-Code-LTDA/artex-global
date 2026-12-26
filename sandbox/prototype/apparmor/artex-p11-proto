@@ -1,0 +1,22 @@
+#include <tunables/global>
+
+# Temporary AppArmor profile for the P11 Option A prototype only.
+# Rationale: Docker's docker-default profile blocks mount(2) even inside an
+# unprivileged user namespace on this host, while kernel.apparmor_restrict_
+# unprivileged_userns=1 requires a profile with the userns permission for
+# non-root user namespace creation. P11 full must ship/load an equivalent
+# reviewed profile (or change the host policy) before production.
+profile artex-p11-proto flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  capability,
+  network,
+  mount,
+  umount,
+  pivot_root,
+  userns,
+  signal,
+  unix,
+  file,
+  deny /proc/sysrq-trigger rwklmx,
+  deny /sys/firmware/** rwlkm,
+}
