@@ -9,10 +9,10 @@
   alvos reais/AUVP. `/opt/artex` só foi acessado no deploy/smoke final.
 - Imagem final limpa: `ghcr.io/north-code-ltda/artex-global:sha-65b2621dfa58`,
   construída por `./scripts/deploy-prod.sh build --tag sha-65b2621dfa58` a partir de HEAD
-  limpo (`vcs.revision=65b2621dfa58...`, `vcs.modified=false`,
-  `-X main.version=sha-65b2621dfa58`), `/app/artex` na imagem = `dist/amd64/artex` do host.
-  O código de produção é idêntico ao revisado/aprovado em `04c4b76`; os dois commits
-  seguintes ajustaram somente testes de servidor.
+  limpo (`vcs.revision=2b000b38344f...`, commit de docs/testes; `vcs.modified=false`,
+  `-X main.version=sha-65b2621dfa58`), `/app/artex` na imagem = `dist/amd64/artex` do host
+  (sha256 `287f4f5a85f3...`). O código de produção é idêntico ao revisado/aprovado em
+  `04c4b76`; os commits seguintes ajustaram somente testes de servidor e documentação.
   A imagem inicial de rascunho `sha-p41test` era de árvore suja/commit antigo e **não**
   deve ser usada; foi substituída pela imagem final limpa em todas as validações finais.
 
@@ -109,6 +109,12 @@
   remoção. Após isso: `TestSchedulerDefersReporterUntilVerified` 3x PASS e suíte completa
   `go test ./server -count=1` **ok 243.9s** em DB fresco (`p41v6_server`). Sem alteração
   em binário de produção (imagem final `sha-65b2621dfa58`).
+- **QA delta final test-only/docs (`65b2621` + docs `2b000b3`) — PASS**;
+  **Reviewer delta — APPROVE**. QA confirmou diff só em testes/docs, `go build/vet`,
+  `agent/sandbox/egress`, focados P5/scheduler `-count=2` em DB fresco (`ok 13.27s`) e
+  smoke real do `sandbox-runner` da imagem `sha-65b2621dfa58` (UID 20000, cmdline
+  `cmd.sh`, sem ACCEPT residual, tmpfs oculto, grant stale removido). Reviewer confirmou
+  que não há alteração de produção nem mascaramento de bug.
 
 ## Resultados finais das suítes (commits finais; DBs frescos)
 - `CGO_ENABLED=0 go build ./... && go vet ./...` OK.
@@ -121,8 +127,9 @@
 - `python3 scripts/toolchain/test_artex_bounty_tool.py` → **14/14 OK**.
 - Integração real do sidecar (caps exatas do compose, imagem final userland/test binary
   HEAD): **PASS 28.3–29.0s** (execuções repetidas ao longo das rodadas).
-- Imagem final `sha-65b2621dfa58`: `/app/artex` sha256 = host; `vcs.revision=65b2621dfa58`,
-  `vcs.modified=false`, `-X main.version=sha-65b2621dfa58`; wrapper hash igual ao HEAD;
+- Imagem final `sha-65b2621dfa58`: `/app/artex` sha256 = host (`287f4f5a85f3...`);
+  `vcs.revision=2b000b38344f` (commit de docs/testes sobre `65b2621`), `vcs.modified=false`,
+  `-X main.version=sha-65b2621dfa58`; wrapper hash igual ao HEAD;
   14633 YAML em `/opt/nuclei-templates`; `iptables`/`ip6tables`; tmpfs ocultando bins;
   `sandbox-runner` real executa com UID não-root, `cmd.sh` sem comando no argv, HOME/TMPDIR
   privados, socket 600/grants 700, cadeia iptables sem ACCEPT residual.
@@ -154,5 +161,16 @@
   (iptables IPv6 best-effort).
 - P5 residuais permanecem registrados no `LOTE_PROGRAM` (não tocados neste bloco).
 
-## Deploy incremental
-- Ver `SUMMARY.md` e `LOTE_PROGRAM.md` (tag, backup, rollback, smoke e pós-deploy).
+## Deploy incremental (2026-12-26)
+- `./scripts/deploy-prod.sh deploy sha-65b2621dfa58`: backup em
+  `/opt/artex/backups/20261226T030914Z` (dump, data/skills tar, compose/override,
+  `.env` 600, `previous-image.txt=sha-07313e57c30e`, `SHA256SUMS`); `artex` recriado e
+  `sandbox` criado na rede interna `artex_sandbox_net`; `postgres` preservado (sem
+  recreate, `artex_pgdata` intacto).
+- Smoke: `/api/health` = `sha-65b2621dfa58`, `/` 200, rotas protegidas sem auth 401,
+  `artex-sandbox-1` running com caps exatas/`pids_limit=512`/tmpfs `noexec`/somente rede
+  interna, sockets `runner.sock`/`egress-proxy.sock` 600 root, `data/tasks`/`sessions`
+  711 root, logs sem panic/fatal/init failed, `agent_prompts=12`, `campaign_enabled=true`,
+  `findings=0` (nenhuma campanha real). Rollback documentado:
+  `./scripts/deploy-prod.sh rollback /opt/artex/backups/20261226T030914Z`.
+- Detalhes completos em `SUMMARY.md` e `LOTE_PROGRAM.md`.

@@ -70,3 +70,10 @@
   de remoção para workers residuais. Suíte completa do `server` passou (`ok 243.9s`,
   DB fresco `p41v6_server`). Imagem final de produção: `sha-65b2621dfa58` (binário igual
   ao de `04c4b76` exceto a string de versão).
+
+## Fechamento
+- QA delta final (`65b2621`/docs `2b000b3`) **PASS**; deploy incremental em
+  `/opt/artex` em 2026-12-26 com imagem `sha-65b2621dfa58`, backup
+  `/opt/artex/backups/20261226T030914Z`, smoke verde (health, `/`, 401 sem auth,
+  `artex-sandbox-1` na rede interna com caps exatas/tmpfs/sockets 600, postgres e
+  `artex_pgdata` preservados, logs limpos). Nenhuma campanha real iniciada.

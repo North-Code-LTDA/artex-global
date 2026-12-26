@@ -293,3 +293,55 @@
   mínima em trocas muito rápidas de plataforma.
 - **Próximo passo:** Lote 3 (P6 — ponte OpenCode/export-import/benchmark e P7 — camada red
   team) somente quando autorizado; nenhuma campanha real foi iniciada.
+
+## Estado atual (2026-12-26 — P4.1/P1.3 em produção; gates técnicos de egresso/tokens atendidos)
+- **Produção `/opt/artex`:** imagem ativa
+  `ghcr.io/north-code-ltda/artex-global:sha-65b2621dfa58` (anterior
+  `sha-07313e57c30e`), backup `/opt/artex/backups/20261226T030914Z`, rollback
+  `./scripts/deploy-prod.sh rollback /opt/artex/backups/20261226T030914Z`.
+  Containers: `artex-artex-1` e `artex-sandbox-1` (nova rede `artex_sandbox_net`
+  `internal=true`; `artex` também em `artex_default`); `artex-postgres-1` preservado
+  (healthy, sem recreate; `artex_pgdata` intacto). Sidecar com `cap_drop=ALL`, caps
+  `CHOWN/DAC_OVERRIDE/FOWNER/KILL/NET_ADMIN/SETGID/SETUID`, `no-new-privileges`,
+  `pids_limit=512`, tmpfs `noexec,nosuid,nodev` em `/opt/artex-tools/bin` e
+  `/opt/sqlmap`, mounts só `run/sandbox` + `data/tasks` + `data/sessions` (+ volume
+  anônimo `/app/data` vazio). Sockets `run/sandbox/{runner,egress-proxy}.sock` 600 root;
+  `run/sandbox`/`grants` 700; `data/tasks`/`data/sessions` 711 root no boot (filhos 0700).
+  `/api/health` = `sha-65b2621dfa58`; `/` 200; rotas protegidas sem auth 401; logs limpos;
+  `agent_prompts=12`; `campaign_enabled=true`; `findings=0`; `ARTEX_SELFUPDATE_DISABLED=1`.
+- **P4.1/P1.3 entregue (fecha os gates técnicos obrigatórios do Lote 2):** sidecar
+  isolado/proxy-only com iptables por UID; broker de tokens por run (grant 0600 one-shot,
+  TTL, revogação/ForgetTask), tokens fora de env/BashEnv/prompt/transcript; wrapper
+  Python via API exec server-side (argv fixo, env mínimo, scrub, proxy efêmero), validação
+  estrita de host RFC1123/IP/FQDN, templates nuclei v10.5.4 pinados (14633 YAML), scanner
+  de binários revisado, ffuf URL malformada sem traceback; file tools `Read/Write/Edit/LS`
+  confinados via `os.Root` no anchor task/sessão, limite 8 MiB e FIFO/não-regular sem
+  bloquear; uploads/workspace 0700/0600 + `O_NOFOLLOW`; MCP/browser/Playwright/
+  `web_search`/`shell_*` hard-blocked em bounty; `TestConnection` só Sleep; deploy com
+  sync de compose, smoke de sockets/container/logs e rollback com sandbox.
+- **Validação:** QA independente r1 FAIL → r2 PASS → correções (`5e8affe`, `7330c24`,
+  `252e4e7`, `04c4b76`) → QA final PASS + delta test-only (`cf2b2c3`, `65b2621`, docs
+  `2b000b3`) PASS; reviewer r1–r4 REQUEST_CHANGES → r5 APPROVE + delta APPROVE; suítes
+  finais (`server` ok 243.9s em DB fresco, `db` 169.0s, `evidence` 31.9s, `agent` 25.3s,
+  demais pacotes ok, Python 14/14, integração real do sidecar PASS, frontend 32 testes/6
+  locales/32 rotas); evidências em `docs/tasks/p4-1-hardening-egresso/{SUMMARY,
+  TEST_REPORT,REVIEW}.md`. Imagem `sha-65b2621dfa58` construída de HEAD limpo
+  `2b000b38344f` (docs-only sobre o código `65b2621`/`04c4b76`), `vcs.modified=false`,
+  `vcs.revision=2b000b38344f`, `-X main.version=sha-65b2621dfa58`.
+- **Residuais aceitos P4.1/P1.3:** file tools confinados por task/sessão (não por intent),
+  `WalkDir` com TOCTOU teórico em descendentes, `workspaceAnchor` dependente do layout
+  `tasks/sessions`, sidecar compartilha kernel/PID (`/proc` de filhos do agente visível a
+  outras tarefas sem tokens do broker), `/tmp` compartilhado com umask 0007, sem
+  `mem_limit`/`cpus`, pools UID/GID em memória, `dnsx` server-side com escopo/allowlist/
+  rate fixo sem contabilização por consulta, IPv6 best-effort, modos legado/admin test
+  locais por design, scanner como defesa em profundidade. P5 residuais mantidos
+  (bundles sem GC, auto-bind `LIMIT 2000`, identificador de conta de teste em metadado,
+  redaction regex, telas secundárias pt-BR parciais, `{{.DraftNotice}}` deprecated,
+  `ReportTab` corrida visual mínima).
+- **Gate de campanha real:** nenhuma campanha/tarefa real contra alvos AUVP/terceiros
+  foi iniciada; escopo/autorização formais em `/srv/work/bugbounty/<programa>/<campanha>/`
+  e aprovação humana continuam obrigatórios; MCP/browser/Playwright/`web_search` seguem
+  desabilitados em bounty até roteamento proxy pinado testado.
+- **Próximo passo:** Lote 3 — **P6** (ponte/API/MCP/CLI, avaliação/feedback, config-as-code
+  e pt-BR restante) e depois **P7** (camada red team); programação/estado em
+  `docs/tasks/LOTE_PROGRAM.md`.
