@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const MESSAGES_DIR = path.resolve(process.cwd(), "messages");
-const LOCALES = ["ko", "en", "zh", "es", "ja"] as const;
+const LOCALES = ["ko", "en", "zh", "es", "ja", "pt-BR"] as const;
 
 function readKeys(locale: string): Set<string> {
   const tree = JSON.parse(readFileSync(path.join(MESSAGES_DIR, `${locale}.json`), "utf8")) as unknown;

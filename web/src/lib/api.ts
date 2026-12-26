@@ -12,6 +12,7 @@ import type {
   Agent,
   AgentDetail,
   AgentTrigger,
+  AggregateReportResponse,
   ArchiveBatchItem,
   Asset,
   AssetInterceptRule,
@@ -19,6 +20,7 @@ import type {
   Audit,
   BatchCategoryItem,
   BatchControlItem,
+  CampaignSubmission,
   ChatAttachment,
   CommandRecord,
   Company,
@@ -32,7 +34,10 @@ import type {
   DeleteTaskOptions,
   DeleteTaskResult,
   Edge,
+  EvidenceAttachment,
   EvidenceBodyPreview,
+  EvidenceBundleSummary,
+  EvidencePreview,
   ExplorationNodePage,
   ExplorationNodeQuery,
   Finding,
@@ -40,6 +45,7 @@ import type {
   FindingDeepenResponse,
   FindingGroupsPage,
   FindingQuery,
+  FindingReportResponse,
   FindingRetest,
   FindingStats,
   FindingStatus,
@@ -71,6 +77,7 @@ import type {
   NotificationMeta,
   PromptVar,
   PromptVersion,
+  ReportTemplateView,
   SessionTokenUsage,
   Settings,
   Severity,
@@ -79,6 +86,7 @@ import type {
   SSProject,
   SSTask,
   Stats,
+  SubmissionAudit,
   Task,
   TaskArchive,
   TaskArchivePage,
@@ -121,6 +129,41 @@ export class ApiError extends Error {
 function getToken(): string | null {
   if (typeof window === "undefined") return null;
   return localStorage.getItem("artex_token");
+}
+
+async function downloadAuthFile(path: string, fallbackName: string) {
+  const token = getToken();
+  const r = await fetch(`/api${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({ error: "download failed" }));
+    throw new Error(body.error ?? `download: ${r.status}`);
+  }
+  const blob = await r.blob();
+  const disp = r.headers.get("Content-Disposition") ?? "";
+  const m = disp.match(/filename="?([^";]+)"?/);
+  const filename = m?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export function downloadTextFile(filename: string, text: string, contentType = "text/markdown;charset=utf-8") {
+  const blob = new Blob([text], { type: contentType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
 }
 
 export async function http<T>(path: string, init?: RequestInit): Promise<T> {
@@ -1489,4 +1532,101 @@ export const api = {
     patch<{ ok: boolean; id: number; status: string }>(`/tasks/${encodeURIComponent(taskId)}/recon/queue/${itemId}`, {
       status,
     }),
+  // ---- P5: report templates, finding/aggregate reports, evidence bundles, attachments, audit ----
+  reportTemplates: () =>
+    get<{ templates: ReportTemplateView[]; allowed_placeholders: string[]; language: string }>("/report/templates"),
+  setReportTemplate: (platform: string, body: string) =>
+    put<ReportTemplateView>(`/report/templates/${encodeURIComponent(platform)}`, { body }),
+  resetReportTemplate: (platform: string) =>
+    del<ReportTemplateView>(`/report/templates/${encodeURIComponent(platform)}`),
+  findingReport: (
+    findingId: string | number,
+    params?: { platform?: string; video_url?: string; impact?: string; conclusion?: string },
+  ) => {
+    const q = new URLSearchParams();
+    if (params?.platform) q.set("platform", params.platform);
+    if (params?.video_url) q.set("video_url", params.video_url);
+    if (params?.impact) q.set("impact", params.impact);
+    if (params?.conclusion) q.set("conclusion", params.conclusion);
+    const suffix = q.toString() ? `?${q.toString()}` : "";
+    return get<FindingReportResponse>(`/findings/${findingId}/report${suffix}`);
+  },
+  downloadFindingReport: (findingId: string | number, platform: string) =>
+    downloadAuthFile(
+      `/findings/${findingId}/report?platform=${encodeURIComponent(platform)}&format=md`,
+      `finding-${findingId}-${platform}.md`,
+    ),
+  taskReport: (taskId: string | number, platform = "generic") =>
+    get<AggregateReportResponse>(`/tasks/${taskId}/report?platform=${encodeURIComponent(platform)}`),
+  downloadTaskReport: (taskId: string | number, platform = "generic") =>
+    downloadAuthFile(
+      `/tasks/${taskId}/report?platform=${encodeURIComponent(platform)}&format=md`,
+      `task-${taskId}-${platform}.md`,
+    ),
+  campaignReport: (campaignId: number, platform = "generic") =>
+    get<AggregateReportResponse>(`/campaigns/${campaignId}/report?platform=${encodeURIComponent(platform)}`),
+  downloadCampaignReport: (campaignId: number, platform = "generic") =>
+    downloadAuthFile(
+      `/campaigns/${campaignId}/report?platform=${encodeURIComponent(platform)}&format=md`,
+      `campaign-${campaignId}-${platform}.md`,
+    ),
+  findingEvidencePreview: (
+    findingId: string | number,
+    params?: { platform?: string; video_url?: string; impact?: string; conclusion?: string },
+  ) => {
+    const q = new URLSearchParams();
+    if (params?.platform) q.set("platform", params.platform);
+    if (params?.video_url) q.set("video_url", params.video_url);
+    if (params?.impact) q.set("impact", params.impact);
+    if (params?.conclusion) q.set("conclusion", params.conclusion);
+    const suffix = q.toString() ? `?${q.toString()}` : "";
+    return get<EvidencePreview>(`/findings/${findingId}/evidence/preview${suffix}`);
+  },
+  createEvidenceBundle: (
+    findingId: string | number,
+    body: { platform?: string; video_url?: string; impact?: string; conclusion?: string; confirm_redaction: boolean },
+  ) => post<{ bundle: EvidenceBundleSummary }>(`/findings/${findingId}/evidence/bundles`, body).then((r) => r.bundle),
+  findingEvidenceBundles: (findingId: string | number) =>
+    get<{ bundles: EvidenceBundleSummary[]; total: number }>(`/findings/${findingId}/evidence/bundles`).then((r) =>
+      arr(r.bundles),
+    ),
+  downloadEvidenceBundle: (findingId: string | number, version: number) =>
+    downloadAuthFile(
+      `/findings/${findingId}/evidence/bundles/${version}/download`,
+      `finding-${findingId}-v${version}.zip`,
+    ),
+  autoBindFindingTraffic: (findingId: string | number) =>
+    post<{ ok: boolean; added: number }>(`/findings/${findingId}/traffic/auto-bind`, {}),
+  findingAttachments: (findingId: string | number) =>
+    get<{ attachments: EvidenceAttachment[]; total: number }>(`/findings/${findingId}/attachments`).then((r) =>
+      arr(r.attachments),
+    ),
+  uploadFindingAttachment: async (findingId: string | number, file: File, note: string) => {
+    const token = getToken();
+    const form = new FormData();
+    form.append("file", file);
+    if (note.trim()) form.append("note", note.trim());
+    const r = await fetch(`/api/findings/${findingId}/attachments`, {
+      method: "POST",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: form,
+    });
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({ error: "upload failed" }));
+      throw new Error(body.error ?? `upload: ${r.status}`);
+    }
+    return (await r.json()) as EvidenceAttachment;
+  },
+  deleteFindingAttachment: (findingId: string | number, attachmentId: number) =>
+    del<{ ok: boolean }>(`/findings/${findingId}/attachments/${attachmentId}`),
+  findingSubmissionAudit: (findingId: string | number) =>
+    get<{ audit: SubmissionAudit[]; total: number }>(`/findings/${findingId}/submissions/audit`).then((r) =>
+      arr(r.audit),
+    ),
+  submissionAudit: (submissionId: number) =>
+    get<{ audit: SubmissionAudit[]; total: number }>(`/submissions/${submissionId}/audit`).then((r) => arr(r.audit)),
+  campaignSubmissions: (campaignId: number) =>
+    get<{ submissions: CampaignSubmission[]; total: number }>(`/campaigns/${campaignId}/submissions`).then((r) =>
+      arr(r.submissions),
+    ),
 };

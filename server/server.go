@@ -74,7 +74,7 @@ const (
 	errNotifyDigestRange   = "요약 주기는 1~1440분 사이여야 합니다"
 
 	// 사용자 대면 출력 언어 설정 (putSettings)
-	errOutputLanguageInvalid = "지원하지 않는 언어입니다(en·ko·zh·es·ja 중 하나여야 합니다)"
+	errOutputLanguageInvalid = "지원하지 않는 언어입니다(en·ko·zh·es·ja·pt-BR 중 하나여야 합니다)"
 
 	// 메인 에이전트 대화·세션 (newMainSession / chat)
 	errTaskDeletingNewSession = "작업을 삭제하는 중이라 새 세션을 만들 수 없습니다"
@@ -1002,6 +1002,24 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/findings/{id}/export/download", s.downloadFindingExport)
 	mux.HandleFunc("POST /api/campaigns/{id}/export", s.exportCampaignBundle)
 	mux.HandleFunc("GET /api/campaigns/{id}/export/download", s.downloadCampaignExport)
+	// P5: report templates/reports, evidence bundles/attachments and submission audit (JWT + campaign flag).
+	mux.HandleFunc("GET /api/report/templates", s.listReportTemplates)
+	mux.HandleFunc("PUT /api/report/templates/{platform}", s.updateReportTemplate)
+	mux.HandleFunc("DELETE /api/report/templates/{platform}", s.deleteReportTemplate)
+	mux.HandleFunc("GET /api/findings/{id}/report", s.getFindingReport)
+	mux.HandleFunc("GET /api/tasks/{id}/report", s.getTaskReport)
+	mux.HandleFunc("GET /api/campaigns/{id}/report", s.getCampaignReport)
+	mux.HandleFunc("GET /api/findings/{id}/evidence/preview", s.previewFindingEvidence)
+	mux.HandleFunc("GET /api/findings/{id}/evidence/bundles", s.listFindingEvidenceBundles)
+	mux.HandleFunc("POST /api/findings/{id}/evidence/bundles", s.createFindingEvidenceBundle)
+	mux.HandleFunc("GET /api/findings/{id}/evidence/bundles/{version}/download", s.downloadFindingEvidenceBundle)
+	mux.HandleFunc("POST /api/findings/{id}/traffic/auto-bind", s.autoBindFindingTraffic)
+	mux.HandleFunc("GET /api/findings/{id}/attachments", s.listFindingAttachments)
+	mux.HandleFunc("POST /api/findings/{id}/attachments", s.uploadFindingAttachment)
+	mux.HandleFunc("DELETE /api/findings/{id}/attachments/{attachment_id}", s.deleteFindingAttachment)
+	mux.HandleFunc("GET /api/campaigns/{id}/submissions", s.listCampaignSubmissions)
+	mux.HandleFunc("GET /api/findings/{id}/submissions/audit", s.listFindingSubmissionAudit)
+	mux.HandleFunc("GET /api/submissions/{id}/audit", s.listSubmissionAudit)
 	// P4B recon ingestion (gated by campaign_enabled + recon_ingest_enabled).
 	mux.HandleFunc("POST /api/tasks/{id}/recon/import", s.reconImport)
 	mux.HandleFunc("GET /api/tasks/{id}/recon/queue", s.reconQueue)
@@ -3706,7 +3724,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		NotifyEnabled    *bool   `json:"notify_enabled"`
 		NotifyBaseURL    *string `json:"notify_public_base_url"`
 		NotifyDigestMins *int    `json:"notify_digest_interval_min"`
-		// 사용자 대면 출력 언어(en/ko/zh/es/ja). 에이전트 훅이 매 턴 읽으므로 즉시 적용되고
+		// 사용자 대면 출력 언어(en/ko/zh/es/ja/pt-BR). 에이전트 훅이 매 턴 읽으므로 즉시 적용되고
 		// 에이전트를 다시 생성할 필요가 없다. null=변경 안 함.
 		OutputLanguage *string `json:"output_language"`
 		// Feature flag gating campaign/program/policy endpoints and UI (default false).
@@ -3823,7 +3841,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.OutputLanguage != nil {
-		// 지원 언어("en"/"ko"/"zh"/"es")만 받는다. 에이전트 훅이 매 턴 읽으므로 즉시
+		// 지원 언어("en"/"ko"/"zh"/"es"/"ja"/"pt-BR")만 받는다. 에이전트 훅이 매 턴 읽으므로 즉시
 		// 적용되고 에이전트를 다시 생성할 필요가 없다.
 		lang := config.NormalizeLanguage(*req.OutputLanguage)
 		if lang == "" {

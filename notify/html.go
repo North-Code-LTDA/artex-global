@@ -42,8 +42,9 @@ func htmlBody(m Message, maxRunes int) string {
 	} else if len(m.Items) > 0 {
 		b.WriteString(htmlItem(m.Items[0], true))
 	}
+	ts := texts()
 	if m.HomeURL != "" {
-		fmt.Fprintf(&b, `<p style="margin:16px 0 0;"><a href="%s" style="color:#1677ff;">플랫폼에서 전체 보기</a></p>`, htmlEscapeAttr(m.HomeURL))
+		fmt.Fprintf(&b, `<p style="margin:16px 0 0;"><a href="%s" style="color:#1677ff;">%s</a></p>`, htmlEscapeAttr(m.HomeURL), htmlEscape(ts.HomeLink))
 	}
 	b.WriteString(`</div>`)
 	return TruncateHTML(b.String(), maxRunes)
@@ -52,10 +53,11 @@ func htmlBody(m Message, maxRunes int) string {
 // htmlBatchIntro 渲染汇总邮件开头：条数与级别分布。
 func htmlBatchIntro(m Message) string {
 	var b strings.Builder
+	ts := texts()
 	if m.WindowMinutes > 0 {
-		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">최근 %d분간 신규 취약점 %d건</h2>`, m.WindowMinutes, len(m.Items))
+		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">%s</h2>`, htmlEscape(fmt.Sprintf(ts.BatchWindowFmt, m.WindowMinutes, len(m.Items))))
 	} else {
-		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">신규 취약점 %d건</h2>`, len(m.Items))
+		fmt.Fprintf(&b, `<h2 style="font-size:16px;margin:0 0 4px;">%s</h2>`, htmlEscape(fmt.Sprintf(ts.BatchNewFmt, len(m.Items))))
 	}
 	counts := map[string]int{}
 	for _, it := range m.Items {
@@ -102,21 +104,22 @@ func htmlItem(it Item, full bool) string {
 		return b.String()
 	}
 
+	ts := texts()
 	if it.IsStatusChange() {
-		fmt.Fprintf(&b, `<div><b>상태 변경</b>: %s → %s</div>`,
+		fmt.Fprintf(&b, `<div><b>%s</b>: %s → %s</div>`, htmlEscape(ts.StatusChange),
 			htmlEscape(StatusLabel(it.FromStatus)), htmlEscape(StatusLabel(it.ToStatus)))
 	}
 	if it.VulnClass != "" && it.VulnClass != it.Title() {
-		fmt.Fprintf(&b, `<div><b>유형</b>: %s</div>`, htmlEscape(it.VulnClass))
+		fmt.Fprintf(&b, `<div><b>%s</b>: %s</div>`, htmlEscape(ts.TypeLabel), htmlEscape(it.VulnClass))
 	}
 	if a := assetLine(it.Assets, maxAssetsShown); a != "" {
-		fmt.Fprintf(&b, `<div><b>자산</b>: %s</div>`, htmlEscape(a))
+		fmt.Fprintf(&b, `<div><b>%s</b>: %s</div>`, htmlEscape(ts.AssetLabel), htmlEscape(a))
 	}
 	if s := OneLine(it.Summary, maxSummaryRunes); s != "" {
-		fmt.Fprintf(&b, `<div><b>개요</b>: %s</div>`, htmlEscape(s))
+		fmt.Fprintf(&b, `<div><b>%s</b>: %s</div>`, htmlEscape(ts.SummaryLabel), htmlEscape(s))
 	}
 	if it.DetailURL != "" {
-		fmt.Fprintf(&b, `<div style="margin-top:6px;"><a href="%s" style="color:#1677ff;">상세 보기</a></div>`, htmlEscapeAttr(it.DetailURL))
+		fmt.Fprintf(&b, `<div style="margin-top:6px;"><a href="%s" style="color:#1677ff;">%s</a></div>`, htmlEscapeAttr(it.DetailURL), htmlEscape(ts.DetailLink))
 	}
 	b.WriteString(`</div>`)
 	return b.String()

@@ -1787,3 +1787,53 @@ CREATE TABLE IF NOT EXISTS recon_import_items (
 );
 CREATE INDEX IF NOT EXISTS idx_recon_import_items_import ON recon_import_items(import_id, id);
 CREATE INDEX IF NOT EXISTS idx_recon_import_items_status ON recon_import_items(import_id, status);
+
+-- =====================================================================
+-- P5 — Evidence bundles, attachments, report/submission audit (additive)
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS finding_attachments (
+    id            BIGSERIAL PRIMARY KEY,
+    finding_id    BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    filename      TEXT NOT NULL DEFAULT '',
+    content_type  TEXT NOT NULL DEFAULT '',
+    size_bytes    BIGINT NOT NULL DEFAULT 0 CHECK (size_bytes >= 0),
+    sha256        TEXT NOT NULL DEFAULT '',
+    note          TEXT NOT NULL DEFAULT '',
+    data          BYTEA NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_finding_attachments_finding ON finding_attachments(finding_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS finding_evidence_bundles (
+    id                  BIGSERIAL PRIMARY KEY,
+    finding_id          BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    version             INTEGER NOT NULL CHECK (version > 0),
+    platform            TEXT NOT NULL DEFAULT 'generic',
+    language            TEXT NOT NULL DEFAULT '',
+    final               BOOLEAN NOT NULL DEFAULT false,
+    redacted            BOOLEAN NOT NULL DEFAULT true,
+    redaction_reviewed  BOOLEAN NOT NULL DEFAULT false,
+    manifest            JSONB NOT NULL DEFAULT '{}'::jsonb,
+    bundle_sha256       TEXT NOT NULL DEFAULT '',
+    bundle_size         BIGINT NOT NULL DEFAULT 0 CHECK (bundle_size >= 0),
+    report_sha256       TEXT NOT NULL DEFAULT '',
+    bundle_path         TEXT NOT NULL DEFAULT '',
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE(finding_id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_finding_evidence_bundles_finding ON finding_evidence_bundles(finding_id, version DESC);
+
+CREATE TABLE IF NOT EXISTS submission_audit (
+    id             BIGSERIAL PRIMARY KEY,
+    submission_id  BIGINT REFERENCES submissions(id) ON DELETE SET NULL,
+    finding_id     BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    platform       TEXT NOT NULL DEFAULT '',
+    action         TEXT NOT NULL DEFAULT '',
+    from_status    TEXT NOT NULL DEFAULT '',
+    to_status      TEXT NOT NULL DEFAULT '',
+    changes        JSONB NOT NULL DEFAULT '{}'::jsonb,
+    actor          TEXT NOT NULL DEFAULT 'manual',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_submission_audit_finding ON submission_audit(finding_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_submission_audit_submission ON submission_audit(submission_id, id DESC);

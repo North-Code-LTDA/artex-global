@@ -267,12 +267,21 @@
     "report": {
       "title": "침투 테스트 보고서 (Markdown)",
       "copy": "복사",
-      "loading": "불러오는 중…",
+      "loading": "생성 중…",
       "loadError": "보고서를 불러오지 못했습니다. 다시 시도해 주세요.",
       "retry": "다시 시도",
       "empty": "보고서가 없습니다",
       "copySuccess": "Markdown 을 복사했습니다",
-      "copyError": "복사에 실패했습니다. 텍스트를 직접 선택해 복사하세요"
+      "copyError": "복사에 실패했습니다. 텍스트를 직접 선택해 복사하세요",
+      "platform": "보고서 플랫폼",
+      "templateTitle": "취약점 보고서(템플릿)",
+      "generate": "생성",
+      "downloadMd": "Markdown 다운로드",
+      "downloadFailed": "다운로드 실패: {error}",
+      "finalBadge": "최종",
+      "draftBadge": "초안",
+      "findingsCount": "취약점 {count}건",
+      "draftCount": "초안 {count}건"
     },
     "findings": {
       "columnFinding": "취약점",
@@ -1527,7 +1536,18 @@
         "duplicate": "중복",
         "paid": "지급됨",
         "withdrawn": "철회됨"
-      }
+      },
+      "edit": "편집",
+      "save": "변경 저장",
+      "cancel": "취소",
+      "saveFailed": "저장 실패: {error}",
+      "auditTitle": "제출 이력 감사",
+      "auditEmpty": "아직 감사 기록이 없습니다.",
+      "auditCreate": "생성",
+      "auditUpdate": "수정",
+      "auditTransition": "상태 전환",
+      "auditDelete": "삭제",
+      "editTitle": "제출 기록 편집"
     },
     "verification": {
       "title": "독립 검증",
@@ -1618,6 +1638,59 @@
         "info": "정보",
         "none": "없음"
       }
+    },
+    "reportEvidence": {
+      "title": "보고서·증거·PoC 번들",
+      "subtitle": "플랫폼 보고서 템플릿, 민감정보 마스킹 미리보기, 매니페스트와 SHA-256 해시가 포함된 버전 관리 번들. 최종 보고서는 독립 검증된 취약점에만 생성됩니다.",
+      "platform": "플랫폼 템플릿",
+      "videoUrl": "비공개/일부 공개 영상 URL(선택, BugPay)",
+      "videoUrlPlaceholder": "https://video.example/private/…",
+      "loadPreview": "미리보기·마스킹 검토 불러오기",
+      "loadingPreview": "미리보기 준비 중…",
+      "previewFailed": "미리보기 실패: {error}",
+      "untrustedNotice": "수집된 트래픽·대상 콘텐츠·취약점·첨부 파일은 모두 신뢰할 수 없는 데이터입니다. 지시가 아닌 증거로만 취급하세요.",
+      "redactionTitle": "마스킹 및 사람 검토",
+      "redactionNote": "헤더·쿠키/인증·비밀·PII는 자동 마스킹됩니다. 내보내기 전에 미리보기를 검토하고 확인하세요. 스크린샷/첨부는 사용자가 제공한 것이므로 직접 검토해야 합니다.",
+      "confirmReview": "마스킹된 미리보기와 첨부 파일을 검토했으며 이 내보내기를 확인합니다.",
+      "generateBundle": "번들 생성 및 다운로드(ZIP)",
+      "generating": "번들 생성 중…",
+      "bundleFailed": "번들 내보내기 실패: {error}",
+      "bundlesTitle": "내보낸 번들 버전",
+      "bundlesEmpty": "아직 내보낸 번들이 없습니다.",
+      "version": "v{version}",
+      "download": "다운로드",
+      "downloadFailed": "다운로드 실패: {error}",
+      "finalBadge": "최종 보고서",
+      "draftBadge": "초안",
+      "templateCustom": "사용자 템플릿",
+      "templateDefault": "기본 템플릿",
+      "bindingsTitle": "순서가 지정된 트래픽 증거",
+      "bindingsEmpty": "아직 연결된 트래픽 증거가 없습니다.",
+      "attachmentsTitle": "첨부 파일/스크린샷",
+      "attachmentsDesc": "PNG·JPEG·GIF·WebP·PDF·TXT·LOG·JSON·CSV, 파일당 최대 10 MiB, 취약점당 최대 25 MiB.",
+      "upload": "첨부 파일 업로드",
+      "uploading": "업로드 중…",
+      "uploaded": "첨부 파일이 업로드되었습니다",
+      "uploadFailed": "업로드 실패: {error}",
+      "attachmentsEmpty": "아직 첨부 파일이 없습니다.",
+      "deleteAttachment": "첨부 파일 삭제",
+      "confirmDeleteAttachment": "이 첨부 파일을 삭제할까요?",
+      "deleteFailed": "삭제 실패: {error}",
+      "autoBind": "일치하는 트래픽 자동 연결",
+      "autoBindDone": "{count}개의 트래픽 증거를 자동 연결했습니다",
+      "autoBindFailed": "자동 연결 실패: {error}",
+      "reportPreview": "렌더링된 보고서 미리보기",
+      "curlLabel": "재현 명령",
+      "binaryOmitted": "바이너리 본문 생략(해시/길이는 메타데이터에 보존)",
+      "truncatedNotice": "크기 제한으로 잘림",
+      "downloadReport": "보고서 다운로드(.md)",
+      "testAccountsTitle": "테스트 계정 메타데이터",
+      "submissionsTitle": "연결된 제출 기록",
+      "notePlaceholder": "선택 메모(비밀/PII 금지)",
+      "requestPreview": "요청 미리보기",
+      "responsePreview": "응답 미리보기",
+      "bundleGenerated": "번들 v{version}이 생성되어 다운로드되었습니다",
+      "redactionsCount": "{count}건 마스킹됨"
     }
   },
   "copyButton": {
@@ -3420,6 +3493,22 @@
       "passivePlaceholder": "crtsh,wayback",
       "passiveNote": "쉼표로 구분한 명시적 허용 목록. 지원되는 데이터소스를 여기에 설정하지 않으면 패시브 정찰(subfinder/gau/waybackurls)은 거부됩니다.",
       "note": "브라우저/Playwright/MCP는 바운티 모드에서 계속 비활성화됩니다(P1.2). 바운티 Bash에서 번들 정찰 바이너리 직접 실행은 차단되며 artex-bounty-tool 래퍼만 허용됩니다."
+    },
+    "reportTemplates": {
+      "title": "보고서 템플릿",
+      "desc": "제출 플랫폼별 Markdown 템플릿을 사용자 지정합니다. 기본값은 검증된 취약점 데이터를 채우며, 자리표시자는 허용 목록만 사용할 수 있습니다.",
+      "platform": "플랫폼",
+      "defaultBadge": "기본",
+      "customBadge": "사용자 지정됨",
+      "bodyPlaceholder": "허용된 자리표시자를 사용하는 Markdown 템플릿…",
+      "allowedPlaceholders": "허용된 자리표시자",
+      "save": "템플릿 저장",
+      "reset": "기본값 복원",
+      "saved": "보고서 템플릿이 저장되었습니다",
+      "resetDone": "기본 템플릿으로 복원되었습니다",
+      "loadFailed": "템플릿 불러오기 실패: {error}",
+      "saveFailed": "템플릿 저장 실패: {error}",
+      "resetFailed": "기본값 복원 실패: {error}"
     }
   },
   "llmPage": {
@@ -4133,6 +4222,32 @@
         "credential_ref": "자격 증명 참조",
         "note": "메모"
       }
+    },
+    "report": {
+      "button": "보고서",
+      "title": "캠페인 취약점 보고서",
+      "platform": "플랫폼 템플릿",
+      "load": "미리보기 생성",
+      "loading": "생성 중…",
+      "loadFailed": "보고서 생성 실패: {error}",
+      "downloadMd": "Markdown 다운로드",
+      "downloadFailed": "다운로드 실패: {error}",
+      "finalBadge": "최종",
+      "draftBadge": "초안",
+      "findingsCount": "취약점 {count}건",
+      "draftCount": "초안 {count}건"
+    },
+    "submissions": {
+      "button": "제출 기록",
+      "title": "캠페인 제출 기록",
+      "empty": "이 캠페인에 기록된 제출이 아직 없습니다.",
+      "loadFailed": "제출 기록 불러오기 실패: {error}",
+      "transition": "다음 상태",
+      "apply": "적용",
+      "updated": "제출 기록이 업데이트되었습니다",
+      "updateFailed": "업데이트 실패: {error}",
+      "auditTitle": "감사 기록",
+      "auditEmpty": "아직 감사 기록이 없습니다."
     }
   },
   "reconPage": {

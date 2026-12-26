@@ -10,6 +10,7 @@ const loaders: Record<Locale, () => Promise<{ default: Record<string, unknown> }
   zh: () => import("../../messages/zh.json"),
   es: () => import("../../messages/es.json"),
   ja: () => import("../../messages/ja.json"),
+  "pt-BR": () => import("../../messages/pt-BR.json"),
 };
 
 // next-intl 요청 설정. i18n 경로 라우팅(세그먼트·미들웨어)을 쓰지 않는 구성이라

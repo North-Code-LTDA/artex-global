@@ -2,11 +2,22 @@
 
 import * as React from "react";
 
-import { BrainCircuitIcon, DownloadIcon, MegaphoneIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
+import {
+  BrainCircuitIcon,
+  ClipboardListIcon,
+  DownloadIcon,
+  FileTextIcon,
+  MegaphoneIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { CampaignSubmissionsPanel } from "@/components/campaign-submissions-panel";
 import { ProgramMemoryPanel } from "@/components/program-memory-panel";
+import { ReportPreviewDialog } from "@/components/report-preview-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,6 +39,8 @@ export default function CampaignsPage() {
   const [campaigns, setCampaigns] = React.useState<Campaign[]>([]);
   const [usage, setUsage] = React.useState<Record<number, Record<string, unknown>>>({});
   const [selectedProgram, setSelectedProgram] = React.useState<number>(0);
+  const [subsCampaign, setSubsCampaign] = React.useState<number | null>(null);
+  const [reportCampaign, setReportCampaign] = React.useState<Campaign | null>(null);
   const [busy, setBusy] = React.useState(false);
 
   // program form
@@ -262,6 +275,19 @@ export default function CampaignsPage() {
       toast.error(t("exportFailed", { error: (e as Error).message }));
     }
   }
+
+  const reportLabels = {
+    platform: t("report.platform"),
+    load: t("report.load"),
+    loading: t("report.loading"),
+    loadFailed: `${t("report.loadFailed", { error: "{error}" })}`,
+    downloadMd: t("report.downloadMd"),
+    downloadFailed: t("report.downloadFailed", { error: "{error}" }),
+    finalBadge: t("report.finalBadge"),
+    draftBadge: t("report.draftBadge"),
+    findingsCount: t("report.findingsCount", { count: "{count}" }),
+    draftCount: t("report.draftCount", { count: "{count}" }),
+  };
 
   async function remove(fn: () => Promise<unknown>) {
     if (!window.confirm(t("confirmDelete"))) return;
@@ -533,6 +559,16 @@ export default function CampaignsPage() {
                         <Button size="sm" variant="outline" onClick={() => void exportCampaign(c.id, "md")}>
                           <DownloadIcon className="size-3.5" /> MD
                         </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setSubsCampaign((cur) => (cur === c.id ? null : c.id))}
+                        >
+                          <ClipboardListIcon className="size-3.5" /> {t("submissions.button")}
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => setReportCampaign(c)}>
+                          <FileTextIcon className="size-3.5" /> {t("report.button")}
+                        </Button>
                         <Button size="sm" variant="ghost" onClick={() => void toggleCampaign(c)}>
                           {c.status === "active" ? t("archive") : t("activate")}
                         </Button>
@@ -566,6 +602,21 @@ export default function CampaignsPage() {
         </Card>
       </div>
       {memoryProgram && <ProgramMemoryPanel programId={memoryProgram} />}
+      {subsCampaign !== null ? <CampaignSubmissionsPanel key={subsCampaign} campaignId={subsCampaign} /> : null}
+      {reportCampaign ? (
+        <ReportPreviewDialog
+          key={reportCampaign.id}
+          open={reportCampaign !== null}
+          onOpenChange={(open) => {
+            if (!open) setReportCampaign(null);
+          }}
+          title={`${t("report.title")} · #${reportCampaign.id} ${reportCampaign.name}`}
+          description={t("subtitle")}
+          load={(platform) => api.campaignReport(reportCampaign.id, platform)}
+          download={(platform) => api.downloadCampaignReport(reportCampaign.id, platform)}
+          labels={reportLabels}
+        />
+      ) : null}
     </div>
   );
 }

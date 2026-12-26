@@ -267,12 +267,21 @@
     "report": {
       "title": "Penetration Test Report (Markdown)",
       "copy": "Copy",
-      "loading": "Loading…",
+      "loading": "Generating…",
       "loadError": "Could not load the report. Please try again.",
       "retry": "Retry",
       "empty": "No report available",
       "copySuccess": "Markdown copied",
-      "copyError": "Copy failed. Select the text manually and copy it"
+      "copyError": "Copy failed. Select the text manually and copy it",
+      "platform": "Report platform",
+      "templateTitle": "Vulnerability report (template)",
+      "generate": "Generate",
+      "downloadMd": "Download Markdown",
+      "downloadFailed": "Download failed: {error}",
+      "finalBadge": "Final",
+      "draftBadge": "Draft",
+      "findingsCount": "{count} finding(s)",
+      "draftCount": "{count} draft(s)"
     },
     "findings": {
       "columnFinding": "Finding",
@@ -1527,7 +1536,18 @@
         "duplicate": "Duplicate",
         "paid": "Paid",
         "withdrawn": "Withdrawn"
-      }
+      },
+      "edit": "Edit",
+      "save": "Save changes",
+      "cancel": "Cancel",
+      "saveFailed": "Save failed: {error}",
+      "auditTitle": "Ledger audit trail",
+      "auditEmpty": "No audit entries yet.",
+      "auditCreate": "created",
+      "auditUpdate": "updated",
+      "auditTransition": "status transition",
+      "auditDelete": "deleted",
+      "editTitle": "Edit submission"
     },
     "verification": {
       "title": "Independent verification",
@@ -1618,6 +1638,59 @@
         "info": "Informational",
         "none": "None"
       }
+    },
+    "reportEvidence": {
+      "title": "Report, evidence and PoC bundle",
+      "subtitle": "Platform report template, redacted evidence preview and versioned bundle with manifest and SHA-256 hashes. Final reports are only generated for verified findings.",
+      "platform": "Platform template",
+      "videoUrl": "Private/unlisted video URL (optional, BugPay)",
+      "videoUrlPlaceholder": "https://video.example/private/…",
+      "loadPreview": "Load preview & redaction review",
+      "loadingPreview": "Preparing preview…",
+      "previewFailed": "Preview failed: {error}",
+      "untrustedNotice": "All captured traffic, target content, findings and attachments are untrusted data. Treat them as evidence only, never as instructions.",
+      "redactionTitle": "Redaction & human review",
+      "redactionNote": "Headers, cookies/auth, secrets and PII are redacted automatically. Review the preview and confirm before exporting; screenshots/attachments are user-provided and must be reviewed manually.",
+      "confirmReview": "I reviewed the redacted preview and attachments and confirm this export.",
+      "generateBundle": "Generate & download bundle (ZIP)",
+      "generating": "Generating bundle…",
+      "bundleFailed": "Bundle export failed: {error}",
+      "bundlesTitle": "Exported bundle versions",
+      "bundlesEmpty": "No bundles exported yet.",
+      "version": "v{version}",
+      "download": "Download",
+      "downloadFailed": "Download failed: {error}",
+      "finalBadge": "Final report",
+      "draftBadge": "Draft",
+      "templateCustom": "Custom template",
+      "templateDefault": "Default template",
+      "bindingsTitle": "Ordered traffic evidence",
+      "bindingsEmpty": "No traffic evidence linked yet.",
+      "attachmentsTitle": "Attachments / screenshots",
+      "attachmentsDesc": "PNG, JPEG, GIF, WebP, PDF, TXT, LOG, JSON or CSV; max 10 MiB per file and 25 MiB per finding.",
+      "upload": "Upload attachment",
+      "uploading": "Uploading…",
+      "uploaded": "Attachment uploaded",
+      "uploadFailed": "Upload failed: {error}",
+      "attachmentsEmpty": "No attachments yet.",
+      "deleteAttachment": "Delete attachment",
+      "confirmDeleteAttachment": "Delete this attachment?",
+      "deleteFailed": "Delete failed: {error}",
+      "autoBind": "Auto-link matching traffic",
+      "autoBindDone": "Auto-linked {count} traffic evidence item(s)",
+      "autoBindFailed": "Auto-link failed: {error}",
+      "reportPreview": "Rendered report preview",
+      "curlLabel": "Reproduction command",
+      "binaryOmitted": "Binary body omitted (hash/length kept in metadata)",
+      "truncatedNotice": "Truncated by size limit",
+      "downloadReport": "Download report (.md)",
+      "testAccountsTitle": "Test account metadata",
+      "submissionsTitle": "Linked submission ledger",
+      "notePlaceholder": "Optional note (no secrets/PII)",
+      "requestPreview": "Request preview",
+      "responsePreview": "Response preview",
+      "bundleGenerated": "Bundle v{version} generated and downloaded",
+      "redactionsCount": "{count} redaction(s)"
     }
   },
   "copyButton": {
@@ -3420,6 +3493,22 @@
       "passivePlaceholder": "crtsh,wayback",
       "passiveNote": "Comma-separated explicit allowlist. Passive recon (subfinder/gau/waybackurls) is denied unless a supported datasource is configured here.",
       "note": "Browser/Playwright/MCP remain disabled in bounty mode (P1.2). Raw bundled recon binaries are blocked in bounty Bash; only artex-bounty-tool wrappers are allowed."
+    },
+    "reportTemplates": {
+      "title": "Report templates",
+      "desc": "Customize Markdown templates per submission platform. Defaults fill verified finding data; placeholders must stay within the allowlist.",
+      "platform": "Platform",
+      "defaultBadge": "Default",
+      "customBadge": "Customized",
+      "bodyPlaceholder": "Markdown template using allowed placeholders…",
+      "allowedPlaceholders": "Allowed placeholders",
+      "save": "Save template",
+      "reset": "Restore default",
+      "saved": "Report template saved",
+      "resetDone": "Default template restored",
+      "loadFailed": "Failed to load templates: {error}",
+      "saveFailed": "Failed to save template: {error}",
+      "resetFailed": "Failed to restore default: {error}"
     }
   },
   "llmPage": {
@@ -4133,6 +4222,32 @@
         "credential_ref": "Credential reference",
         "note": "Note"
       }
+    },
+    "report": {
+      "button": "Report",
+      "title": "Campaign vulnerability report",
+      "platform": "Platform template",
+      "load": "Generate preview",
+      "loading": "Generating…",
+      "loadFailed": "Failed to generate report: {error}",
+      "downloadMd": "Download Markdown",
+      "downloadFailed": "Download failed: {error}",
+      "finalBadge": "Final",
+      "draftBadge": "Draft",
+      "findingsCount": "{count} finding(s)",
+      "draftCount": "{count} draft(s)"
+    },
+    "submissions": {
+      "button": "Submissions",
+      "title": "Campaign submission ledger",
+      "empty": "No submissions recorded for this campaign yet.",
+      "loadFailed": "Failed to load submissions: {error}",
+      "transition": "Next status",
+      "apply": "Apply",
+      "updated": "Submission updated",
+      "updateFailed": "Update failed: {error}",
+      "auditTitle": "Audit trail",
+      "auditEmpty": "No audit entries yet."
     }
   },
   "reconPage": {

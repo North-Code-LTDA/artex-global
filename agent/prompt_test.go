@@ -86,11 +86,12 @@ func TestRenderSystemOverrideAndFallback(t *testing.T) {
 // (Chinese) directive, so finding one means the output-language mandate names that
 // language. Used by the directive and role-append tests below.
 var langMarker = map[string]string{
-	"ko": "한국어",
-	"en": "English",
-	"zh": "简体中文",
-	"es": "Español",
-	"ja": "日本語",
+	"ko":    "한국어",
+	"en":    "English",
+	"zh":    "简体中文",
+	"es":    "Español",
+	"ja":    "日本語",
+	"pt-BR": "Português do Brasil",
 }
 
 // TestLangDirectiveLocalized pins the output-language tail across all

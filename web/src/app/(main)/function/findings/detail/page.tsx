@@ -10,6 +10,7 @@ import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
 import { CopyButton } from "@/components/copy-button";
+import { FindingReportEvidencePanel } from "@/components/finding-report-evidence-panel";
 import { FindingRetestPanel } from "@/components/finding-retest-panel";
 import { FindingSubmissionsPanel } from "@/components/finding-submissions-panel";
 import { FindingTrafficPanel } from "@/components/finding-traffic-panel";
@@ -259,7 +260,14 @@ function FindingDetailInner() {
                 onChanged={load}
               />
               {campaignPanels && (
-                <FindingSubmissionsPanel findingId={finding.finding_id || finding.id} readOnly={finding.inherited} />
+                <>
+                  <FindingReportEvidencePanel
+                    key={`report-evidence-${finding.finding_id || finding.id}`}
+                    findingId={finding.finding_id || finding.id}
+                    onChanged={load}
+                  />
+                  <FindingSubmissionsPanel findingId={finding.finding_id || finding.id} readOnly={finding.inherited} />
+                </>
               )}
               {/* 证据下方：详细报告(Markdown 渲染) */}
               <Card>

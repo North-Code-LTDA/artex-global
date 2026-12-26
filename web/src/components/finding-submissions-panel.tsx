@@ -2,41 +2,23 @@
 
 import * as React from "react";
 
-import { PlusIcon, Trash2Icon } from "lucide-react";
+import { HistoryIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import { isSubmissionDeletable } from "@/lib/p2-ui";
-import type { Submission } from "@/lib/types";
+import { SUBMISSION_NEXT_STATUSES, SUBMISSION_STATUSES } from "@/lib/p5-ui";
+import type { Submission, SubmissionAudit } from "@/lib/types";
 
-export const SUBMISSION_STATUSES = [
-  "draft",
-  "ready",
-  "submitted",
-  "accepted",
-  "rejected",
-  "duplicate",
-  "paid",
-  "withdrawn",
-] as const;
-
-const NEXT_STATUSES: Record<string, string[]> = {
-  draft: ["ready", "withdrawn"],
-  ready: ["submitted", "draft", "withdrawn"],
-  submitted: ["accepted", "rejected", "duplicate", "withdrawn"],
-  accepted: ["paid", "withdrawn"],
-  rejected: ["submitted", "withdrawn"],
-  duplicate: ["withdrawn"],
-  paid: [],
-  withdrawn: ["draft"],
-};
+export { SUBMISSION_STATUSES };
 
 const SEVERITIES = ["critical", "high", "medium", "low"] as const;
 
@@ -63,6 +45,7 @@ export function FindingSubmissionsPanel({ findingId, readOnly }: { findingId: st
   const t = useTranslations("findings.submissions");
   const tStatus = useTranslations("findings.submissions.statuses");
   const [items, setItems] = React.useState<Submission[]>([]);
+  const [audit, setAudit] = React.useState<SubmissionAudit[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [platform, setPlatform] = React.useState("");
@@ -73,12 +56,25 @@ export function FindingSubmissionsPanel({ findingId, readOnly }: { findingId: st
   const [currency, setCurrency] = React.useState("");
   const [feedback, setFeedback] = React.useState("");
   const [nextStatus, setNextStatus] = React.useState<Record<number, string>>({});
+  const [editing, setEditing] = React.useState<Submission | null>(null);
+  const [edit, setEdit] = React.useState({
+    externalId: "",
+    externalUrl: "",
+    severity: "",
+    amount: "",
+    currency: "",
+    feedback: "",
+  });
 
   const load = React.useCallback(async () => {
     setLoading(true);
     try {
-      const list = await api.findingSubmissions(findingId);
+      const [list, auditList] = await Promise.all([
+        api.findingSubmissions(findingId),
+        api.findingSubmissionAudit(findingId).catch(() => []),
+      ]);
       setItems(list);
+      setAudit(auditList);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -146,6 +142,49 @@ export function FindingSubmissionsPanel({ findingId, readOnly }: { findingId: st
     }
   }
 
+  function startEdit(sub: Submission) {
+    setEditing(sub);
+    setEdit({
+      externalId: sub.external_id ?? "",
+      externalUrl: sub.external_url ?? "",
+      severity: sub.severity ?? "",
+      amount: sub.amount != null ? String(sub.amount) : "",
+      currency: sub.currency ?? "",
+      feedback: sub.feedback ?? "",
+    });
+  }
+
+  async function saveEdit() {
+    if (!editing) return;
+    setBusy(true);
+    try {
+      const body: Record<string, unknown> = {
+        external_id: edit.externalId.trim(),
+        external_url: edit.externalUrl.trim(),
+        severity: edit.severity,
+        currency: edit.currency.trim(),
+        feedback: edit.feedback.trim(),
+      };
+      if (edit.amount.trim() !== "") {
+        const n = Number(edit.amount);
+        if (!Number.isFinite(n) || n < 0) {
+          toast.error(t("badAmount"));
+          setBusy(false);
+          return;
+        }
+        body.amount = n;
+      }
+      await api.updateSubmission(editing.id, body);
+      toast.success(t("updated"));
+      setEditing(null);
+      await load();
+    } catch (e) {
+      toast.error(t("saveFailed", { error: (e as Error).message }));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function remove(sub: Submission) {
     if (!window.confirm(t("confirmDelete"))) return;
     setBusy(true);
@@ -158,6 +197,14 @@ export function FindingSubmissionsPanel({ findingId, readOnly }: { findingId: st
     } finally {
       setBusy(false);
     }
+  }
+
+  function auditAction(action: string) {
+    if (action === "create") return t("auditCreate");
+    if (action === "update") return t("auditUpdate");
+    if (action === "transition") return t("auditTransition");
+    if (action === "delete") return t("auditDelete");
+    return action;
   }
 
   return (
@@ -220,7 +267,7 @@ export function FindingSubmissionsPanel({ findingId, readOnly }: { findingId: st
           <div className="grid gap-2">
             {items.map((sub) => {
               const href = safeExternalUrl(sub.external_url);
-              const allowed = NEXT_STATUSES[sub.status] ?? [];
+              const allowed = SUBMISSION_NEXT_STATUSES[sub.status] ?? [];
               const deletable = isSubmissionDeletable(sub.status);
               return (
                 <div key={sub.id} className="grid gap-1.5 rounded-md border p-3 text-sm">
@@ -237,16 +284,23 @@ export function FindingSubmissionsPanel({ findingId, readOnly }: { findingId: st
                         </span>
                       )}
                     </div>
-                    {!readOnly && deletable && (
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost"
-                        onClick={() => void remove(sub)}
-                        disabled={busy}
-                      >
-                        <Trash2Icon className="size-3.5" />
-                      </Button>
+                    {!readOnly && (
+                      <div className="flex items-center gap-1">
+                        <Button type="button" size="sm" variant="ghost" onClick={() => startEdit(sub)} disabled={busy}>
+                          <PencilIcon className="size-3.5" /> {t("edit")}
+                        </Button>
+                        {deletable && (
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            onClick={() => void remove(sub)}
+                            disabled={busy}
+                          >
+                            <Trash2Icon className="size-3.5" />
+                          </Button>
+                        )}
+                      </div>
                     )}
                   </div>
                   {sub.external_id && <p className="text-muted-foreground text-xs">ID: {sub.external_id}</p>}
@@ -297,7 +351,98 @@ export function FindingSubmissionsPanel({ findingId, readOnly }: { findingId: st
             })}
           </div>
         )}
+
+        <div className="rounded-md border bg-muted/20 p-3">
+          <div className="mb-1 flex items-center gap-2 text-xs font-medium">
+            <HistoryIcon className="size-3.5" /> {t("auditTitle")}
+          </div>
+          {audit.length === 0 ? (
+            <p className="text-muted-foreground text-xs">{t("auditEmpty")}</p>
+          ) : (
+            <ul className="flex flex-col gap-1 text-xs">
+              {audit.slice(0, 20).map((a) => (
+                <li key={a.id} className="flex flex-wrap items-center gap-1">
+                  <Badge variant="outline" className="text-[10px]">
+                    {auditAction(a.action)}
+                  </Badge>
+                  <span>
+                    {a.from_status ? `${tStatus(a.from_status)} → ` : ""}
+                    {a.to_status ? tStatus(a.to_status) : ""}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {a.platform} · {a.actor} · {fmtDate(a.created_at)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       </CardContent>
+
+      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("editTitle")}</DialogTitle>
+          </DialogHeader>
+          <div className="grid gap-2">
+            <Input
+              placeholder={t("externalId")}
+              value={edit.externalId}
+              onChange={(e) => setEdit((c) => ({ ...c, externalId: e.target.value }))}
+            />
+            <Input
+              placeholder={t("externalUrl")}
+              value={edit.externalUrl}
+              onChange={(e) => setEdit((c) => ({ ...c, externalUrl: e.target.value }))}
+            />
+            <div className="grid grid-cols-3 gap-2">
+              <Select
+                value={edit.severity || "none"}
+                onValueChange={(v) => setEdit((c) => ({ ...c, severity: v === "none" ? "" : v }))}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder={t("severity")} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">—</SelectItem>
+                  {SEVERITIES.map((s) => (
+                    <SelectItem key={s} value={s}>
+                      {s}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder={t("amount")}
+                value={edit.amount}
+                onChange={(e) => setEdit((c) => ({ ...c, amount: e.target.value }))}
+              />
+              <Input
+                placeholder={t("currency")}
+                value={edit.currency}
+                onChange={(e) => setEdit((c) => ({ ...c, currency: e.target.value }))}
+              />
+            </div>
+            <Textarea
+              rows={3}
+              placeholder={t("feedback")}
+              value={edit.feedback}
+              onChange={(e) => setEdit((c) => ({ ...c, feedback: e.target.value }))}
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditing(null)} disabled={busy}>
+              {t("cancel")}
+            </Button>
+            <Button onClick={() => void saveEdit()} disabled={busy}>
+              {t("save")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </Card>
   );
 }

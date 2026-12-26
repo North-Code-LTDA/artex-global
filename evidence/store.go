@@ -191,7 +191,17 @@ func (s *Store) Record(ctx context.Context, in db.RecordFindingInput, refs []db.
 		out, err = db.RecordFindingTx(ctx, tx, in, prepared)
 		return err
 	})
-	return
+	if err != nil || out == nil {
+		return out, err
+	}
+	// P5: best-effort automatic linking of relevant discovery traffic. The
+	// binding is deterministic (exact host+path+window) and remains editable.
+	if _, aerr := s.AutoBindFindingTraffic(ctx, out.FindingID); aerr != nil {
+		log.Printf("[evidence] auto-bind finding %d: %v", out.FindingID, aerr)
+	} else if updated, gerr := s.DB.GetFindingTraffic(ctx, out.FindingID); gerr == nil {
+		out.Traffic = updated
+	}
+	return out, nil
 }
 
 func (s *Store) Bind(ctx context.Context, findingID int64, refs []db.TrafficRef) (out *db.FindingTraffic, err error) {

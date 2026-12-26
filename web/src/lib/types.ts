@@ -565,6 +565,149 @@ export interface Submission {
   updated_at: string;
 }
 
+export interface SubmissionAudit {
+  id: number;
+  submission_id?: number;
+  finding_id: number;
+  platform: string;
+  action: string;
+  from_status: string;
+  to_status: string;
+  changes?: Record<string, unknown>;
+  actor: string;
+  created_at: string;
+}
+
+export interface CampaignSubmission extends Submission {
+  finding_title: string;
+  finding_vulnclass: string;
+  finding_status: string;
+  verification_status: string;
+}
+
+export interface ReportTemplateView {
+  platform: string;
+  label: string;
+  body: string;
+  default_body: string;
+  custom: boolean;
+  custom_body?: string;
+  allowed_placeholders: string[];
+  max_bytes: number;
+}
+
+export interface RedactionSummary {
+  count: number;
+  labels: string[];
+  reviewed: boolean;
+  note: string;
+}
+
+export interface FindingReportResponse {
+  finding_id: number;
+  platform: string;
+  platform_label: string;
+  language: string;
+  final: boolean;
+  draft: boolean;
+  template_custom: boolean;
+  markdown: string;
+  report_sha256: string;
+  redaction?: RedactionSummary;
+}
+
+export interface AggregateReportResponse {
+  scope: "task" | "campaign";
+  id: number;
+  title: string;
+  platform: string;
+  platform_label: string;
+  language: string;
+  final: boolean;
+  draft: boolean;
+  markdown: string;
+  findings: number;
+  draft_count: number;
+}
+
+export interface EvidenceHttpArtifact {
+  head: string;
+  body?: string;
+  binary?: boolean;
+  truncated?: boolean;
+  sha256: string;
+  bytes: number;
+}
+
+export interface EvidenceBindingPreview {
+  id: number;
+  role: string;
+  note: string;
+  source_traffic_id: string;
+  method: string;
+  url: string;
+  status: number;
+  captured_at: string;
+  req_hash: string;
+  resp_hash: string;
+  req_len: number;
+  resp_len: number;
+  curl: string;
+  request: EvidenceHttpArtifact;
+  response: EvidenceHttpArtifact;
+}
+
+export interface EvidenceAttachment {
+  id: number;
+  finding_id: number;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  note?: string;
+  created_at: string;
+}
+
+export interface EvidencePreview {
+  finding_id: number;
+  next_version: number;
+  platform: string;
+  platform_label: string;
+  language: string;
+  final: boolean;
+  draft: boolean;
+  template_custom: boolean;
+  report_markdown: string;
+  report_sha256: string;
+  identity: Record<string, unknown>;
+  verification?: Record<string, unknown>;
+  bindings: EvidenceBindingPreview[];
+  attachments: EvidenceAttachment[];
+  test_accounts: Array<{ label: string; identifier: string; role: string }>;
+  submissions: Array<Record<string, unknown>>;
+  redaction: RedactionSummary;
+  untrusted_notice: string;
+}
+
+export interface EvidenceBundleSummary {
+  id?: number;
+  finding_id: number;
+  version: number;
+  platform: string;
+  platform_label: string;
+  language: string;
+  final: boolean;
+  draft: boolean;
+  redacted: boolean;
+  redaction_reviewed: boolean;
+  sha256: string;
+  size_bytes: number;
+  report_sha256: string;
+  created_at: string;
+  manifest?: Record<string, unknown>;
+  download_url?: string;
+}
+
 // FindingsPage 是发现列表的服务端分页响应。
 export type VerificationStatus =
   | "unverified"

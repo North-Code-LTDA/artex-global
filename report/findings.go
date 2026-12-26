@@ -30,58 +30,57 @@ func sortFindingsForExport(fs []*db.DBFinding) {
 
 // findingTitle 은 취약점의 사람이 읽을 수 있는 제목을 고른다: 이름 → 유형 → 「미분류」.
 func findingTitle(f *db.DBFinding) string {
-	return nz(f.Name, nz(f.VulnClass, "미분류"))
+	return nz(f.Name, nz(f.VulnClass, cat().uncategorized))
 }
 
 // FindingsMarkdown 은 여러 건의 findings 를 하나의 요약 보고서로 통합한다(요약 + 심각도별
-// 그룹화, 각 건은 유형/상태/소속 작업/증거/상세 보고서를 포함).
+// 그룹화, 각 건은 유형/상태/소속 작업/증거/상세 보고서를 포함). 활성 언어를 따른다.
 func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
+	c := cat()
 	items := append([]*db.DBFinding(nil), fs...)
 	sortFindingsForExport(items)
 
 	var b strings.Builder
-	b.WriteString("# 취약점 요약 보고서\n\n")
-	fmt.Fprintf(&b, "- **생성 시각**: %s\n", generatedAt.Format("2006-01-02 15:04:05"))
-	fmt.Fprintf(&b, "- **취약점 총계**: %d건\n\n", len(items))
+	b.WriteString(c.findingsSummary + "\n\n")
+	b.WriteString(fmt.Sprintf(c.generatedAtLabel+"\n", generatedAt.Format("2006-01-02 15:04:05")))
+	b.WriteString(fmt.Sprintf(c.findingsTotalFmt+"\n\n", len(items)))
 
 	// 요약: 심각도별 집계.
 	counts := map[string]int{}
 	for _, f := range items {
 		counts[f.Severity]++
 	}
-	b.WriteString("## 요약\n\n")
-	b.WriteString("| 심각도 | 개수 |\n| --- | --- |\n")
-	for _, s := range []struct{ key, label string }{
-		{"critical", "심각"}, {"high", "높음"}, {"medium", "중간"}, {"low", "낮음"},
-	} {
-		fmt.Fprintf(&b, "| %s | %d |\n", s.label, counts[s.key])
+	b.WriteString(c.summaryHeading + "\n\n")
+	b.WriteString(fmt.Sprintf("| %s | %s |\n| --- | --- |\n", c.severityCol, c.countCol))
+	for _, key := range []string{"critical", "high", "medium", "low"} {
+		b.WriteString(fmt.Sprintf("| %s | %d |\n", c.severity[key], counts[key]))
 	}
 	b.WriteString("\n")
 
 	if len(items) == 0 {
-		b.WriteString("_일치하는 취약점이 없습니다._\n")
+		b.WriteString(c.noMatch + "\n")
 		return b.String()
 	}
 
-	b.WriteString("## 취약점 상세\n\n")
+	b.WriteString(c.detailsHeading + "\n\n")
 	for i, f := range items {
-		fmt.Fprintf(&b, "### %d. [%s] %s\n\n", i+1, strings.ToUpper(nz(f.Severity, "info")), findingTitle(f))
+		b.WriteString(fmt.Sprintf("### %d. [%s] %s\n\n", i+1, strings.ToUpper(nz(f.Severity, "info")), findingTitle(f)))
 		if f.VulnClass != "" {
-			fmt.Fprintf(&b, "- **유형**: %s\n", f.VulnClass)
+			b.WriteString(fmt.Sprintf(c.typeLabel+"\n", f.VulnClass))
 		}
-		fmt.Fprintf(&b, "- **상태**: %s\n", nz(f.Status, "pending"))
+		b.WriteString(fmt.Sprintf(c.statusLabel+"\n", nz(f.Status, "pending")))
 		if desc := strings.TrimSpace(f.TaskDescription); desc != "" {
-			fmt.Fprintf(&b, "- **소속 작업**: %s\n", desc)
+			b.WriteString(fmt.Sprintf(c.taskLabel+"\n", desc))
 		}
-		fmt.Fprintf(&b, "- **발견 시각**: %s\n\n", f.CreatedAt.Format("2006-01-02 15:04:05"))
+		b.WriteString(fmt.Sprintf(c.foundAtLabel+"\n\n", f.CreatedAt.Format("2006-01-02 15:04:05")))
 		if s := strings.TrimSpace(f.Summary); s != "" {
-			fmt.Fprintf(&b, "%s\n\n", s)
+			b.WriteString(fmt.Sprintf("%s\n\n", s))
 		}
 		if e := strings.TrimSpace(f.Evidence); e != "" {
-			fmt.Fprintf(&b, "**증거:**\n\n```\n%s\n```\n\n", e)
+			b.WriteString(fmt.Sprintf("%s\n\n```\n%s\n```\n\n", c.evidenceLabel, e))
 		}
 		if rep := strings.TrimSpace(f.Report); rep != "" {
-			b.WriteString("**상세 보고서:**\n\n")
+			b.WriteString(c.detailedReportLabel + "\n\n")
 			b.WriteString(rep)
 			b.WriteString("\n\n")
 		}
@@ -93,26 +92,27 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 
 // SingleFindingMarkdown 은 개별 취약점을 독립된 Markdown 한 건으로 렌더링한다(「취약점 하나당 파일 하나」 묶음에 사용).
 func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
+	c := cat()
 	var b strings.Builder
-	fmt.Fprintf(&b, "# [%s] %s\n\n", strings.ToUpper(nz(f.Severity, "info")), findingTitle(f))
+	fmt.Fprintf(&b, "# [%s] %s"+"\n\n", strings.ToUpper(nz(f.Severity, "info")), findingTitle(f))
 	if f.VulnClass != "" {
-		fmt.Fprintf(&b, "- **유형**: %s\n", f.VulnClass)
+		b.WriteString(fmt.Sprintf(c.typeLabel+"\n", f.VulnClass))
 	}
-	fmt.Fprintf(&b, "- **심각도**: %s\n", nz(f.Severity, "info"))
-	fmt.Fprintf(&b, "- **상태**: %s\n", nz(f.Status, "pending"))
+	b.WriteString(fmt.Sprintf(c.severityLabel+"\n", nz(f.Severity, "info")))
+	b.WriteString(fmt.Sprintf(c.statusLabel+"\n", nz(f.Status, "pending")))
 	if desc := strings.TrimSpace(f.TaskDescription); desc != "" {
-		fmt.Fprintf(&b, "- **소속 작업**: %s\n", desc)
+		b.WriteString(fmt.Sprintf(c.taskLabel+"\n", desc))
 	}
-	fmt.Fprintf(&b, "- **발견 시각**: %s\n", f.CreatedAt.Format("2006-01-02 15:04:05"))
-	fmt.Fprintf(&b, "- **생성 시각**: %s\n\n", generatedAt.Format("2006-01-02 15:04:05"))
+	b.WriteString(fmt.Sprintf(c.foundAtLabel+"\n", f.CreatedAt.Format("2006-01-02 15:04:05")))
+	b.WriteString(fmt.Sprintf(c.generatedAtLabel+"\n\n", generatedAt.Format("2006-01-02 15:04:05")))
 	if s := strings.TrimSpace(f.Summary); s != "" {
-		fmt.Fprintf(&b, "## 개요\n\n%s\n\n", s)
+		b.WriteString(fmt.Sprintf("%s\n\n%s\n\n", c.overviewHeading, s))
 	}
 	if e := strings.TrimSpace(f.Evidence); e != "" {
-		fmt.Fprintf(&b, "## 증거\n\n```\n%s\n```\n\n", e)
+		b.WriteString(fmt.Sprintf("%s\n\n```\n%s\n```\n\n", c.tplEvidence, e))
 	}
 	if rep := strings.TrimSpace(f.Report); rep != "" {
-		b.WriteString("## 상세 보고서\n\n")
+		b.WriteString(c.tplReportSection + "\n\n")
 		b.WriteString(rep)
 		b.WriteString("\n")
 	}
@@ -145,13 +145,14 @@ func FindingFilename(f *db.DBFinding) string {
 // 올바르게 인식하도록). 긴 report/evidence 전문은 담지 않고 요약 성격의 필드만 넣는다.
 // 전문이 필요하면 Markdown/JSON 으로 내보낸다.
 func FindingsCSV(fs []*db.DBFinding) []byte {
+	c := cat()
 	items := append([]*db.DBFinding(nil), fs...)
 	sortFindingsForExport(items)
 
 	var buf bytes.Buffer
 	buf.WriteString("\xEF\xBB\xBF") // UTF-8 BOM
 	w := csv.NewWriter(&buf)
-	_ = w.Write([]string{"ID", "이름", "유형", "심각도", "상태", "소속 작업", "발견 시각", "개요", "트래픽 증거 개수", "트래픽 증거 ID"})
+	_ = w.Write(c.csvHeaders)
 	for _, f := range items {
 		_ = w.Write([]string{
 			fmt.Sprintf("%d", f.ID),
@@ -178,23 +179,25 @@ func findingTrafficIDs(f *db.DBFinding) string {
 }
 
 func findingTrafficMarkdown(f *db.DBFinding, attachments bool) string {
+	c := cat()
 	stale := f.Report != "" && f.EvidenceVersion != f.ReportEvidenceVersion
 	if len(f.TrafficBindings) == 0 && !stale {
 		return ""
 	}
 	var out strings.Builder
-	out.WriteString("\n## 관련 트래픽 증거\n\n")
-	fmt.Fprintf(&out, "증거 버전: %d, 바인딩 개수: %d.\n\n", f.EvidenceVersion, len(f.TrafficBindings))
+	out.WriteString("\n" + c.trafficHeading + "\n\n")
+	out.WriteString(fmt.Sprintf(c.trafficVersionFmt+"\n\n", f.EvidenceVersion, len(f.TrafficBindings)))
 	if stale {
-		out.WriteString("증거가 변경되어 상세 보고서를 갱신해야 합니다.\n\n")
+		out.WriteString(c.trafficStale + "\n\n")
 	}
 	for i, b := range f.TrafficBindings {
-		fmt.Fprintf(&out, "%d. **증거 #%d · %s**: `%s %s`, 상태 코드 %d\n", i+1, b.ID, b.Role, b.Snapshot.Method, strings.ReplaceAll(b.Snapshot.URL, "`", "%60"), b.Snapshot.Status)
+		out.WriteString(fmt.Sprintf(c.trafficItemFmt+"\n", i+1, b.ID, b.Role, b.Snapshot.Method, strings.ReplaceAll(b.Snapshot.URL, "`", "%60"), b.Snapshot.Status))
 		if b.Note != "" {
-			fmt.Fprintf(&out, "   %s\n", strings.ReplaceAll(b.Note, "\n", "\n   "))
+			out.WriteString(fmt.Sprintf("   %s\n", strings.ReplaceAll(b.Note, "\n", "\n   ")))
 		}
 		if attachments {
-			fmt.Fprintf(&out, "   [요청 메시지](evidence/%d/%d/request.http) · [응답 메시지](evidence/%d/%d/response.http)\n", f.ID, b.ID, f.ID, b.ID)
+			out.WriteString(fmt.Sprintf("   [%s](evidence/%d/%d/request.http) · [%s](evidence/%d/%d/response.http)\n",
+				c.requestMsg, f.ID, b.ID, c.responseMsg, f.ID, b.ID))
 		}
 	}
 	out.WriteString("\n")

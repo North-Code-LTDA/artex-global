@@ -9,6 +9,7 @@ import enMessages from "../../messages/en.json";
 import esMessages from "../../messages/es.json";
 import jaMessages from "../../messages/ja.json";
 import koMessages from "../../messages/ko.json";
+import ptBRMessages from "../../messages/pt-BR.json";
 import zhMessages from "../../messages/zh.json";
 import type { Locale } from "./config";
 import { useActiveLocale } from "./locale-store";
@@ -22,6 +23,7 @@ const MESSAGES: Record<Locale, Record<string, unknown>> = {
   zh: zhMessages as Record<string, unknown>,
   es: esMessages as Record<string, unknown>,
   ja: jaMessages as Record<string, unknown>,
+  "pt-BR": ptBRMessages as Record<string, unknown>,
 };
 
 // 실행 환경(브라우저·프리렌더 서버)의 시간대.

@@ -17,8 +17,48 @@ import "github.com/Autumn-27/artex/config"
 // 한국어이면 원문을 그대로 돌려준다. config.ActiveLanguage 가 런타임 설정(설정 테이블)을
 // 반영하므로, 사용자가 고른 언어가 즉시 적용된다.
 func trMsg(ko string) string {
+	lang := config.ActiveLanguage()
+	// Extra catalog (P5 additions / updated language validation) carries a ko
+	// entry too, so Korean callers see the Korean source while other locales get
+	// their translation.
+	if m, ok := errCatalogExtra[ko]; ok {
+		if lang == "ko" {
+			if v := m["ko"]; v != "" {
+				return v
+			}
+			return ko
+		}
+		if v := m[lang]; v != "" {
+			return v
+		}
+		if v := m["en"]; v != "" {
+			return v
+		}
+		return ko
+	}
 	if m, ok := errCatalog[ko]; ok {
-		if v, ok2 := m[config.ActiveLanguage()]; ok2 && v != "" {
+		if v := m[lang]; v != "" {
+			return v
+		}
+		// pt-BR has no dedicated column in the generated catalog: use the
+		// hand-curated Portuguese map keyed by the English translation, then
+		// fall back safely to English (never to Korean/Chinese).
+		if lang == "pt-BR" {
+			if en := m["en"]; en != "" {
+				if v := errCatalogPtBR[en]; v != "" {
+					return v
+				}
+				return en
+			}
+		}
+	}
+	if lang == "ko" {
+		return ko
+	}
+	// Unknown/legacy source string: if we already have a curated Portuguese
+	// translation keyed by the English source, use it; otherwise pass through.
+	if lang == "pt-BR" {
+		if v := errCatalogPtBR[ko]; v != "" {
 			return v
 		}
 	}

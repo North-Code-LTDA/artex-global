@@ -133,14 +133,14 @@ func feishuCard(m Message) (map[string]any, int) {
 			elements = append(elements, feishuMarkdownDiv(feishuBatchLine(it, i+1)))
 		}
 		if m.HomeURL != "" {
-			elements = append(elements, feishuButton("플랫폼에서 전체 보기", m.HomeURL))
+			elements = append(elements, feishuButton(texts().HomeLink, m.HomeURL))
 		}
 	} else if len(m.Items) > 0 {
 		kept = 1
 		it := m.Items[0]
 		elements = append(elements, feishuMarkdownDiv(feishuItemLines(it)))
 		if it.DetailURL != "" {
-			elements = append(elements, feishuButton("상세 보기", it.DetailURL))
+			elements = append(elements, feishuButton(texts().DetailLink, it.DetailURL))
 		}
 	}
 
@@ -177,20 +177,21 @@ func feishuButton(label, url string) map[string]any {
 // 的字段一律过 markdownText（单行化 + 转义）——否则一条漏洞标题就能在
 // 飞书里变成可点击的外链。
 func feishuItemLines(it Item) string {
+	ts := texts()
 	out := fmt.Sprintf("**%s · %s**", SeverityLabel(it.Severity), markdownText(it.Title(), 0))
 	if it.IsStatusChange() {
-		out += fmt.Sprintf("\n**상태 변경**: %s → %s",
+		out += fmt.Sprintf("\n**%s**: %s → %s", ts.StatusChange,
 			markdownText(StatusLabel(it.FromStatus), 0), markdownText(StatusLabel(it.ToStatus), 0))
 	}
 	if it.VulnClass != "" && it.VulnClass != it.Title() {
-		out += fmt.Sprintf("\n**유형**: %s", markdownText(it.VulnClass, 0))
+		out += fmt.Sprintf("\n**%s**: %s", ts.TypeLabel, markdownText(it.VulnClass, 0))
 	}
 	if a := assetLine(it.Assets, maxAssetsShown); a != "" {
-		out += fmt.Sprintf("\n**자산**: %s", markdownText(a, 0))
+		out += fmt.Sprintf("\n**%s**: %s", ts.AssetLabel, markdownText(a, 0))
 	}
 	if it.Summary != "" {
 		if s := markdownText(it.Summary, maxSummaryRunes); s != "" {
-			out += fmt.Sprintf("\n**개요**: %s", s)
+			out += fmt.Sprintf("\n**%s**: %s", ts.SummaryLabel, s)
 		}
 	}
 	return out

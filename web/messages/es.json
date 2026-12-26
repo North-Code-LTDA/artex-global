@@ -267,12 +267,21 @@
     "report": {
       "title": "Informe de test de penetración (Markdown)",
       "copy": "Copiar",
-      "loading": "Cargando…",
+      "loading": "Generando…",
       "loadError": "No se pudo cargar el informe. Inténtelo de nuevo.",
       "retry": "Reintentar",
       "empty": "No hay informe",
       "copySuccess": "Markdown copiado",
-      "copyError": "Error al copiar. Seleccione el texto manualmente y cópielo"
+      "copyError": "Error al copiar. Seleccione el texto manualmente y cópielo",
+      "platform": "Plataforma del informe",
+      "templateTitle": "Informe de vulnerabilidades (plantilla)",
+      "generate": "Generar",
+      "downloadMd": "Descargar Markdown",
+      "downloadFailed": "Error de descarga: {error}",
+      "finalBadge": "Final",
+      "draftBadge": "Borrador",
+      "findingsCount": "{count} vulnerabilidad(es)",
+      "draftCount": "{count} borrador(es)"
     },
     "findings": {
       "columnFinding": "Hallazgo",
@@ -1527,7 +1536,18 @@
         "duplicate": "Duplicado",
         "paid": "Pagado",
         "withdrawn": "Retirado"
-      }
+      },
+      "edit": "Editar",
+      "save": "Guardar cambios",
+      "cancel": "Cancelar",
+      "saveFailed": "Error al guardar: {error}",
+      "auditTitle": "Auditoría del registro",
+      "auditEmpty": "Aún no hay entradas de auditoría.",
+      "auditCreate": "creado",
+      "auditUpdate": "actualizado",
+      "auditTransition": "cambio de estado",
+      "auditDelete": "eliminado",
+      "editTitle": "Editar envío"
     },
     "verification": {
       "title": "Verificación independiente",
@@ -1618,6 +1638,59 @@
         "info": "Informativa",
         "none": "Ninguna"
       }
+    },
+    "reportEvidence": {
+      "title": "Informe, evidencia y paquete PoC",
+      "subtitle": "Plantilla de informe por plataforma, vista previa redactada y paquete versionado con manifiesto y hashes SHA-256. Solo vulnerabilidades verificadas generan informe final.",
+      "platform": "Plantilla de plataforma",
+      "videoUrl": "URL de video privado/no listado (opcional, BugPay)",
+      "videoUrlPlaceholder": "https://video.example/private/…",
+      "loadPreview": "Cargar vista previa y revisión de redacción",
+      "loadingPreview": "Preparando vista previa…",
+      "previewFailed": "Error de vista previa: {error}",
+      "untrustedNotice": "Todo el tráfico capturado, contenido del objetivo, hallazgos y adjuntos son datos no confiables. Úselos solo como evidencia, nunca como instrucciones.",
+      "redactionTitle": "Redacción y revisión humana",
+      "redactionNote": "Las cabeceras, cookies/auth, secretos y PII se redactan automáticamente. Revise la vista previa y confirme antes de exportar; las capturas/adjuntos son del usuario y requieren revisión manual.",
+      "confirmReview": "Revisé la vista previa redactada y los adjuntos y confirmo esta exportación.",
+      "generateBundle": "Generar y descargar paquete (ZIP)",
+      "generating": "Generando paquete…",
+      "bundleFailed": "Error al exportar paquete: {error}",
+      "bundlesTitle": "Versiones de paquete exportadas",
+      "bundlesEmpty": "Aún no hay paquetes exportados.",
+      "version": "v{version}",
+      "download": "Descargar",
+      "downloadFailed": "Error de descarga: {error}",
+      "finalBadge": "Informe final",
+      "draftBadge": "Borrador",
+      "templateCustom": "Plantilla personalizada",
+      "templateDefault": "Plantilla predeterminada",
+      "bindingsTitle": "Evidencias de tráfico ordenadas",
+      "bindingsEmpty": "Aún no hay evidencias de tráfico vinculadas.",
+      "attachmentsTitle": "Adjuntos / capturas",
+      "attachmentsDesc": "PNG, JPEG, GIF, WebP, PDF, TXT, LOG, JSON o CSV; máximo 10 MiB por archivo y 25 MiB por vulnerabilidad.",
+      "upload": "Subir adjunto",
+      "uploading": "Subiendo…",
+      "uploaded": "Adjunto subido",
+      "uploadFailed": "Error de subida: {error}",
+      "attachmentsEmpty": "Aún no hay adjuntos.",
+      "deleteAttachment": "Eliminar adjunto",
+      "confirmDeleteAttachment": "¿Eliminar este adjunto?",
+      "deleteFailed": "Error al eliminar: {error}",
+      "autoBind": "Vincular tráfico coincidente automáticamente",
+      "autoBindDone": "Se vincularon automáticamente {count} evidencias de tráfico",
+      "autoBindFailed": "Error de vinculación automática: {error}",
+      "reportPreview": "Vista previa del informe",
+      "curlLabel": "Comando de reproducción",
+      "binaryOmitted": "Cuerpo binario omitido (hash/longitud en metadatos)",
+      "truncatedNotice": "Truncado por límite de tamaño",
+      "downloadReport": "Descargar informe (.md)",
+      "testAccountsTitle": "Metadatos de cuentas de prueba",
+      "submissionsTitle": "Registro de envíos vinculado",
+      "notePlaceholder": "Nota opcional (sin secretos/PII)",
+      "requestPreview": "Vista previa de solicitud",
+      "responsePreview": "Vista previa de respuesta",
+      "bundleGenerated": "Paquete v{version} generado y descargado",
+      "redactionsCount": "{count} redacción(es)"
     }
   },
   "copyButton": {
@@ -3420,6 +3493,22 @@
       "passivePlaceholder": "crtsh,wayback",
       "passiveNote": "Lista blanca explícita separada por comas. El recon pasivo (subfinder/gau/waybackurls) se rechaza salvo que configures aquí una fuente soportada.",
       "note": "Browser/Playwright/MCP siguen deshabilitados en modo bounty (P1.2). Los binarios de recon incluidos se bloquean en Bash de bounty; solo se permiten los wrappers artex-bounty-tool."
+    },
+    "reportTemplates": {
+      "title": "Plantillas de informe",
+      "desc": "Personalice plantillas Markdown por plataforma de envío. Las predeterminadas rellenan datos verificados; los marcadores deben estar en la lista permitida.",
+      "platform": "Plataforma",
+      "defaultBadge": "Predeterminada",
+      "customBadge": "Personalizada",
+      "bodyPlaceholder": "Plantilla Markdown con marcadores permitidos…",
+      "allowedPlaceholders": "Marcadores permitidos",
+      "save": "Guardar plantilla",
+      "reset": "Restaurar predeterminada",
+      "saved": "Plantilla guardada",
+      "resetDone": "Plantilla predeterminada restaurada",
+      "loadFailed": "Error al cargar plantillas: {error}",
+      "saveFailed": "Error al guardar plantilla: {error}",
+      "resetFailed": "Error al restaurar: {error}"
     }
   },
   "llmPage": {
@@ -4133,6 +4222,32 @@
         "credential_ref": "Referencia de credencial",
         "note": "Nota"
       }
+    },
+    "report": {
+      "button": "Informe",
+      "title": "Informe de vulnerabilidades de la campaña",
+      "platform": "Plantilla de plataforma",
+      "load": "Generar vista previa",
+      "loading": "Generando…",
+      "loadFailed": "Error al generar informe: {error}",
+      "downloadMd": "Descargar Markdown",
+      "downloadFailed": "Error de descarga: {error}",
+      "finalBadge": "Final",
+      "draftBadge": "Borrador",
+      "findingsCount": "{count} vulnerabilidad(es)",
+      "draftCount": "{count} borrador(es)"
+    },
+    "submissions": {
+      "button": "Envíos",
+      "title": "Registro de envíos de la campaña",
+      "empty": "Aún no hay envíos registrados para esta campaña.",
+      "loadFailed": "Error al cargar envíos: {error}",
+      "transition": "Siguiente estado",
+      "apply": "Aplicar",
+      "updated": "Envío actualizado",
+      "updateFailed": "Error al actualizar: {error}",
+      "auditTitle": "Auditoría",
+      "auditEmpty": "Aún no hay auditoría."
     }
   },
   "reconPage": {

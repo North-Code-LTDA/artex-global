@@ -4,10 +4,12 @@ import * as React from "react";
 
 import {
   CpuIcon,
+  FileTextIcon,
   FlaskConicalIcon,
   KeyboardIcon,
   LanguagesIcon,
   RadioTowerIcon,
+  RotateCcwIcon,
   SearchIcon,
   ShieldAlertIcon,
   ShieldCheckIcon,
@@ -15,17 +17,19 @@ import {
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { LOCALE_LABELS, LOCALES, type Locale } from "@/i18n/config";
 import { setActiveLocale, useActiveLocale } from "@/i18n/locale-store";
 import { api } from "@/lib/api";
 import { type ChatSendMode, setChatSendMode, useChatSendMode, useChatSendModeOptions } from "@/lib/chat-send-mode";
-import type { Settings } from "@/lib/types";
+import type { ReportTemplateView, Settings } from "@/lib/types";
 
 import { UpdateCard } from "./_components/update-card";
 
@@ -52,6 +56,12 @@ export default function SystemSettingsPage() {
   const [exportDir, setExportDir] = React.useState("");
   const [savingExportDir, setSavingExportDir] = React.useState(false);
   const [savingGuard, setSavingGuard] = React.useState(false);
+  // P5: configurable report templates per platform.
+  const [reportTemplates, setReportTemplates] = React.useState<ReportTemplateView[]>([]);
+  const [templatePlatform, setTemplatePlatform] = React.useState("generic");
+  const [templateBody, setTemplateBody] = React.useState("");
+  const [savingTemplate, setSavingTemplate] = React.useState(false);
+  const [templatesLoading, setTemplatesLoading] = React.useState(false);
   const [agentTrafficBinding, setAgentTrafficBinding] = React.useState(false);
   const [webSearch, setWebSearch] = React.useState(false);
   const [backend, setBackend] = React.useState("ddgs");
@@ -110,6 +120,58 @@ export default function SystemSettingsPage() {
     setNoaCompaction(!!s.noa_compaction);
   }, []);
 
+  const loadReportTemplates = React.useCallback(
+    async (platform: string) => {
+      setTemplatesLoading(true);
+      try {
+        const r = await api.reportTemplates();
+        setReportTemplates(r.templates);
+        const match = r.templates.find((tp) => tp.platform === platform) ?? r.templates[0];
+        if (match) {
+          setTemplatePlatform(match.platform);
+          setTemplateBody(match.body);
+        }
+      } catch (e) {
+        toast.error(t("reportTemplates.loadFailed", { error: (e as Error).message }));
+      } finally {
+        setTemplatesLoading(false);
+      }
+    },
+    [t],
+  );
+
+  const selectTemplatePlatform = (platform: string) => {
+    const match = reportTemplates.find((tp) => tp.platform === platform);
+    setTemplatePlatform(platform);
+    if (match) setTemplateBody(match.body);
+  };
+
+  const saveReportTemplate = async () => {
+    setSavingTemplate(true);
+    try {
+      await api.setReportTemplate(templatePlatform, templateBody);
+      toast.success(t("reportTemplates.saved"));
+      await loadReportTemplates(templatePlatform);
+    } catch (e) {
+      toast.error(t("reportTemplates.saveFailed", { error: (e as Error).message }));
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const resetReportTemplate = async () => {
+    setSavingTemplate(true);
+    try {
+      await api.resetReportTemplate(templatePlatform);
+      toast.success(t("reportTemplates.resetDone"));
+      await loadReportTemplates(templatePlatform);
+    } catch (e) {
+      toast.error(t("reportTemplates.resetFailed", { error: (e as Error).message }));
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
   const saveWorkers = () => {
     const n = Number(workers);
     if (!Number.isInteger(n) || n <= 0) {
@@ -165,6 +227,13 @@ export default function SystemSettingsPage() {
       .catch(() => undefined)
       .finally(() => setLoaded(true));
   }, [apply]);
+
+  const loadReportTemplatesRef = React.useRef(loadReportTemplates);
+  loadReportTemplatesRef.current = loadReportTemplates;
+  React.useEffect(() => {
+    if (!campaignEnabled) return;
+    void loadReportTemplatesRef.current("");
+  }, [campaignEnabled]);
 
   const toggleTraffic = (v: boolean) => {
     setTrafficCapture(v); // optimistic
@@ -548,6 +617,73 @@ export default function SystemSettingsPage() {
             <p className="text-muted-foreground text-xs">{t("p4Features.note")}</p>
           </CardContent>
         </Card>
+
+        {campaignEnabled ? (
+          <Card className="mb-4 break-inside-avoid md:mb-6">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <FileTextIcon className="size-4" />
+                {t("reportTemplates.title")}
+              </CardTitle>
+              <CardDescription>{t("reportTemplates.desc")}</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-muted-foreground text-xs">{t("reportTemplates.platform")}</span>
+                <Select value={templatePlatform} onValueChange={selectTemplatePlatform}>
+                  <SelectTrigger className="w-56">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {reportTemplates.map((tp) => (
+                      <SelectItem key={tp.platform} value={tp.platform}>
+                        {tp.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {reportTemplates.find((tp) => tp.platform === templatePlatform)?.custom ? (
+                  <Badge variant="secondary">{t("reportTemplates.customBadge")}</Badge>
+                ) : (
+                  <Badge variant="outline">{t("reportTemplates.defaultBadge")}</Badge>
+                )}
+              </div>
+              <Textarea
+                rows={14}
+                className="font-mono text-xs"
+                value={templateBody}
+                disabled={templatesLoading || savingTemplate}
+                placeholder={t("reportTemplates.bodyPlaceholder")}
+                onChange={(e) => setTemplateBody(e.target.value)}
+              />
+              <div className="text-muted-foreground text-xs">
+                <span className="font-medium">{t("reportTemplates.allowedPlaceholders")}: </span>
+                <span className="font-mono">
+                  {(reportTemplates.find((tp) => tp.platform === templatePlatform)?.allowed_placeholders ?? [])
+                    .map((p) => `{{.${p}}}`)
+                    .join(" ")}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => void saveReportTemplate()}
+                  disabled={templatesLoading || savingTemplate}
+                >
+                  {t("reportTemplates.save")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void resetReportTemplate()}
+                  disabled={templatesLoading || savingTemplate}
+                >
+                  <RotateCcwIcon className="size-3.5" /> {t("reportTemplates.reset")}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        ) : null}
 
         <Card className="mb-4 break-inside-avoid md:mb-6">
           <CardHeader>

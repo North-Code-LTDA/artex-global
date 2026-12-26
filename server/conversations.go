@@ -676,6 +676,7 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 				log.Printf("[verifier %d] finish: %v", verifJobID, err)
 			} else if status == db.VerificationJobCompleted {
 				if v, err := s.m.pg.FindingVerificationByID(context.Background(), verifJobID); err == nil && v != nil && v.Status == db.VerificationJobCompleted && v.Verdict == db.VerificationVerified {
+					s.autoBindFindingEvidence(context.Background(), v.FindingID)
 					s.triggerReporterForVerifiedFinding(v)
 				}
 			}

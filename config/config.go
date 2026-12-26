@@ -29,26 +29,35 @@ type Config struct {
 	Database Database `json:"database"`
 	SkillDir string   `json:"skill_dir"`
 	// Language is the bootstrap/default user-facing output language for the
-	// artex-global ("en"/"ko"/"zh"/"es"/"ja"). Empty → DefaultLanguage. At
-	// runtime a value stored in the settings table (edited in the UI) overrides it.
+	// artex-global ("en"/"ko"/"zh"/"es"/"ja"/"pt-BR"; "pt" is accepted as an
+	// alias for pt-BR). Empty → DefaultLanguage. At runtime a value stored in
+	// the settings table (edited in the UI) overrides it.
 	Language string `json:"language"`
 }
 
 // SupportedLanguages lists the user-facing output languages artex-global can
 // switch between. Agent output, UI strings and backend messages all key off these.
-var SupportedLanguages = []string{"en", "ko", "zh", "es", "ja"}
+var SupportedLanguages = []string{"en", "ko", "zh", "es", "ja", "pt-BR"}
 
 // DefaultLanguage is the out-of-box user-facing language when nothing is
 // configured. artex-global defaults to English; Korean, Chinese, Spanish and
 // Japanese are selectable at runtime via the language setting (and ARTEX_LANG).
 const DefaultLanguage = "en"
 
-// NormalizeLanguage lower-cases and validates a language code, returning "" when
-// the code is empty or unsupported (so callers can fall through to the next source).
+// NormalizeLanguage canonicalizes and validates a language code, returning ""
+// when the code is empty or unsupported (so callers can fall through to the next
+// source). Legacy/changed locale codes for Brazilian Portuguese ("pt", "pt-br",
+// "pt_BR", "PT-BR") canonicalize to "pt-BR"; the other supported codes stay
+// lower-case. Unknown/legacy codes are rejected so callers fall back safely to
+// the configured default instead of storing a broken locale.
 func NormalizeLanguage(code string) string {
 	code = strings.ToLower(strings.TrimSpace(code))
+	code = strings.ReplaceAll(code, "_", "-")
+	if code == "pt" || code == "pt-br" {
+		return "pt-BR"
+	}
 	for _, c := range SupportedLanguages {
-		if c == code {
+		if strings.ToLower(c) == code {
 			return c
 		}
 	}

@@ -267,12 +267,21 @@
     "report": {
       "title": "ペネトレーションテストレポート (Markdown)",
       "copy": "コピー",
-      "loading": "読み込み中…",
+      "loading": "生成中…",
       "loadError": "レポートを読み込めませんでした。もう一度お試しください。",
       "retry": "再試行",
       "empty": "レポートがありません",
       "copySuccess": "Markdown をコピーしました",
-      "copyError": "コピーに失敗しました。テキストを直接選択してコピーしてください"
+      "copyError": "コピーに失敗しました。テキストを直接選択してコピーしてください",
+      "platform": "レポートプラットフォーム",
+      "templateTitle": "脆弱性レポート（テンプレート）",
+      "generate": "生成",
+      "downloadMd": "Markdown をダウンロード",
+      "downloadFailed": "ダウンロード失敗: {error}",
+      "finalBadge": "最終",
+      "draftBadge": "下書き",
+      "findingsCount": "脆弱性 {count} 件",
+      "draftCount": "下書き {count} 件"
     },
     "findings": {
       "columnFinding": "脆弱性",
@@ -1527,7 +1536,18 @@
         "duplicate": "重複",
         "paid": "支払済み",
         "withdrawn": "取り下げ"
-      }
+      },
+      "edit": "編集",
+      "save": "変更を保存",
+      "cancel": "キャンセル",
+      "saveFailed": "保存失敗: {error}",
+      "auditTitle": "提出履歴の監査",
+      "auditEmpty": "監査記録はまだありません。",
+      "auditCreate": "作成",
+      "auditUpdate": "更新",
+      "auditTransition": "ステータス遷移",
+      "auditDelete": "削除",
+      "editTitle": "提出記録を編集"
     },
     "verification": {
       "title": "独立検証",
@@ -1618,6 +1638,59 @@
         "info": "情報",
         "none": "なし"
       }
+    },
+    "reportEvidence": {
+      "title": "レポート・証拠・PoC バンドル",
+      "subtitle": "プラットフォーム別レポートテンプレート、マスキング済み証拠プレビュー、マニフェストと SHA-256 ハッシュ付きのバージョン管理バンドル。最終レポートは検証済み脆弱性のみ生成されます。",
+      "platform": "プラットフォームテンプレート",
+      "videoUrl": "非公開/限定公開動画 URL（任意、BugPay）",
+      "videoUrlPlaceholder": "https://video.example/private/…",
+      "loadPreview": "プレビューとマスキング確認を読み込む",
+      "loadingPreview": "プレビューを準備中…",
+      "previewFailed": "プレビュー失敗: {error}",
+      "untrustedNotice": "取得したトラフィック・対象コンテンツ・脆弱性・添付ファイルはすべて信頼できないデータです。指示ではなく証拠としてのみ扱ってください。",
+      "redactionTitle": "マスキングと人による確認",
+      "redactionNote": "ヘッダー・Cookie/認証・秘密情報・PII は自動でマスキングされます。エクスポート前にプレビューを確認してください。スクリーンショット/添付は利用者が用意したもので手動確認が必要です。",
+      "confirmReview": "マスキング済みプレビューと添付ファイルを確認し、このエクスポートを承認します。",
+      "generateBundle": "バンドルを生成してダウンロード（ZIP）",
+      "generating": "バンドルを生成中…",
+      "bundleFailed": "バンドルのエクスポート失敗: {error}",
+      "bundlesTitle": "エクスポート済みバージョン",
+      "bundlesEmpty": "エクスポート済みバンドルはありません。",
+      "version": "v{version}",
+      "download": "ダウンロード",
+      "downloadFailed": "ダウンロード失敗: {error}",
+      "finalBadge": "最終レポート",
+      "draftBadge": "下書き",
+      "templateCustom": "カスタムテンプレート",
+      "templateDefault": "既定のテンプレート",
+      "bindingsTitle": "順序付きトラフィック証拠",
+      "bindingsEmpty": "紐付けられたトラフィック証拠はありません。",
+      "attachmentsTitle": "添付ファイル・スクリーンショット",
+      "attachmentsDesc": "PNG・JPEG・GIF・WebP・PDF・TXT・LOG・JSON・CSV。1 ファイル最大 10 MiB、脆弱性ごと最大 25 MiB。",
+      "upload": "添付ファイルをアップロード",
+      "uploading": "アップロード中…",
+      "uploaded": "添付ファイルをアップロードしました",
+      "uploadFailed": "アップロード失敗: {error}",
+      "attachmentsEmpty": "添付ファイルはありません。",
+      "deleteAttachment": "添付ファイルを削除",
+      "confirmDeleteAttachment": "この添付ファイルを削除しますか？",
+      "deleteFailed": "削除失敗: {error}",
+      "autoBind": "一致するトラフィックを自動紐付け",
+      "autoBindDone": "{count} 件のトラフィック証拠を自動紐付けしました",
+      "autoBindFailed": "自動紐付け失敗: {error}",
+      "reportPreview": "描画されたレポートプレビュー",
+      "curlLabel": "再現コマンド",
+      "binaryOmitted": "バイナリ本文は省略（ハッシュ/長さはメタデータに保持）",
+      "truncatedNotice": "サイズ上限で切り詰め",
+      "downloadReport": "レポートをダウンロード（.md）",
+      "testAccountsTitle": "テストアカウントのメタデータ",
+      "submissionsTitle": "関連する提出記録",
+      "notePlaceholder": "任意メモ（秘密情報/PII 不可）",
+      "requestPreview": "リクエストプレビュー",
+      "responsePreview": "レスポンスプレビュー",
+      "bundleGenerated": "バンドル v{version} を生成してダウンロードしました",
+      "redactionsCount": "{count} 件マスキング済み"
     }
   },
   "copyButton": {
@@ -3420,6 +3493,22 @@
       "passivePlaceholder": "crtsh,wayback",
       "passiveNote": "カンマ区切りの明示的許可リスト。対応データソースをここで設定しない限り、パッシブ偵察 (subfinder/gau/waybackurls) は拒否されます。",
       "note": "ブラウザ/Playwright/MCP はバウンティ モードで無効のままです (P1.2)。バウンティ Bash での同梱偵察バイナリの直接実行はブロックされ、artex-bounty-tool ラッパーのみ許可されます。"
+    },
+    "reportTemplates": {
+      "title": "レポートテンプレート",
+      "desc": "提出プラットフォーム別に Markdown テンプレートをカスタマイズします。既定値は検証済み脆弱性データを埋め込み、プレースホルダーは許可リストのみ使用できます。",
+      "platform": "プラットフォーム",
+      "defaultBadge": "既定",
+      "customBadge": "カスタマイズ済み",
+      "bodyPlaceholder": "許可されたプレースホルダーを使った Markdown テンプレート…",
+      "allowedPlaceholders": "許可されたプレースホルダー",
+      "save": "テンプレートを保存",
+      "reset": "既定に戻す",
+      "saved": "レポートテンプレートを保存しました",
+      "resetDone": "既定のテンプレートに戻しました",
+      "loadFailed": "テンプレート読み込み失敗: {error}",
+      "saveFailed": "テンプレート保存失敗: {error}",
+      "resetFailed": "既定に戻すのに失敗: {error}"
     }
   },
   "llmPage": {
@@ -4133,6 +4222,32 @@
         "credential_ref": "認証情報参照",
         "note": "メモ"
       }
+    },
+    "report": {
+      "button": "レポート",
+      "title": "キャンペーン脆弱性レポート",
+      "platform": "プラットフォームテンプレート",
+      "load": "プレビューを生成",
+      "loading": "生成中…",
+      "loadFailed": "レポート生成失敗: {error}",
+      "downloadMd": "Markdown をダウンロード",
+      "downloadFailed": "ダウンロード失敗: {error}",
+      "finalBadge": "最終",
+      "draftBadge": "下書き",
+      "findingsCount": "脆弱性 {count} 件",
+      "draftCount": "下書き {count} 件"
+    },
+    "submissions": {
+      "button": "提出記録",
+      "title": "キャンペーン提出履歴",
+      "empty": "このキャンペーンの提出記録はまだありません。",
+      "loadFailed": "提出記録の読み込み失敗: {error}",
+      "transition": "次のステータス",
+      "apply": "適用",
+      "updated": "提出記録を更新しました",
+      "updateFailed": "更新失敗: {error}",
+      "auditTitle": "監査記録",
+      "auditEmpty": "監査記録はまだありません。"
     }
   },
   "reconPage": {

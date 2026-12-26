@@ -864,6 +864,65 @@ type Submission struct {
 	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
+type SubmissionAudit struct {
+	ID           int64          `json:"id"`
+	SubmissionID *int64         `json:"submission_id,omitempty"`
+	FindingID    int64          `json:"finding_id"`
+	Platform     string         `json:"platform"`
+	Action       string         `json:"action"`
+	FromStatus   string         `json:"from_status"`
+	ToStatus     string         `json:"to_status"`
+	Changes      map[string]any `json:"changes,omitempty"`
+	Actor        string         `json:"actor"`
+	CreatedAt    time.Time      `json:"created_at"`
+}
+
+type CampaignSubmission struct {
+	Submission
+	FindingTitle       string `json:"finding_title"`
+	FindingVulnClass   string `json:"finding_vulnclass"`
+	FindingStatus      string `json:"finding_status"`
+	VerificationStatus string `json:"verification_status"`
+}
+
+func insertSubmissionAuditTx(ctx context.Context, tx *sql.Tx, submissionID *int64, findingID int64, platform, action, fromStatus, toStatus string, changes map[string]any) error {
+	if changes == nil {
+		changes = map[string]any{}
+	}
+	raw, err := json.Marshal(changes)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO submission_audit(submission_id, finding_id, platform, action, from_status, to_status, changes, actor)
+VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'manual')`, submissionID, findingID, SanitizeMemoryText(platform, 100), action, fromStatus, toStatus, string(raw))
+	return err
+}
+
+// submissionVerifiedGateTx enforces the independent-verification gate at the
+// database layer too: when P3 verification is effectively enabled for a
+// campaign/bounty finding, a submission cannot become ready/submitted unless
+// the finding is verified. Returns ErrConflict otherwise.
+func submissionVerifiedGateTx(ctx context.Context, tx *sql.Tx, findingID int64, targetStatus string) error {
+	if targetStatus != "ready" && targetStatus != "submitted" {
+		return nil
+	}
+	require, err := findingVerificationRequiredTx(ctx, tx, findingID)
+	if err != nil {
+		return err
+	}
+	if !require {
+		return nil
+	}
+	var status string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(verification_status,'unverified') FROM findings WHERE id=$1`, findingID).Scan(&status); err != nil {
+		return err
+	}
+	if status != VerificationVerified {
+		return conflictErr("finding must be independently verified before submission-ready")
+	}
+	return nil
+}
+
 var validSubmissionStatuses = map[string]bool{
 	"draft": true, "ready": true, "submitted": true, "accepted": true,
 	"rejected": true, "duplicate": true, "paid": true, "withdrawn": true,
@@ -1027,6 +1086,9 @@ func (d *DB) CreateSubmission(ctx context.Context, s *Submission) (*Submission, 
 	if conflict {
 		return nil, conflictErr("an active submission already exists for this finding/platform")
 	}
+	if err := submissionVerifiedGateTx(ctx, tx, s.FindingID, s.Status); err != nil {
+		return nil, err
+	}
 	s.ProgramID = ptrFromNull(findingProgram)
 	s.CampaignID = ptrFromNull(findingCampaign)
 	row := tx.QueryRowContext(ctx, `INSERT INTO submissions(finding_id, program_id, campaign_id, platform, external_id, external_url, status, severity, amount, currency, feedback, submitted_at)
@@ -1036,6 +1098,29 @@ RETURNING id, finding_id, program_id, campaign_id, platform, external_id, extern
 		s.FindingID, s.ProgramID, s.CampaignID, s.Platform, s.ExternalID, s.ExternalURL, s.Status, s.Severity, s.Amount, s.Currency, s.Feedback)
 	out, err := scanSubmission(row)
 	if err != nil {
+		return nil, err
+	}
+	changes := map[string]any{}
+	if out.ExternalID != "" {
+		changes["external_id"] = out.ExternalID
+	}
+	if out.ExternalURL != "" {
+		changes["external_url"] = out.ExternalURL
+	}
+	if out.Severity != "" {
+		changes["severity"] = out.Severity
+	}
+	if out.Amount != nil {
+		changes["amount"] = *out.Amount
+	}
+	if out.Currency != "" {
+		changes["currency"] = out.Currency
+	}
+	if out.Feedback != "" {
+		changes["feedback"] = out.Feedback
+	}
+	subID := out.ID
+	if err := insertSubmissionAuditTx(ctx, tx, &subID, out.FindingID, out.Platform, "create", "", out.Status, changes); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1093,6 +1178,8 @@ func (d *DB) UpdateSubmission(ctx context.Context, id int64, patch *Submission) 
 	if err != nil {
 		return nil, err
 	}
+	oldSub := *cur
+	fromStatus := cur.Status
 	if patch.Status != "" && patch.Status != cur.Status {
 		if err := ValidateSubmissionTransition(cur.Status, patch.Status); err != nil {
 			return nil, err
@@ -1123,6 +1210,9 @@ func (d *DB) UpdateSubmission(ctx context.Context, id int64, patch *Submission) 
 	if err := validateSubmissionFields(cur); err != nil {
 		return nil, err
 	}
+	if err := submissionVerifiedGateTx(ctx, tx, cur.FindingID, cur.Status); err != nil {
+		return nil, err
+	}
 	if cur.Status == "draft" || cur.Status == "ready" || cur.Status == "submitted" {
 		if err := lockSubmissionFindingTx(ctx, tx, cur.FindingID); err != nil {
 			return nil, err
@@ -1150,6 +1240,39 @@ func (d *DB) UpdateSubmission(ctx context.Context, id int64, patch *Submission) 
 	if err != nil {
 		return nil, err
 	}
+	changes := map[string]any{}
+	changed := false
+	addChange := func(k string, oldV, newV any) {
+		if fmt.Sprint(oldV) != fmt.Sprint(newV) {
+			changes[k] = map[string]any{"from": oldV, "to": newV}
+			changed = true
+		}
+	}
+	addChange("platform", oldSub.Platform, out.Platform)
+	addChange("external_id", oldSub.ExternalID, out.ExternalID)
+	addChange("external_url", oldSub.ExternalURL, out.ExternalURL)
+	addChange("status", fromStatus, out.Status)
+	addChange("severity", oldSub.Severity, out.Severity)
+	oldAmt, newAmt := any(nil), any(nil)
+	if oldSub.Amount != nil {
+		oldAmt = *oldSub.Amount
+	}
+	if out.Amount != nil {
+		newAmt = *out.Amount
+	}
+	addChange("amount", oldAmt, newAmt)
+	addChange("currency", oldSub.Currency, out.Currency)
+	addChange("feedback", oldSub.Feedback, out.Feedback)
+	if changed {
+		action := "update"
+		if oldSub.Status != out.Status {
+			action = "transition"
+		}
+		subID := out.ID
+		if err := insertSubmissionAuditTx(ctx, tx, &subID, out.FindingID, out.Platform, action, oldSub.Status, out.Status, changes); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -1169,9 +1292,17 @@ func (d *DB) DeleteSubmission(ctx context.Context, id int64) error {
 		}
 		return err
 	}
-	// Preserve audit history once a submission left the drafting workflow.
 	if status != "draft" && status != "ready" && status != "withdrawn" {
 		return conflictErr("cannot delete submission in status %s; keep ledger history", status)
+	}
+	var findingID int64
+	var platform string
+	if err := tx.QueryRowContext(ctx, `SELECT finding_id, platform FROM submissions WHERE id=$1`, id).Scan(&findingID, &platform); err != nil {
+		return err
+	}
+	subID := id
+	if err := insertSubmissionAuditTx(ctx, tx, &subID, findingID, platform, "delete", status, "", map[string]any{"deleted": true}); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM submissions WHERE id=$1`, id); err != nil {
 		return err
@@ -1302,4 +1433,80 @@ func decodeJSONMap(raw []byte) map[string]any {
 	var m map[string]any
 	_ = json.Unmarshal(raw, &m)
 	return m
+}
+
+// ListCampaignSubmissions returns all ledger entries of a campaign, enriched
+// with the finding title/status/verification status for the campaign UI.
+func (d *DB) ListCampaignSubmissions(ctx context.Context, campaignID int64) ([]*CampaignSubmission, error) {
+	rows, err := d.QueryContext(ctx, `SELECT s.id, s.finding_id, s.program_id, s.campaign_id, s.platform, s.external_id, s.external_url,
+ s.status, s.severity, s.amount::double precision, s.currency, s.feedback, s.submitted_at, s.created_at, s.updated_at,
+ COALESCE(f.name,''), COALESCE(f.vulnclass,''), COALESCE(f.status,''), COALESCE(f.verification_status,'unverified')
+FROM submissions s JOIN findings f ON f.id=s.finding_id
+WHERE s.campaign_id=$1 OR f.campaign_id=$1
+ORDER BY s.id DESC`, campaignID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*CampaignSubmission{}
+	for rows.Next() {
+		var cs CampaignSubmission
+		var prog, camp sql.NullInt64
+		var amount sql.NullFloat64
+		var submitted sql.NullTime
+		if err := rows.Scan(&cs.ID, &cs.FindingID, &prog, &camp, &cs.Platform, &cs.ExternalID, &cs.ExternalURL,
+			&cs.Status, &cs.Severity, &amount, &cs.Currency, &cs.Feedback, &submitted, &cs.CreatedAt, &cs.UpdatedAt,
+			&cs.FindingTitle, &cs.FindingVulnClass, &cs.FindingStatus, &cs.VerificationStatus); err != nil {
+			return nil, err
+		}
+		if prog.Valid {
+			v := prog.Int64
+			cs.ProgramID = &v
+		}
+		if camp.Valid {
+			v := camp.Int64
+			cs.CampaignID = &v
+		}
+		if amount.Valid {
+			v := amount.Float64
+			cs.Amount = &v
+		}
+		if submitted.Valid {
+			v := submitted.Time
+			cs.SubmittedAt = &v
+		}
+		out = append(out, &cs)
+	}
+	return out, rows.Err()
+}
+
+// ListSubmissionAudit returns the audit trail for all submissions of a finding.
+func (d *DB) ListSubmissionAudit(ctx context.Context, findingID int64) ([]*SubmissionAudit, error) {
+	return d.listSubmissionAuditQuery(ctx, `SELECT id, submission_id, finding_id, platform, action, from_status, to_status, changes, actor, created_at
+FROM submission_audit WHERE finding_id=$1 ORDER BY id DESC LIMIT 500`, findingID)
+}
+
+// ListSubmissionAuditForSubmission returns the audit trail of one submission.
+func (d *DB) ListSubmissionAuditForSubmission(ctx context.Context, submissionID int64) ([]*SubmissionAudit, error) {
+	return d.listSubmissionAuditQuery(ctx, `SELECT id, submission_id, finding_id, platform, action, from_status, to_status, changes, actor, created_at
+FROM submission_audit WHERE submission_id=$1 OR finding_id=(SELECT finding_id FROM submissions WHERE id=$1) ORDER BY id DESC LIMIT 500`, submissionID)
+}
+
+func (d *DB) listSubmissionAuditQuery(ctx context.Context, q string, args ...any) ([]*SubmissionAudit, error) {
+	rows, err := d.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*SubmissionAudit{}
+	for rows.Next() {
+		var a SubmissionAudit
+		var raw []byte
+		if err := rows.Scan(&a.ID, &a.SubmissionID, &a.FindingID, &a.Platform, &a.Action, &a.FromStatus, &a.ToStatus, &raw, &a.Actor, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(raw, &a.Changes)
+		out = append(out, &a)
+	}
+	return out, rows.Err()
 }

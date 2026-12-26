@@ -30,6 +30,10 @@ const META_BY_LOCALE: Record<Locale, { title: string; description: string }> = {
     title: "ARTEX: 自律型ペネトレーションテストコンソール",
     description: "LLM を活用して自律的にペネトレーションテストを行うシステムコンソール",
   },
+  "pt-BR": {
+    title: "ARTEX: Console de Testes de Penetração Autônomos",
+    description: "Console de sistema orientado por LLM para testes de penetração autônomos",
+  },
 };
 
 export const APP_CONFIG = {

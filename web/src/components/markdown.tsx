@@ -45,6 +45,9 @@ const components: Components = {
   ),
   th: ({ node, ...p }) => <th className="border border-border bg-muted/60 px-2 py-1 text-left font-medium" {...p} />,
   td: ({ node, ...p }) => <td className="border border-border px-2 py-1 align-top" {...p} />,
+  // Never fetch remote images while rendering untrusted target/evidence text
+  // (prevents read-receipt beacons and broken/external assets in reports).
+  img: ({ alt }) => <span className="text-muted-foreground text-xs">[image{alt ? `: ${alt}` : ""}]</span>,
 };
 
 export function Markdown({ text }: { text: string }) {

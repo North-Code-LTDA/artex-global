@@ -111,6 +111,9 @@ func (s *Server) findingVerificationTools() []actool.CoreTool {
 				if err != nil {
 					return actool.Errorf(err.Error()), nil
 				}
+				if v, verr := s.m.pg.FindingVerificationForConversation(ctx, intercept.ConvIDFromContext(ctx)); verr == nil && v != nil && v.Verdict == db.VerificationVerified {
+					s.autoBindFindingEvidence(ctx, v.FindingID)
+				}
 				return jsonResult(map[string]any{"saved": true, "verdict": strings.ToLower(strings.TrimSpace(req.Verdict))})
 			}),
 	}
@@ -696,6 +699,7 @@ func (s *Server) manualFindingVerificationDecision(w http.ResponseWriter, r *htt
 		return
 	}
 	if v != nil && v.Verdict == db.VerificationVerified {
+		s.autoBindFindingEvidence(r.Context(), v.FindingID)
 		s.triggerReporterForVerifiedFinding(v)
 	}
 	writeJSON(w, 200, map[string]any{"verification": v, "manual_decision": true})
@@ -708,6 +712,17 @@ func containsString(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// autoBindFindingEvidence runs the deterministic P5 auto-link best-effort so
+// relevant verification/discovery traffic is attached before reporting/export.
+func (s *Server) autoBindFindingEvidence(ctx context.Context, findingID int64) {
+	if s == nil || s.m == nil || s.m.pg == nil || findingID <= 0 {
+		return
+	}
+	if _, err := s.evidenceStore().AutoBindFindingTraffic(ctx, findingID); err != nil {
+		log.Printf("[evidence] auto-bind finding %d: %v", findingID, err)
+	}
 }
 
 // reporterWaitsForVerification reports whether the automatic reporter trigger

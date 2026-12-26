@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+
+import en from "../../messages/en.json";
+import ptBR from "../../messages/pt-BR.json";
+import { reportPlatformLabel } from "../lib/p5-ui";
+import { isLocale, LOCALE_LABELS, LOCALES } from "./config";
+
+function get(tree: Record<string, unknown>, path: string): unknown {
+  let cur: unknown = tree;
+  for (const part of path.split(".")) {
+    if (!cur || typeof cur !== "object") return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return cur;
+}
+
+function flatKeys(tree: unknown, prefix = ""): string[] {
+  if (tree === null || typeof tree !== "object" || Array.isArray(tree)) return prefix ? [prefix] : [];
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(tree as Record<string, unknown>)) {
+    out.push(...flatKeys(v, prefix ? `${prefix}.${k}` : k));
+  }
+  return out;
+}
+
+const hasKoreanOrHan = (s: string) => /[\uac00-\ud7a3\u3400-\u9fff]/.test(s);
+
+describe("pt-BR locale", () => {
+  it("is exposed by the locale selector", () => {
+    expect([...LOCALES]).toContain("pt-BR");
+    expect(LOCALE_LABELS["pt-BR"]).toBe("Português (BR)");
+    expect(isLocale("pt-BR")).toBe(true);
+  });
+
+  it("has full key parity with English", () => {
+    expect(flatKeys(ptBR).sort()).toEqual(flatKeys(en).sort());
+  });
+
+  it("translates main UI namespaces without Korean/Chinese leakage", () => {
+    const mainPaths = [
+      "nav.item.findings",
+      "nav.item.tasks",
+      "nav.item.campaigns",
+      "nav.item.settings",
+      "settingsPage.title",
+      "settingsPage.language.title",
+      "settingsPage.reportTemplates.title",
+      "settingsPage.findingVerification.title",
+      "settingsPage.guardExport.title",
+      "campaignsPage.title",
+      "campaignsPage.report.title",
+      "campaignsPage.submissions.title",
+      "reconPage.title",
+      "reconPage.importTitle",
+      "tasksPage.create.newTask",
+      "tasksPage.table.findings",
+      "taskDetail.report.templateTitle",
+      "taskDetail.tabs.findings",
+      "findings.title",
+      "findings.reportEvidence.title",
+      "findings.reportEvidence.generateBundle",
+      "findings.verification.title",
+      "findings.submissions.title",
+      "findings.exportDialog.title",
+      "findings.reportEvidence.downloadReport",
+    ];
+    for (const path of mainPaths) {
+      const enVal = get(en, path);
+      const ptVal = get(ptBR, path);
+      expect(typeof ptVal, path).toBe("string");
+      expect(ptVal, path).not.toBe(enVal);
+      expect(hasKoreanOrHan(ptVal as string), path).toBe(false);
+    }
+  });
+
+  it("never leaks Korean/Chinese into pt-BR message strings", () => {
+    const bad: string[] = [];
+    const visit = (node: unknown, path: string) => {
+      if (typeof node === "string") {
+        // Intentional proper names in Chinese are absent from pt-BR UI strings.
+        if (hasKoreanOrHan(node)) bad.push(`${path}: ${node}`);
+        return;
+      }
+      if (node && typeof node === "object") {
+        for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+          visit(v, path ? `${path}.${k}` : k);
+        }
+      }
+    };
+    visit(ptBR, "");
+    expect(bad).toEqual([]);
+  });
+
+  it("localizes platform labels for pt-BR", () => {
+    expect(reportPlatformLabel("generic", "pt-BR")).toBe("Genérico");
+    expect(reportPlatformLabel("bugpay", "pt-BR")).toBe("BugPay");
+    expect(reportPlatformLabel("generic", "en")).toBe("Generic");
+  });
+});
