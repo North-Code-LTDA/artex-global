@@ -9,8 +9,9 @@ Estado: **concluído, validado (QA PASS + reviewer APPROVE) e em produção** em
 imagem nova, postgres/`artex_pgdata` preservados, health=`sha-d2daa1dec9de`,
 `/` 200, rotas protegidas 401, AppArmor `artex-p11-sandbox (enforce)`, sockets
 0600; DB com migrações P13 aplicadas, `campaign_enabled=true`, provider OpenCode
-Go/DeepSeek V4.1 Flash (Max) intacto, `campaigns/tasks/findings=0`, nenhuma
-campanha real/AUVP iniciada.
+Go/DeepSeek V4.1 Flash (Max) intacto, `tasks=0/findings=0` (1 campanha
+pré-existente id=1 "AUVP BugPay — Campanha 2026-12" de 2026-12-24, sem tarefas;
+P13 não criou campanha/tarefa), nenhuma campanha real/AUVP iniciada.
 
 ## Commits (branch `feat/p0-fundacao-campanha`)
 - `332c6b5` — feat P13: orçamento opcional/dinâmico + estimador/telemetria +

@@ -109,8 +109,10 @@ de session header do verifier.
   `campaign_enabled=true`; agentes `goals/planner/mainagent/worker/auto/
   verifier/reporter/retester` com `max_turns=0/run_seconds=0`; default da
   coluna `agents.run_seconds=0`; prompts 23; provider perfil 1 OpenCode Go —
-  DeepSeek V4.1 Flash (Max) com chave/default intactos; `campaigns=0`,
-  `tasks=0`, `findings=0` (nenhuma campanha real AUVP iniciada).
+  DeepSeek V4.1 Flash (Max) com chave/default intactos; `tasks=0`,
+  `findings=0`; 1 campanha pré-existente id=1 "AUVP BugPay — Campanha
+  2026-12" (created_at/updated_at 2026-12-24, sem tarefas; não criada pelo
+  P13). Nenhuma campanha real AUVP iniciada.
 
 ## 5. Limitações / observações
 - Smoke/legado usaram timeout explícito de 480s/task (vs teto de calibração 3h)
