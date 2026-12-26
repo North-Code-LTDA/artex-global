@@ -48,6 +48,18 @@ Status: em validação (QA/reviewer) — 2026-12-26. Fecha o Lote 2 após deploy
   no detalhe do finding, submissões campanha + relatório agregado (diálogo), card de
   templates de relatório em Settings, relatório por template na aba Report da tarefa;
   `Markdown` não carrega imagens remotas (conteúdo de alvo não confiável).
+- **Correções pós-reviewer (rodada 1):** auto-bind determinístico com consulta SQL por
+  janela temporal + host exato (sem `LIMIT 200 ASC` ruidoso/substring), hosts e candidatos
+  ordenados por `(ts,id)`, hook `AutoBindEnabled` ligado a `campaignEnabled` (legado sem
+  auto-bind), watermark de rascunho sempre prefixado e vídeo BugPay por AST, `BundleVersion`
+  preenchido no render, `final` recalculado dentro da transação via
+  `VerificationGateEnabled`, anexos `BYTEA` carregados só no bundle, `SubmissionPatch` com
+  limpeza explícita de campos/`clear_amount` na UI/API, `Content-Disposition` via
+  `mime.FormatMediaType`, `Cache-Control: no-store`/`nosniff` nas respostas JSON P5,
+  heurística de redação ampliada para headers/query (`X-Custom-Auth`, `Authentication`,
+  `pass`, `credential`). Testes adicionados para volume >200, multi-host/cap, hook on/off,
+  watermark/vídeo injetados, `BundleVersion`, gate transacional, limpeza de campos e
+  headers no-store.
 - **Testes:** backend (config/agent/notify/report/db/evidence/server) incluindo golden
   pt-BR sem vazamento coreano/chinês, templates/placeholders, rascunho/final, BugPay/vídeo,
   agregados, redação/curl, auto-bind cap/janela/dedup/edição, bundle ZIP/hashes/limites/
@@ -56,8 +68,19 @@ Status: em validação (QA/reviewer) — 2026-12-26. Fecha o Lote 2 após deploy
   rotas, check-web-cjk 0 vazamentos.
 
 ## Limitações/riscos
-- Redação é por padrões/regex; revisão humana explícita continua obrigatória; anexos são
-  fornecidos pelo usuário e não são redigidos automaticamente (aviso na UI e no manifesto).
+- Redação é por padrões/regex; revisão humana explícita continua obrigatória; anexos de
+  imagem/PDF fornecidos pelo usuário não são redigidos no conteúdo (aviso na UI e no
+  manifesto; anexos texto .txt/.log/.json/.csv são redigidos no upload). Formatos exóticos
+ /ofuscados ainda podem escapar (limitação residual de regex; heurísticas de headers/query
+  ampliadas pós-QA: `pass`, `sid`, `PHPSESSID`, `signature`, `<password>`, `<input>`,
+  `Bearer` curto, continuação de header dobrado).
+- Identificador de conta de teste é mantido como metadado de reprodução (decisão da SPEC);
+  não passar e-mail/senha/segredo como identifier — apenas rótulo/identificador de conta
+  de teste cadastrada pelo operador.
+- Tradução pt-BR cobre os namespaces/fluxos principais (nav, Settings, Campaigns, Recon,
+  Tasks, Findings, verificação, relatórios/exportação, submissões, templates, auth) e o
+  seletor/runtime/6 locales; telas secundárias (parte de taskDetail/agentEditor/llmPage/
+  notifyPage/approval) permanecem parcialmente em inglês como dívida de tradução.
 - O bundle P5 é baixado autenticado pela UI/API e salvo pelo usuário/OpenCode em
   `/srv/work/bugbounty/<programa>/<campanha>/`; o container não monta a árvore de campanhas
   e `export_dir` do P2 não é usado por esse fluxo.

@@ -116,6 +116,8 @@ export function CampaignSubmissionsPanel({ campaignId }: { campaignId: number })
           return;
         }
         body.amount = n;
+      } else {
+        body.clear_amount = true;
       }
       await api.updateSubmission(sub.id, body);
       toast.success(t("updated"));

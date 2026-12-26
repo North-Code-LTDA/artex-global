@@ -292,19 +292,20 @@ func (s *Server) updateSubmission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Platform    string   `json:"platform"`
-		ExternalID  string   `json:"external_id"`
-		ExternalURL string   `json:"external_url"`
-		Status      string   `json:"status"`
-		Severity    string   `json:"severity"`
+		Platform    *string  `json:"platform"`
+		ExternalID  *string  `json:"external_id"`
+		ExternalURL *string  `json:"external_url"`
+		Status      *string  `json:"status"`
+		Severity    *string  `json:"severity"`
 		Amount      *float64 `json:"amount"`
-		Currency    string   `json:"currency"`
-		Feedback    string   `json:"feedback"`
+		ClearAmount bool     `json:"clear_amount"`
+		Currency    *string  `json:"currency"`
+		Feedback    *string  `json:"feedback"`
 	}
 	if !decodeCampaignJSON(w, r, &req) {
 		return
 	}
-	if req.Status == "ready" || req.Status == "submitted" {
+	if req.Status != nil && (*req.Status == "ready" || *req.Status == "submitted") {
 		sub, err := pg.GetSubmission(r.Context(), id)
 		if err != nil {
 			writeCampaignDBErr(w, err)
@@ -314,13 +315,14 @@ func (s *Server) updateSubmission(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 404, "submission not found")
 			return
 		}
-		if !s.submissionVerificationGate(w, sub.FindingID, req.Status) {
+		if !s.submissionVerificationGate(w, sub.FindingID, *req.Status) {
 			return
 		}
 	}
-	out, err := pg.UpdateSubmission(r.Context(), id, &db.Submission{
+	out, err := pg.UpdateSubmissionPatch(r.Context(), id, &db.SubmissionPatch{
 		Platform: req.Platform, ExternalID: req.ExternalID, ExternalURL: req.ExternalURL,
-		Status: req.Status, Severity: req.Severity, Amount: req.Amount, Currency: req.Currency, Feedback: req.Feedback,
+		Status: req.Status, Severity: req.Severity, Amount: req.Amount, ClearAmount: req.ClearAmount,
+		Currency: req.Currency, Feedback: req.Feedback,
 	})
 	if err != nil {
 		writeCampaignDBErr(w, err)

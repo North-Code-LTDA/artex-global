@@ -28,7 +28,7 @@ func (s *Server) listCampaignSubmissions(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"submissions": list, "total": len(list)})
+	writeP5JSON(w, 200, map[string]any{"submissions": list, "total": len(list)})
 }
 
 func (s *Server) listFindingSubmissionAudit(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +55,7 @@ func (s *Server) listFindingSubmissionAudit(w http.ResponseWriter, r *http.Reque
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"audit": list, "total": len(list)})
+	writeP5JSON(w, 200, map[string]any{"audit": list, "total": len(list)})
 }
 
 func (s *Server) listSubmissionAudit(w http.ResponseWriter, r *http.Request) {
@@ -83,5 +83,5 @@ func (s *Server) listSubmissionAudit(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"audit": list, "total": len(list)})
+	writeP5JSON(w, 200, map[string]any{"audit": list, "total": len(list)})
 }

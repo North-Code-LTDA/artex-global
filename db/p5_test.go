@@ -129,6 +129,30 @@ VALUES($1,$2,$3,'IDOR','P5 ledger finding','high','confirmed','summary','unverif
 	if !foundDelete {
 		t.Fatalf("delete audit missing: %+v", audit)
 	}
+	// Presence-based patch allows clearing manual fields/payout amount and audits it.
+	clearSub, err := d.CreateSubmission(ctx, &Submission{FindingID: fid, Platform: "bugcrowd", Status: "draft",
+		ExternalID: "BC-1", ExternalURL: "https://bugcrowd.example/1", Amount: &amount, Currency: "usd", Feedback: "temp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := ""
+	if cleared, err := d.UpdateSubmissionPatch(ctx, clearSub.ID, &SubmissionPatch{
+		ExternalID: &empty, ExternalURL: &empty, Feedback: &empty, ClearAmount: true, Currency: &empty,
+	}); err != nil {
+		t.Fatal(err)
+	} else if cleared.ExternalID != "" || cleared.ExternalURL != "" || cleared.Feedback != "" || cleared.Amount != nil || cleared.Currency != "" {
+		t.Fatalf("clear patch did not clear fields: %+v", cleared)
+	}
+	audit, _ = d.ListSubmissionAudit(ctx, fid)
+	foundClear := false
+	for _, a := range audit {
+		if a.SubmissionID != nil && *a.SubmissionID == clearSub.ID && a.Action == "update" {
+			foundClear = true
+		}
+	}
+	if !foundClear {
+		t.Fatalf("clear update missing audit: %+v", audit)
+	}
 	// With verification feature disabled, legacy unverified ready remains allowed.
 	if err := d.SetSetting(SettingFindingVerificationEnabled, "false"); err != nil {
 		t.Fatal(err)

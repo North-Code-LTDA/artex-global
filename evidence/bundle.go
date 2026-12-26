@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/url"
 	"os"
 	"path"
@@ -44,13 +43,14 @@ var (
 // and evidence bundles. Custom template bodies and Final are decided server-side
 // from settings/verification state (never trusted from the client directly).
 type BundleOptions struct {
-	Platform     string
-	Language     string
-	VideoURL     string
-	Impact       string
-	Conclusion   string
-	TemplateBody string
-	Final        bool
+	Platform                string
+	Language                string
+	VideoURL                string
+	Impact                  string
+	Conclusion              string
+	TemplateBody            string
+	Final                   bool // legacy final flag used when VerificationGateEnabled is false
+	VerificationGateEnabled bool // when true, Final is derived from verification_status inside the tx
 }
 
 // RedactionSummary is the human-review summary shown before export.
@@ -244,7 +244,7 @@ func addLabels(dst []string, src []string) []string {
 func (s *Store) FindingBundlePreview(ctx context.Context, findingID int64, opts BundleOptions) (*BundlePreview, error) {
 	var preview *BundlePreview
 	err := s.DB.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
-		content, nextVersion, err := s.loadBundleContent(ctx, tx, findingID, opts)
+		content, nextVersion, err := s.loadBundleContent(ctx, tx, findingID, opts, false)
 		if err != nil {
 			return err
 		}
@@ -259,7 +259,7 @@ func (s *Store) FindingBundlePreview(ctx context.Context, findingID int64, opts 
 func (s *Store) FindingReportView(ctx context.Context, findingID int64, opts BundleOptions) (*ReportView, error) {
 	var view *ReportView
 	err := s.DB.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
-		content, _, err := s.loadBundleContent(ctx, tx, findingID, opts)
+		content, _, err := s.loadBundleContent(ctx, tx, findingID, opts, false)
 		if err != nil {
 			return err
 		}
@@ -306,7 +306,7 @@ func buildPreview(c *bundleContent, nextVersion int) *BundlePreview {
 	}
 }
 
-func (s *Store) loadBundleContent(ctx context.Context, tx *sql.Tx, findingID int64, opts BundleOptions) (*bundleContent, int, error) {
+func (s *Store) loadBundleContent(ctx context.Context, tx *sql.Tx, findingID int64, opts BundleOptions, includeAttachmentData bool) (*bundleContent, int, error) {
 	platform := report.NormalizePlatform(opts.Platform)
 	if platform == "" {
 		// Accept "bug-pay" style aliases; NormalizePlatform handles the common
@@ -367,7 +367,7 @@ WHERE f.id=$1`, findingID).Scan(&f.ID, &taskID, &programID, &campaignID, &taskNa
 		return nil, 0, err
 	}
 	// Attachments metadata + data
-	attachments, err := loadAttachments(ctx, tx, findingID, true)
+	attachments, err := loadAttachments(ctx, tx, findingID, includeAttachmentData)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -402,8 +402,18 @@ WHERE f.id=$1`, findingID).Scan(&f.ID, &taskID, &programID, &campaignID, &taskNa
 			Curl: art.Preview.Curl, ReqHash: shortHash(art.Preview.ReqHash), RespHash: shortHash(art.Preview.RespHash),
 		})
 	}
+	var nextVersion int
+	if qerr := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0)+1 FROM finding_evidence_bundles WHERE finding_id=$1`, findingID).Scan(&nextVersion); qerr != nil {
+		return nil, 0, qerr
+	}
+	if nextVersion < 1 {
+		nextVersion = 1
+	}
 	// Report data (all untrusted target-derived fields redacted/sanitized).
 	final := opts.Final
+	if opts.VerificationGateEnabled {
+		final = strings.EqualFold(f.VerificationStatus, db.VerificationVerified)
+	}
 	summary := RedactText(f.Summary, 4000)
 	evidenceText := RedactText(f.Evidence, 12000)
 	reportText := RedactText(f.Report, 16000)
@@ -420,7 +430,8 @@ WHERE f.id=$1`, findingID).Scan(&f.ID, &taskID, &programID, &campaignID, &taskNa
 		Platform: platform, Impact: impact, Conclusion: conclusion, VideoURL: db.SanitizeMemoryText(opts.VideoURL, 500),
 		Final: final, Verified: strings.EqualFold(f.VerificationStatus, db.VerificationVerified),
 		GeneratedAt: time.Now().UTC().Format("2006-01-02 15:04:05 UTC"), EvidenceVersion: traffic.Version,
-		Traffic: trafficItems, Attachments: attachmentItems(attachments), Submissions: subs,
+		BundleVersion: nextVersion,
+		Traffic:       trafficItems, Attachments: attachmentItems(attachments), Submissions: subs,
 		TestAccounts: accounts, Verification: verInfo,
 	}
 	if f.VerifiedAt != nil {
@@ -450,13 +461,6 @@ WHERE f.id=$1`, findingID).Scan(&f.ID, &taskID, &programID, &campaignID, &taskNa
 	}
 	if len(attachments) > 0 {
 		redaction.Labels = addLabels(redaction.Labels, []string{"user-attachments-review"})
-	}
-	var nextVersion int
-	if qerr := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0)+1 FROM finding_evidence_bundles WHERE finding_id=$1`, findingID).Scan(&nextVersion); qerr != nil {
-		return nil, 0, qerr
-	}
-	if nextVersion < 1 {
-		nextVersion = 1
 	}
 	return content, nextVersion, nil
 }
@@ -787,20 +791,15 @@ func (s *Store) CreateFindingBundle(ctx context.Context, findingID int64, opts B
 	if !confirmRedaction {
 		return nil, errors.New("redaction review confirmation required")
 	}
-	if _, err := s.AutoBindFindingTraffic(ctx, findingID); err != nil {
-		if strings.Contains(err.Error(), "finding not found") {
-			return nil, err
-		}
-		log.Printf("[evidence] auto-bind finding %d: %v", findingID, err)
-	}
 	var summary *BundleSummary
 	var writtenPath string
 	err := s.DB.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
-		content, nextVersion, err := s.loadBundleContent(ctx, tx, findingID, opts)
+		content, nextVersion, err := s.loadBundleContent(ctx, tx, findingID, opts, true)
 		if err != nil {
 			return err
 		}
 		version := nextVersion
+		content.Redaction.Reviewed = true
 		now := time.Now().UTC()
 		zipBytes, manifest, err := buildBundleZip(content, version, now)
 		if err != nil {
@@ -940,10 +939,14 @@ FROM finding_evidence_bundles WHERE finding_id=$1 AND version=$2`, findingID, ve
 	if err != nil {
 		return nil, nil, err
 	}
+	if report.NormalizePlatform(b.Platform) == "" {
+		return nil, nil, errors.New("invalid stored bundle platform")
+	}
+	b.Platform = report.NormalizePlatform(b.Platform)
 	b.PlatformLabel = report.PlatformLabel(b.Platform, b.Language)
 	b.Draft = !b.Final
 	_ = json.Unmarshal(manifestRaw, &b.Manifest)
-	if len(b.SHA256) < 12 {
+	if len(b.SHA256) < 64 {
 		return nil, nil, errors.New("invalid stored bundle hash")
 	}
 	expected := fmt.Sprintf("bundles/finding-%d/v%d-%s.zip", findingID, version, b.SHA256[:12])

@@ -8,14 +8,21 @@ import (
 	"net"
 	"net/url"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/traffic"
 )
 
 const MaxAutoBindPerFinding = 5
+
+// AutoBindEnabled gates the automatic discovery/verification binding hook used
+// by Store.Record. The server wires it to the campaign feature flag so legacy
+// pentest flows (and tests/standalone stores with no hook) keep their exact
+// pre-P5 record behavior. Explicit AutoBindFindingTraffic calls and P5
+// endpoints are already gated by the server's campaign flag.
+var AutoBindEnabled func() bool
 
 type autoTarget struct {
 	hosts map[string]bool
@@ -136,43 +143,85 @@ FROM finding_verifications WHERE finding_id=$1 AND finished_at IS NOT NULL ORDER
 		for k := range existing {
 			seen[k] = true
 		}
+		hosts := make([]string, 0, len(target.hosts))
+		for host := range target.hosts {
+			hosts = append(hosts, host)
+		}
+		sort.Strings(hosts)
+		trafficDB := s.Traffic.DB()
+		if trafficDB == nil {
+			return nil
+		}
+		type candidate struct {
+			id  string
+			ts  int64
+			ref db.TrafficRef
+		}
+		likeEscape := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+		escPath := likeEscape.Replace(target.path)
+		likePatterns := []string{"%" + escPath, "%" + escPath + "?%", "%" + escPath + "#%", "%" + escPath + "/%"}
 		var refs []db.TrafficRef
 		for _, w := range windows {
 			if len(refs) >= remaining {
 				break
 			}
-			for host := range target.hosts {
-				if len(refs) >= remaining {
-					break
-				}
-				rows, _, perr := s.Traffic.Page(traffic.PageQuery{
-					Host: host, Path: target.path, RespMin: -1, RespMax: -1, Sort: "ts", Order: "asc",
-				}, 0, 200)
-				if perr != nil {
+			var candidates []candidate
+			for _, host := range hosts {
+				// Exact host + bounded time window in SQL avoids the old
+				// LIMIT-200 ascending trap where noisy old traffic crowded out
+				// recent exact matches. URL path patterns are a prefilter; the
+				// exact normalized path check below is authoritative.
+				rows, qerr := trafficDB.QueryContext(ctx, `SELECT id, ts, host, url FROM exchanges
+WHERE ts >= ? AND ts <= ? AND lower(host) = ?
+  AND (url LIKE ? ESCAPE '\' OR url LIKE ? ESCAPE '\' OR url LIKE ? ESCAPE '\' OR url LIKE ? ESCAPE '\')
+ORDER BY ts ASC, id ASC LIMIT 2000`,
+					w.start.Unix(), w.end.Unix(), host,
+					likePatterns[0], likePatterns[1], likePatterns[2], likePatterns[3])
+				if qerr != nil {
 					// Traffic capture is an external SQLite index; failure to read it
 					// must not break finding/verification flows.
 					continue
 				}
-				for _, row := range rows {
-					if len(refs) >= remaining {
-						break
-					}
-					if row.ID == "" || seen[row.ID] {
+				for rows.Next() {
+					var id, rowHost, rowURL string
+					var ts int64
+					if err := rows.Scan(&id, &ts, &rowHost, &rowURL); err != nil {
 						continue
 					}
-					if hostOnly(row.Host) != host {
+					if id == "" || seen[id] {
 						continue
 					}
-					if normalizeURLPath(row.URL) != target.path {
+					if hostOnly(rowHost) != host {
 						continue
 					}
-					ts := time.Unix(row.TS, 0)
-					if ts.Before(w.start) || ts.After(w.end) {
+					if normalizeURLPath(rowURL) != target.path {
 						continue
 					}
-					seen[row.ID] = true
-					refs = append(refs, db.TrafficRef{TrafficID: row.ID, Role: w.role, Note: w.note})
+					tsTime := time.Unix(ts, 0)
+					if tsTime.Before(w.start) || tsTime.After(w.end) {
+						continue
+					}
+					candidates = append(candidates, candidate{id: id, ts: ts, ref: db.TrafficRef{TrafficID: id, Role: w.role, Note: w.note}})
 				}
+				rows.Close()
+			}
+			// Deterministic order independent of map iteration: chronological,
+			// then traffic id, across all hosts for this window.
+			sort.Slice(candidates, func(i, j int) bool {
+				if candidates[i].ts != candidates[j].ts {
+					return candidates[i].ts < candidates[j].ts
+				}
+				return candidates[i].id < candidates[j].id
+			})
+			for _, c := range candidates {
+				if len(refs) >= remaining {
+					break
+				}
+				if seen[c.id] {
+					continue
+				}
+				seen[c.id] = true
+				refs = append(refs, c.ref)
 			}
 		}
 		if len(refs) == 0 {

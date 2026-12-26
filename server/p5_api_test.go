@@ -321,7 +321,7 @@ func TestP5APILocalizationTemplatesAndReports(t *testing.T) {
 			t.Errorf("generic label not pt-BR: %q", tp.Label)
 		}
 	}
-	custom := "# {{.Title}}\n\n## Descrição\n{{.Description}}\n\n## Impacto\n{{.Impact}}\n\n{{.Video}}"
+	custom := "# {{.Title}} — v{{.BundleVersion}}\n\n## Descrição\n{{.Description}}\n\n## Impacto\n{{.Impact}}\n\n{{.Video}}"
 	rec = fx.do("PUT", "/api/report/templates/generic", map[string]any{"body": custom})
 	if rec.Code != 200 {
 		t.Fatalf("PUT template=%d body=%s", rec.Code, rec.Body.String())
@@ -352,7 +352,7 @@ func TestP5APILocalizationTemplatesAndReports(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &rep); err != nil {
 		t.Fatal(err)
 	}
-	if rep.Final || !rep.Draft || !strings.Contains(rep.Markdown, "RASCUNHO") || rep.Language != "pt-BR" {
+	if rep.Final || !rep.Draft || !strings.Contains(rep.Markdown, "RASCUNHO") || rep.Language != "pt-BR" || !strings.Contains(rep.Markdown, "v1") {
 		t.Fatalf("draft report wrong: %+v", rep)
 	}
 	if hasCJK(rep.Markdown) {
@@ -519,6 +519,9 @@ func TestP5APIEvidenceLedgerAndDownload(t *testing.T) {
 	rec = fx.do("GET", fmt.Sprintf("/api/findings/%d/evidence/preview?platform=bugpay&video_url=https://video.example.test/v/1", fx.findingID), nil)
 	if rec.Code != 200 {
 		t.Fatalf("preview status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("preview missing no-store/nosniff headers: %v", rec.Header())
 	}
 	var preview struct {
 		Final    bool   `json:"final"`
@@ -706,6 +709,35 @@ func TestP5APIEvidenceLedgerAndDownload(t *testing.T) {
 	rec = fx.do("GET", fmt.Sprintf("/api/campaigns/%d/submissions", fx.campaignID), nil)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"finding_title":"P5 API finding"`) || !strings.Contains(rec.Body.String(), `"external_id":"BP-1"`) || !strings.Contains(rec.Body.String(), `"amount":120.5`) || !strings.Contains(rec.Body.String(), `"verification_status":"verified"`) {
 		t.Fatalf("campaign submissions wrong status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// Presence-based API patch can clear manual fields and payout amount.
+	rec = fx.do("POST", fmt.Sprintf("/api/findings/%d/submissions", fx.findingID), map[string]any{
+		"platform": "bugcrowd", "status": "draft", "external_id": "BC-1", "external_url": "https://bugcrowd.example/sub/1",
+		"feedback": "temp", "amount": 10, "currency": "usd",
+	})
+	if rec.Code != 201 {
+		t.Fatalf("create clear submission status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var sub2 struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &sub2)
+	rec = fx.do("PATCH", fmt.Sprintf("/api/submissions/%d", sub2.ID), map[string]any{
+		"external_id": "", "external_url": "", "feedback": "", "currency": "", "clear_amount": true,
+	})
+	if rec.Code != 200 {
+		t.Fatalf("clear patch status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var cleared struct {
+		ExternalID  string   `json:"external_id"`
+		ExternalURL string   `json:"external_url"`
+		Feedback    string   `json:"feedback"`
+		Currency    string   `json:"currency"`
+		Amount      *float64 `json:"amount"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &cleared)
+	if cleared.ExternalID != "" || cleared.ExternalURL != "" || cleared.Feedback != "" || cleared.Currency != "" || cleared.Amount != nil {
+		t.Fatalf("clear patch did not clear fields: %+v", cleared)
 	}
 	// Delete attachment endpoint.
 	if rec := fx.do("DELETE", fmt.Sprintf("/api/findings/%d/attachments/%d", fx.findingID, att.ID), nil); rec.Code != 200 {

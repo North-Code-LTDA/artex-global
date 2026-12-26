@@ -26,12 +26,14 @@ var (
 	rePEMPrivateKey = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
 	reURLUserinfo   = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.-]*://)[^/?#\s@]+@`)
 	reHeaderValue   = regexp.MustCompile(`(?i)\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token|api-key)\s*:\s*[^\n]+`)
-	reSecretKV      = regexp.MustCompile(`(?i)(["']?[a-z0-9_.-]*(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|authorization|cookie|session(?:_id)?|csrf(?:_token)?|credential|private[_-]?key|client[_-]?secret)[a-z0-9_.-]*["']?(?:\s*[:=]\s*|\s+(?:is|was)\s*[:=]?\s*))(?:"[^"]*"|'[^']*'|[^\n,;&]+)`)
+	reSecretKV      = regexp.MustCompile(`(?i)(["']?[a-z0-9_.-]*(?:password|passwd|pass|pwd|secret|token|api[_-]?key|apikey|authorization|cookie|session(?:_id)?|sess(?:ion)?(?:id)?|sid|csrf(?:_token)?|credential|private[_-]?key|client[_-]?secret|signature)[a-z0-9_.-]*["']?(?:\s*[:=]\s*|\s+(?:is|was)\s*[:=]?\s*))(?:"[^"]*"|'[^']*'|[^\n,;&]+)`)
+	reTagSecret     = regexp.MustCompile(`(?is)<(password|passwd|pwd|secret|token|api[_-]?key|authorization|cookie)\b[^>]*>[^<]*</[a-z0-9:_-]+>`)
+	reInputSecret   = regexp.MustCompile(`(?is)<input\b[^>]*(?:\b(?:name|id)\s*=\s*["']?(?:password|passwd|pwd|secret|token|api[_-]?key)["']?|\btype\s*=\s*["']?password["']?)[^>]*>`)
 	reRefDanger     = regexp.MustCompile(`(?i)(\b[A-Za-z0-9_.-]+\s*=\s*\S+|-----BEGIN|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.)`)
 	reRefAllowed    = regexp.MustCompile(`(?i)\bref:[A-Za-z0-9_.\-/]+`)
 	reRefPlainURL   = regexp.MustCompile(`(?i)\bhttps?://[^\s"'<>]+`)
 	reRefColonPair  = regexp.MustCompile(`\S+:\S+`)
-	reBearer        = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
+	reBearer        = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{1,}`)
 	reJWT           = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b`)
 	reAWSAccessKey  = regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)
 	reGitHubToken   = regexp.MustCompile(`\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b`)
@@ -53,6 +55,8 @@ var (
 func redactSecrets(s string) string {
 	s = strings.ToValidUTF8(s, "")
 	s = rePEMPrivateKey.ReplaceAllString(s, "[REDACTED_PRIVATE_KEY]")
+	s = reTagSecret.ReplaceAllString(s, "[REDACTED_TAG]")
+	s = reInputSecret.ReplaceAllString(s, "[REDACTED_INPUT]")
 	s = reHeaderValue.ReplaceAllStringFunc(s, func(m string) string {
 		// Keep the header name, redact the entire value (including multiple cookies).
 		if i := strings.IndexByte(m, ':'); i > 0 {
@@ -1164,7 +1168,59 @@ func (d *DB) GetSubmission(ctx context.Context, id int64) (*Submission, error) {
  amount::double precision, currency, feedback, submitted_at, created_at, updated_at FROM submissions WHERE id=$1`, id))
 }
 
+type SubmissionPatch struct {
+	Platform    *string
+	ExternalID  *string
+	ExternalURL *string
+	Status      *string
+	Severity    *string
+	Amount      *float64
+	ClearAmount bool
+	Currency    *string
+	Feedback    *string
+}
+
+// UpdateSubmission preserves the legacy P2 patch semantics where empty string
+// fields mean "no change" (callers such as older agent/tests use a Submission
+// struct as patch). New UI/API clearing uses UpdateSubmissionPatch.
 func (d *DB) UpdateSubmission(ctx context.Context, id int64, patch *Submission) (*Submission, error) {
+	if patch == nil {
+		return nil, validationErr("body is required")
+	}
+	p := &SubmissionPatch{}
+	if patch.Platform != "" {
+		p.Platform = &patch.Platform
+	}
+	if patch.ExternalID != "" {
+		p.ExternalID = &patch.ExternalID
+	}
+	if patch.ExternalURL != "" {
+		p.ExternalURL = &patch.ExternalURL
+	}
+	if patch.Status != "" {
+		p.Status = &patch.Status
+	}
+	if patch.Severity != "" {
+		p.Severity = &patch.Severity
+	}
+	if patch.Currency != "" {
+		p.Currency = &patch.Currency
+	}
+	if patch.Feedback != "" {
+		p.Feedback = &patch.Feedback
+	}
+	if patch.Amount != nil {
+		p.Amount = patch.Amount
+	}
+	return d.UpdateSubmissionPatch(ctx, id, p)
+}
+
+// UpdateSubmissionPatch applies an explicit presence-based patch: provided
+// string pointers replace the field even with an empty value (allowing users to
+// clear manual ID/URL/feedback/currency), ClearAmount removes the payout amount,
+// and nil pointers leave fields unchanged. All transitions remain validated and
+// audited in the same transaction.
+func (d *DB) UpdateSubmissionPatch(ctx context.Context, id int64, patch *SubmissionPatch) (*Submission, error) {
 	if patch == nil {
 		return nil, validationErr("body is required")
 	}
@@ -1180,31 +1236,33 @@ func (d *DB) UpdateSubmission(ctx context.Context, id int64, patch *Submission) 
 	}
 	oldSub := *cur
 	fromStatus := cur.Status
-	if patch.Status != "" && patch.Status != cur.Status {
-		if err := ValidateSubmissionTransition(cur.Status, patch.Status); err != nil {
+	if patch.Status != nil && *patch.Status != "" && *patch.Status != cur.Status {
+		if err := ValidateSubmissionTransition(cur.Status, *patch.Status); err != nil {
 			return nil, err
 		}
-		cur.Status = patch.Status
+		cur.Status = *patch.Status
 	}
-	if patch.Platform != "" {
-		cur.Platform = SanitizeMemoryText(patch.Platform, 100)
+	if patch.Platform != nil {
+		cur.Platform = SanitizeMemoryText(*patch.Platform, 100)
 	}
-	if patch.ExternalID != "" {
-		cur.ExternalID = SanitizeMemoryText(patch.ExternalID, 200)
+	if patch.ExternalID != nil {
+		cur.ExternalID = SanitizeMemoryText(*patch.ExternalID, 200)
 	}
-	if patch.ExternalURL != "" {
-		cur.ExternalURL = SanitizeMemoryText(patch.ExternalURL, 500)
+	if patch.ExternalURL != nil {
+		cur.ExternalURL = SanitizeMemoryText(*patch.ExternalURL, 500)
 	}
-	if patch.Severity != "" {
-		cur.Severity = strings.ToLower(SanitizeMemoryText(patch.Severity, 30))
+	if patch.Severity != nil {
+		cur.Severity = strings.ToLower(SanitizeMemoryText(*patch.Severity, 30))
 	}
-	if patch.Feedback != "" {
-		cur.Feedback = SanitizeMemoryText(patch.Feedback, MaxMemoryDetailRunes)
+	if patch.Currency != nil {
+		cur.Currency = strings.ToUpper(SanitizeMemoryText(*patch.Currency, 10))
 	}
-	if patch.Currency != "" {
-		cur.Currency = SanitizeMemoryText(patch.Currency, 10)
+	if patch.Feedback != nil {
+		cur.Feedback = SanitizeMemoryText(*patch.Feedback, MaxMemoryDetailRunes)
 	}
-	if patch.Amount != nil {
+	if patch.ClearAmount {
+		cur.Amount = nil
+	} else if patch.Amount != nil {
 		cur.Amount = patch.Amount
 	}
 	if err := validateSubmissionFields(cur); err != nil {

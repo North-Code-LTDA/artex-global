@@ -36,6 +36,31 @@ var sensitiveHeaderNames = map[string]bool{
 	"proxy-authenticate":  true,
 }
 
+// sensitiveHeaderName covers known auth/cookie headers plus heuristic
+// name patterns (e.g. X-Custom-Auth, Authentication) fail-closed.
+func sensitiveHeaderName(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if sensitiveHeaderNames[name] {
+		return true
+	}
+	for _, token := range []string{"auth", "token", "cookie", "secret", "session", "credential", "csrf", "passw", "api-key", "apikey", "private-key", "access-key", "signature"} {
+		if strings.Contains(name, token) {
+			return true
+		}
+	}
+	return name == "key" || strings.HasSuffix(name, "-key") || strings.HasSuffix(name, "_key")
+}
+
+func sensitiveQueryKey(key string) bool {
+	lk := strings.ToLower(strings.TrimSpace(key))
+	for _, token := range []string{"token", "secret", "pass", "pwd", "auth", "session", "cookie", "csrf", "credential", "cred", "private", "otp", "signature", "sig"} {
+		if strings.Contains(lk, token) {
+			return true
+		}
+	}
+	return lk == "key" || strings.HasSuffix(lk, "_key") || strings.HasSuffix(lk, "-key") || strings.HasPrefix(lk, "key_") || strings.HasPrefix(lk, "key-")
+}
+
 func addLabel(labels []string, label string) []string {
 	for _, l := range labels {
 		if l == label {
@@ -82,10 +107,16 @@ func RedactHTTPHead(head string, maxBytes int) RedactionResult {
 	var b strings.Builder
 	labels := []string{}
 	count := 0
+	prevSensitive := false
 	for i, line := range lines {
 		if i == 0 {
 			// Request/status line: redact any URL userinfo / secret-looking query
-			// values inside the path as well.
+			// values inside the request target as well.
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				fields[1] = RedactURL(fields[1])
+				line = strings.Join(fields, " ")
+			}
 			res := redactText(line, 4096)
 			b.WriteString(res.Text)
 			b.WriteByte('\n')
@@ -93,14 +124,27 @@ func RedactHTTPHead(head string, maxBytes int) RedactionResult {
 			labels = append(labels, res.Labels...)
 			continue
 		}
-		if colon := strings.IndexByte(line, ':'); colon > 0 {
+		if strings.HasPrefix(line, " ") || strings.HasPrefix(line, "\t") {
+			// Folded header continuation: inherit the sensitive status of the
+			// previous header so credentials split across lines never leak.
+			if prevSensitive {
+				b.WriteString(" [REDACTED]\n")
+				count++
+				labels = addLabel(labels, "header:folded")
+				continue
+			}
+		} else if colon := strings.IndexByte(line, ':'); colon > 0 {
 			name := strings.ToLower(strings.TrimSpace(line[:colon]))
-			if sensitiveHeaderNames[name] {
+			if sensitiveHeaderName(name) {
 				b.WriteString(strings.TrimSpace(line[:colon]) + ": [REDACTED]\n")
 				count++
 				labels = addLabel(labels, "header:"+name)
+				prevSensitive = true
 				continue
 			}
+			prevSensitive = false
+		} else if strings.TrimSpace(line) != "" {
+			prevSensitive = false
 		}
 		res := redactText(line, 4096)
 		b.WriteString(res.Text)
@@ -173,11 +217,7 @@ func RedactURL(raw string) string {
 	q := u.Query()
 	changed := false
 	for key := range q {
-		lk := strings.ToLower(key)
-		if strings.Contains(lk, "token") || strings.Contains(lk, "secret") || strings.Contains(lk, "password") ||
-			strings.Contains(lk, "passwd") || strings.Contains(lk, "pwd") || strings.Contains(lk, "auth") ||
-			strings.Contains(lk, "session") || strings.Contains(lk, "cookie") || strings.Contains(lk, "key") ||
-			strings.Contains(lk, "csrf") {
+		if sensitiveQueryKey(key) {
 			q.Set(key, "[REDACTED]")
 			changed = true
 		}
@@ -246,7 +286,7 @@ func headerLines(head string) [][2]string {
 		case "host", "content-length", "transfer-encoding", "connection", "accept-encoding":
 			continue
 		}
-		if sensitiveHeaderNames[ln] {
+		if sensitiveHeaderName(ln) {
 			// Never emit cookies/auth even redacted: callers see only a note in
 			// the manifest redaction summary.
 			continue

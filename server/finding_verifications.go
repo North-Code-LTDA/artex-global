@@ -717,7 +717,7 @@ func containsString(list []string, v string) bool {
 // autoBindFindingEvidence runs the deterministic P5 auto-link best-effort so
 // relevant verification/discovery traffic is attached before reporting/export.
 func (s *Server) autoBindFindingEvidence(ctx context.Context, findingID int64) {
-	if s == nil || s.m == nil || s.m.pg == nil || findingID <= 0 {
+	if s == nil || s.m == nil || s.m.pg == nil || findingID <= 0 || !s.campaignEnabled() {
 		return
 	}
 	if _, err := s.evidenceStore().AutoBindFindingTraffic(ctx, findingID); err != nil {

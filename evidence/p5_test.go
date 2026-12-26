@@ -135,9 +135,9 @@ VALUES($1,$2,$3,$4,'auto','completed','verified',$5,$6,$7,'{"scope_ok":true,"rep
 }
 
 func TestRedactionCurlAndValidation(t *testing.T) {
-	head := "GET /api/users/1?access_token=urlSecret777 HTTP/1.1\r\nHost: api.example.com\r\nAuthorization: Bearer bearerSecret\r\nCookie: sid=cookieSecret; csrf=csrfSecret\r\nX-Api-Key: apiSecret\r\nX-Safe: keep\r\n"
+	head := "GET /api/users/1?access_token=urlSecret777&pass=linePassSecret&credential=lineCredSecret&X-Amz-Signature=querySigSecret HTTP/1.1\r\nHost: api.example.com\r\nAuthorization: Bearer bearerSecret\r\n foldedHeaderSecret\r\nCookie: sid=cookieSecret; csrf=csrfSecret\r\nX-Api-Key: apiSecret\r\nX-Custom-Auth: customAuthSecret\r\nAuthentication: authSchemeSecret\r\nX-Safe: keep\r\n"
 	res := RedactHTTPHead(head, 1<<20)
-	for _, leaked := range []string{"urlSecret777", "bearerSecret", "cookieSecret", "csrfSecret", "apiSecret"} {
+	for _, leaked := range []string{"urlSecret777", "linePassSecret", "lineCredSecret", "querySigSecret", "bearerSecret", "foldedHeaderSecret", "cookieSecret", "csrfSecret", "apiSecret", "customAuthSecret", "authSchemeSecret"} {
 		if strings.Contains(res.Text, leaked) {
 			t.Fatalf("header redaction leaked %q: %s", leaked, res.Text)
 		}
@@ -155,8 +155,8 @@ func TestRedactionCurlAndValidation(t *testing.T) {
 	if !strings.Contains(rb, "[REDACTED") {
 		t.Fatalf("body redaction produced no markers: %s", rb)
 	}
-	u := RedactURL("https://user:passSecret@api.example.com/a?token=urlTokenSec&x=1")
-	for _, leaked := range []string{"passSecret", "urlTokenSec"} {
+	u := RedactURL("https://user:passSecret@api.example.com/a?token=urlTokenSec&pass=shortPass&credential=credVal&x=1")
+	for _, leaked := range []string{"passSecret", "urlTokenSec", "shortPass", "credVal"} {
 		if strings.Contains(u, leaked) {
 			t.Fatalf("URL redaction leaked %q: %s", leaked, u)
 		}
@@ -192,6 +192,12 @@ func TestAutoBindVerificationAndDiscoveryTraffic(t *testing.T) {
 	addVerifiedVerification(t, fx.pg, fx, now.Add(-5*time.Minute), now)
 	reqHead := "GET /api/users/1 HTTP/1.1\r\nHost: " + fx.host + "\r\nAuthorization: Bearer rawAutoSecret\r\n"
 	respHead := "HTTP/1.1 200 OK\r\nSet-Cookie: sid=rawCookieSecret\r\nContent-Type: application/json\r\n"
+	// Volume noise: >200 older exact-path exchanges outside the verification
+	// window must not crowd out recent matches (regression for LIMIT-200 ASC).
+	for i := 0; i < 250; i++ {
+		seedP5Exchange(t, fx.tr, fmt.Sprintf("noise-%03d", i), now.Add(-72*time.Hour-time.Duration(i)*time.Second),
+			fx.host, "GET", "https://"+fx.host+"/api/users/1", reqHead, respHead, nil, []byte("old"))
+	}
 	// 7 exact matching exchanges in the verification window -> capped at 5.
 	for i := 0; i < 7; i++ {
 		seedP5Exchange(t, fx.tr, fmt.Sprintf("match-%d", i), now.Add(-time.Duration(30+i)*time.Second),
@@ -507,9 +513,127 @@ func mapKeys(m map[string][]byte) []string {
 	return out
 }
 
+func TestAutoBindMultiHostDeterministicAndRecordGate(t *testing.T) {
+	fx := newP5Fixture(t, "multihost")
+	ctx := context.Background()
+	now := time.Now().UTC()
+	addVerifiedVerification(t, fx.pg, fx, now.Add(-5*time.Minute), now)
+	// Add a second asset host to the same finding.
+	var secondAsset int64
+	if err := fx.pg.QueryRow(`INSERT INTO assets(type, domain, task_ids) VALUES('subdomain', $1, ARRAY[$2::bigint]) RETURNING id`,
+		"second-"+fx.host, fx.task.ID).Scan(&secondAsset); err != nil {
+		t.Fatal(err)
+	}
+	var aids []int64
+	_ = json.Unmarshal([]byte(fmt.Sprintf("[%d,%d]", fx.assetID, secondAsset)), &aids)
+	rawAids, _ := json.Marshal([]int64{fx.assetID, secondAsset})
+	if _, err := fx.pg.Exec(`UPDATE findings SET asset_ids=$2::jsonb WHERE id=$1`, fx.findingID, string(rawAids)); err != nil {
+		t.Fatal(err)
+	}
+	hosts := []string{fx.host, "second-" + fx.host}
+	// 3 candidates per host with explicit chronological timestamps; cap 5 means
+	// the deterministic earliest five are selected regardless of map order.
+	for i := 0; i < 3; i++ {
+		for hIdx, host := range hosts {
+			id := fmt.Sprintf("mh-%d-%d", hIdx, i)
+			ts := now.Add(-time.Duration(120-(i*2+hIdx)) * time.Second)
+			seedP5Exchange(t, fx.tr, id, ts, host, "GET", "https://"+host+"/api/users/1",
+				"GET /api/users/1 HTTP/1.1\r\nHost: "+host+"\r\n", "HTTP/1.1 200 OK\r\n", nil, []byte("ok"))
+		}
+	}
+	added, err := fx.store.AutoBindFindingTraffic(ctx, fx.findingID)
+	if err != nil || added != MaxAutoBindPerFinding {
+		t.Fatalf("multi-host auto-bind added=%d err=%v", added, err)
+	}
+	list, _ := fx.pg.GetFindingTraffic(ctx, fx.findingID)
+	// Expected earliest five timestamps (largest offsets): mh-0-0(120s), mh-1-0(119s),
+	// mh-0-1(118s), mh-1-1(117s), mh-0-2(116s); mh-1-2(115s) is the deterministic 6th omitted.
+	want := []string{"mh-0-0", "mh-1-0", "mh-0-1", "mh-1-1", "mh-0-2"}
+	if len(list.Bindings) != len(want) {
+		t.Fatalf("bindings=%d want %d", len(list.Bindings), len(want))
+	}
+	for i, b := range list.Bindings {
+		if b.Snapshot.SourceTrafficID != want[i] {
+			t.Fatalf("binding[%d]=%s, want %s (list=%+v)", i, b.Snapshot.SourceTrafficID, want[i], list.Bindings)
+		}
+	}
+
+	// Record-time auto-bind gate: disabled hook must preserve legacy behavior;
+	// enabling it (server wires campaignEnabled) attaches discovery traffic.
+	prevHook := AutoBindEnabled
+	t.Cleanup(func() { AutoBindEnabled = prevHook })
+	AutoBindEnabled = func() bool { return false }
+	fx2 := newP5Fixture(t, "recordgate")
+	in := db.RecordFindingInput{TaskID: fx2.task.ID, ExplorationID: fx2.task.ExplorationID, Worker: "test",
+		VulnClass: "IDOR", Name: "gate off", Severity: "high", Summary: "local", Evidence: "local",
+		AssetIDs: []int64{fx2.assetID}, Endpoint: "/api/users/1", Parameter: "id", RootCause: "missing check"}
+	offRec, err := fx2.store.Record(ctx, in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(offRec.Traffic.Bindings) != 0 {
+		t.Fatalf("Record auto-bound with hook off: %+v", offRec.Traffic.Bindings)
+	}
+	AutoBindEnabled = func() bool { return true }
+	seedP5Exchange(t, fx2.tr, "disc-gate", time.Now().UTC(), fx2.host, "GET", "https://"+fx2.host+"/api/users/1",
+		"GET /api/users/1 HTTP/1.1\r\n", "HTTP/1.1 200 OK\r\n", nil, []byte("ok"))
+	onRec, err := fx2.store.Record(ctx, in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(onRec.Traffic.Bindings) == 0 || onRec.Traffic.Bindings[0].Role != "supporting" {
+		t.Fatalf("Record auto-bind hook on missing discovery binding: %+v", onRec.Traffic.Bindings)
+	}
+}
+
+func TestBundleVersionAndVerificationGateInsideTx(t *testing.T) {
+	fx := newP5Fixture(t, "bundle-version")
+	ctx := context.Background()
+	opts := BundleOptions{Platform: "generic", Language: "pt-BR", TemplateBody: "# {{.Title}} v{{.BundleVersion}}\n\n{{.Description}}",
+		VerificationGateEnabled: true, Final: true} // Final must be ignored when gate enabled
+	preview, err := fx.store.FindingBundlePreview(ctx, fx.findingID, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.Final || !preview.Draft || !strings.Contains(preview.ReportMarkdown, "v1") || !strings.HasPrefix(preview.ReportMarkdown, catalogsNotice()) {
+		t.Fatalf("unverified gate/version preview wrong: final=%v md=%s", preview.Final, preview.ReportMarkdown)
+	}
+	if _, err := fx.store.CreateFindingBundle(ctx, fx.findingID, opts, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.pg.Exec(`UPDATE findings SET verification_status='verified', verified_at=now(), report_final=true WHERE id=$1`, fx.findingID); err != nil {
+		t.Fatal(err)
+	}
+	preview2, err := fx.store.FindingBundlePreview(ctx, fx.findingID, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !preview2.Final || preview2.Draft || !strings.Contains(preview2.ReportMarkdown, "v2") || strings.Contains(preview2.ReportMarkdown, "RASCUNHO") {
+		t.Fatalf("verified gate/version preview wrong: final=%v md=%s", preview2.Final, preview2.ReportMarkdown)
+	}
+	summary, err := fx.store.CreateFindingBundle(ctx, fx.findingID, opts, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.Version != 2 || !summary.Final {
+		t.Fatalf("verified bundle wrong: %+v", summary)
+	}
+}
+
+func catalogsNotice() string {
+	return "> ⚠️ **RASCUNHO"
+}
+
 func TestEvidenceTextRedactionDoesNotLeakKnownSecretFormats(t *testing.T) {
 	cases := []string{
 		"Cookie: session=abc123; csrf=def456",
+		"user=alice&pass=hunter2",
+		"<password>hunter2</password>",
+		`<input name="password" value="hunter2">`,
+		"PHPSESSID=phpsessidsecretvalue123456",
+		"sid=cookieVal123",
+		"Bearer abc123",
+		"https://s3.example/x?X-Amz-Signature=deadbeefcafebabe&x=1",
 		"Set-Cookie: sid=topsecret; HttpOnly",
 		`{"access_token":"tok_ABCDEF123456","refresh_token":"ref_XYZ987654"}`,
 		"client_secret=verysecretclientvalue",
@@ -521,7 +645,7 @@ func TestEvidenceTextRedactionDoesNotLeakKnownSecretFormats(t *testing.T) {
 	}
 	for _, in := range cases {
 		out := RedactText(in, 2000)
-		for _, marker := range []string{"abc123", "def456", "topsecret", "tok_ABCDEF123456", "ref_XYZ987654", "verysecretclientvalue", "supersecretpass", "AKIAIOSFODNN7EXAMPLE", "ghp_abcdefghijklmnopqrstuvwxyz123456", "supersecretbearer", "user@example.com", "123.456.789-09", "4111 1111 1111 1111", "99999-8888"} {
+		for _, marker := range []string{"abc123", "def456", "topsecret", "tok_ABCDEF123456", "ref_XYZ987654", "verysecretclientvalue", "supersecretpass", "AKIAIOSFODNN7EXAMPLE", "ghp_abcdefghijklmnopqrstuvwxyz123456", "supersecretbearer", "user@example.com", "123.456.789-09", "4111 1111 1111 1111", "99999-8888", "hunter2", "phpsessidsecretvalue123456", "cookieVal123", "deadbeefcafebabe"} {
 			if strings.Contains(out, marker) {
 				t.Fatalf("RedactText leaked %q from %q -> %q", marker, in, out)
 			}

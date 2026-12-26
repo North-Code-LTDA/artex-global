@@ -114,7 +114,7 @@ func (s *Server) listReportTemplates(w http.ResponseWriter, r *http.Request) {
 	for _, p := range report.ReportPlatforms {
 		out = append(out, s.reportTemplateView(p, custom, lang))
 	}
-	writeJSON(w, 200, map[string]any{"templates": out, "allowed_placeholders": out[0].AllowedPlaceholders, "language": lang})
+	writeP5JSON(w, 200, map[string]any{"templates": out, "allowed_placeholders": out[0].AllowedPlaceholders, "language": lang})
 }
 
 func (s *Server) updateReportTemplate(w http.ResponseWriter, r *http.Request) {
@@ -161,7 +161,7 @@ func (s *Server) updateReportTemplate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, s.reportTemplateView(platform, custom, s.reportLanguage()))
+	writeP5JSON(w, 200, s.reportTemplateView(platform, custom, s.reportLanguage()))
 }
 
 func (s *Server) deleteReportTemplate(w http.ResponseWriter, r *http.Request) {
@@ -183,33 +183,21 @@ func (s *Server) deleteReportTemplate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, s.reportTemplateView(platform, custom, s.reportLanguage()))
+	writeP5JSON(w, 200, s.reportTemplateView(platform, custom, s.reportLanguage()))
 }
 
-// findingReportFinal decides whether a template/evidence report is final.
-// With independent verification enabled, only verified findings may generate a
-// final report (everything else is an explicitly watermarked draft). When the
-// feature flag is off, legacy behavior is preserved.
-func (s *Server) findingReportFinal(f *db.DBFinding) bool {
-	if f == nil {
-		return false
-	}
-	if !s.settingFindingVerificationEnabled() {
-		return true
-	}
-	return f.VerificationStatus == db.VerificationVerified
-}
-
-func (s *Server) findingReportOpts(pg *db.DB, f *db.DBFinding, platform, videoURL, impact, conclusion string) (evidence.BundleOptions, error) {
+func (s *Server) findingReportOpts(pg *db.DB, platform, videoURL, impact, conclusion string) (evidence.BundleOptions, error) {
 	p := report.NormalizePlatform(platform)
 	if p == "" {
 		return evidence.BundleOptions{}, report.ErrInvalidTemplate
 	}
 	custom := s.loadCustomReportTemplates(pg)
+	gate := s.settingFindingVerificationEnabled()
 	return evidence.BundleOptions{
 		Platform: p, Language: s.reportLanguage(), VideoURL: strings.TrimSpace(videoURL),
 		Impact: impact, Conclusion: conclusion, TemplateBody: custom[p],
-		Final: s.findingReportFinal(f),
+		Final:                   !gate, // legacy flag-off behavior; ignored when gate is enabled
+		VerificationGateEnabled: gate,  // recomputed inside the evidence transaction
 	}, nil
 }
 
@@ -243,7 +231,7 @@ func (s *Server) getFindingReport(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(platformRaw) == "" {
 		platformRaw = "generic"
 	}
-	opts, err := s.findingReportOpts(pg, f, platformRaw, q.Get("video_url"), q.Get("impact"), q.Get("conclusion"))
+	opts, err := s.findingReportOpts(pg, platformRaw, q.Get("video_url"), q.Get("impact"), q.Get("conclusion"))
 	if err != nil {
 		writeErr(w, 400, "invalid report platform")
 		return
@@ -259,7 +247,7 @@ func (s *Server) getFindingReport(w http.ResponseWriter, r *http.Request) {
 		writeDownload(w, name, "text/markdown; charset=utf-8", []byte(view.Markdown))
 		return
 	}
-	writeJSON(w, 200, map[string]any{
+	writeP5JSON(w, 200, map[string]any{
 		"finding_id": fid, "platform": view.Platform, "platform_label": view.PlatformLabel,
 		"language": view.Language, "final": view.Final, "draft": view.Draft,
 		"template_custom": view.TemplateCustom, "markdown": view.Markdown, "report_sha256": view.ReportSHA256,
@@ -308,7 +296,8 @@ func (s *Server) aggregateReportForFindings(ctx context.Context, pg *db.DB, scop
 		if f == nil {
 			continue
 		}
-		opts := evidence.BundleOptions{Platform: p, Language: lang, TemplateBody: custom[p], Final: s.findingReportFinal(f)}
+		gate := s.settingFindingVerificationEnabled()
+		opts := evidence.BundleOptions{Platform: p, Language: lang, TemplateBody: custom[p], Final: !gate, VerificationGateEnabled: gate}
 		view, err := store.FindingReportView(ctx, fid, opts)
 		if err != nil {
 			return "", false, "", "", 0, 0, err
@@ -333,7 +322,7 @@ func writeAggregateReportResponse(w http.ResponseWriter, r *http.Request, scope 
 		writeDownload(w, name, "text/markdown; charset=utf-8", []byte(md))
 		return
 	}
-	writeJSON(w, 200, map[string]any{
+	writeP5JSON(w, 200, map[string]any{
 		"scope": scope, "id": id, "title": title, "platform": platform,
 		"platform_label": report.PlatformLabel(platform, lang), "language": lang,
 		"final": final, "draft": !final, "markdown": md, "findings": total, "draft_count": draftCount,

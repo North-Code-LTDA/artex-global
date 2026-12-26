@@ -66,7 +66,7 @@ func (s *Server) previewFindingEvidence(w http.ResponseWriter, r *http.Request) 
 	if platformRaw == "" {
 		platformRaw = "generic"
 	}
-	opts, err := s.findingReportOpts(pg, f, platformRaw, q.Get("video_url"), q.Get("impact"), q.Get("conclusion"))
+	opts, err := s.findingReportOpts(pg, platformRaw, q.Get("video_url"), q.Get("impact"), q.Get("conclusion"))
 	if err != nil {
 		writeErr(w, 400, "invalid report platform")
 		return
@@ -76,7 +76,7 @@ func (s *Server) previewFindingEvidence(w http.ResponseWriter, r *http.Request) 
 		writeEvidenceError(w, err)
 		return
 	}
-	writeJSON(w, 200, preview)
+	writeP5JSON(w, 200, preview)
 }
 
 func (s *Server) createFindingEvidenceBundle(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +118,7 @@ func (s *Server) createFindingEvidenceBundle(w http.ResponseWriter, r *http.Requ
 	if platformRaw == "" {
 		platformRaw = "generic"
 	}
-	opts, err := s.findingReportOpts(pg, f, platformRaw, req.VideoURL, req.Impact, req.Conclusion)
+	opts, err := s.findingReportOpts(pg, platformRaw, req.VideoURL, req.Impact, req.Conclusion)
 	if err != nil {
 		writeErr(w, 400, "invalid report platform")
 		return
@@ -129,7 +129,7 @@ func (s *Server) createFindingEvidenceBundle(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	summary.DownloadURL = fmt.Sprintf("/api/findings/%d/evidence/bundles/%d/download", fid, summary.Version)
-	writeJSON(w, 201, map[string]any{"bundle": summary})
+	writeP5JSON(w, 201, map[string]any{"bundle": summary})
 }
 
 func (s *Server) listFindingEvidenceBundles(w http.ResponseWriter, r *http.Request) {
@@ -159,7 +159,7 @@ func (s *Server) listFindingEvidenceBundles(w http.ResponseWriter, r *http.Reque
 	for _, b := range list {
 		b.DownloadURL = fmt.Sprintf("/api/findings/%d/evidence/bundles/%d/download", fid, b.Version)
 	}
-	writeJSON(w, 200, map[string]any{"bundles": list, "total": len(list)})
+	writeP5JSON(w, 200, map[string]any{"bundles": list, "total": len(list)})
 }
 
 func (s *Server) downloadFindingEvidenceBundle(w http.ResponseWriter, r *http.Request) {
@@ -194,7 +194,9 @@ func (s *Server) downloadFindingEvidenceBundle(w http.ResponseWriter, r *http.Re
 	defer file.Close()
 	name := fmt.Sprintf("finding-%d-v%d-%s.zip", fid, version, summary.Platform)
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
+	if cd := mime.FormatMediaType("attachment", map[string]string{"filename": name}); cd != "" {
+		w.Header().Set("Content-Disposition", cd)
+	}
 	w.Header().Set("Content-Length", strconv.FormatInt(summary.SizeBytes, 10))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
@@ -215,7 +217,7 @@ func (s *Server) autoBindFindingTraffic(w http.ResponseWriter, r *http.Request) 
 		writeEvidenceError(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "added": added})
+	writeP5JSON(w, 200, map[string]any{"ok": true, "added": added})
 }
 
 func (s *Server) listFindingAttachments(w http.ResponseWriter, r *http.Request) {
@@ -231,7 +233,7 @@ func (s *Server) listFindingAttachments(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"attachments": list, "total": len(list)})
+	writeP5JSON(w, 200, map[string]any{"attachments": list, "total": len(list)})
 }
 
 func (s *Server) uploadFindingAttachment(w http.ResponseWriter, r *http.Request) {
@@ -304,7 +306,7 @@ func (s *Server) uploadFindingAttachment(w http.ResponseWriter, r *http.Request)
 		writeEvidenceError(w, err)
 		return
 	}
-	writeJSON(w, 201, meta)
+	writeP5JSON(w, 201, meta)
 }
 
 func (s *Server) deleteFindingAttachment(w http.ResponseWriter, r *http.Request) {
@@ -324,7 +326,7 @@ func (s *Server) deleteFindingAttachment(w http.ResponseWriter, r *http.Request)
 		writeEvidenceError(w, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true})
+	writeP5JSON(w, 200, map[string]any{"ok": true})
 }
 
 func writeEvidenceError(w http.ResponseWriter, err error) {
@@ -364,4 +366,10 @@ func writeEvidenceError(w http.ResponseWriter, err error) {
 	default:
 		writeErr(w, 500, err.Error())
 	}
+}
+
+func writeP5JSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	writeJSON(w, code, v)
 }

@@ -389,7 +389,6 @@ func DefaultTemplate(platform, lang string) string {
 		bullet(c.tplGeneratedAt, "{{.GeneratedAt}}"),
 		bullet(c.tplAsset, "{{.Asset}}"),
 		"",
-		"{{.DraftNotice}}",
 		"{{.FinalNotice}}",
 	}, "\n")
 	switch p {
@@ -696,12 +695,9 @@ func buildTemplateView(platform, lang string, d FindingData) templateView {
 	if strings.TrimSpace(d.Report) != "" {
 		reportSection = c.tplReportSection + "\n\n" + strings.TrimSpace(d.Report)
 	}
-	draftNotice := ""
 	finalNotice := ""
 	if d.Final {
 		finalNotice = c.tplFinalNotice
-	} else {
-		draftNotice = c.tplDraftNotice
 	}
 	accounts := formatAccounts(d.TestAccounts, c)
 	v := templateView{
@@ -718,9 +714,57 @@ func buildTemplateView(platform, lang string, d FindingData) templateView {
 		Video: video, Identity: formatIdentity(d, c), Verification: formatVerification(d, c),
 		TestAccounts: accounts, Traffic: formatTraffic(d, c), Attachments: formatAttachments(d.Attachments, c),
 		Submissions: formatSubmissions(d.Submissions, c), ReportSection: reportSection,
-		DraftNotice: draftNotice, FinalNotice: finalNotice,
+		DraftNotice: "", FinalNotice: finalNotice,
 	}
 	return v
+}
+
+// templateReferencesField reports whether the parsed template references the
+// given root field. Used for optional sections (e.g., BugPay video) so the
+// decision is structural rather than based on rendered target content.
+func templateReferencesField(n parse.Node, field string) bool {
+	if n == nil {
+		return false
+	}
+	switch x := n.(type) {
+	case *parse.ListNode:
+		if x == nil {
+			return false
+		}
+		for _, c := range x.Nodes {
+			if templateReferencesField(c, field) {
+				return true
+			}
+		}
+	case *parse.ActionNode:
+		return templateReferencesField(x.Pipe, field)
+	case *parse.PipeNode:
+		if x == nil {
+			return false
+		}
+		for _, c := range x.Cmds {
+			if templateReferencesField(c, field) {
+				return true
+			}
+		}
+	case *parse.CommandNode:
+		for _, a := range x.Args {
+			if templateReferencesField(a, field) {
+				return true
+			}
+		}
+	case *parse.FieldNode:
+		return len(x.Ident) > 0 && x.Ident[0] == field
+	case *parse.ChainNode:
+		return templateReferencesField(x.Node, field)
+	case *parse.IfNode:
+		return templateReferencesField(x.Pipe, field) || templateReferencesField(x.List, field) || templateReferencesField(x.ElseList, field)
+	case *parse.RangeNode:
+		return templateReferencesField(x.Pipe, field) || templateReferencesField(x.List, field) || templateReferencesField(x.ElseList, field)
+	case *parse.WithNode:
+		return templateReferencesField(x.Pipe, field) || templateReferencesField(x.List, field) || templateReferencesField(x.ElseList, field)
+	}
+	return false
 }
 
 // RenderTemplate renders a finding report using the custom body (when non-empty)
@@ -757,10 +801,13 @@ func RenderTemplate(platform, customBody, lang string, d FindingData) (string, e
 	}
 	res := strings.TrimSpace(out.String())
 	c := catalogs[lang]
-	if !d.Final && !strings.Contains(res, c.tplDraftNotice) {
+	// Always prepend the draft watermark, independent of rendered content: target
+	// text could otherwise contain the notice string and suppress it in custom
+	// templates that omit {{.DraftNotice}}.
+	if !d.Final {
 		res = c.tplDraftNotice + "\n\n" + res
 	}
-	if p == "bugpay" && strings.TrimSpace(d.VideoURL) != "" && !strings.Contains(res, inline(d.VideoURL)) {
+	if p == "bugpay" && strings.TrimSpace(d.VideoURL) != "" && !templateReferencesField(t.Tree.Root, "Video") {
 		res += "\n\n" + c.tplVideo + "\n\n" + c.tplVideoNote + "\n\n" + inline(d.VideoURL)
 	}
 	return res + "\n", nil
@@ -783,7 +830,9 @@ func RenderAggregate(platform, customBody, lang, scope, title string, items []Fi
 			draftCount++
 		}
 	}
-	final := draftCount == 0
+	// An empty aggregate is not a final report: only verified findings may
+	// produce a final report, so no findings means draft/neutral (final=false).
+	final := len(items) > 0 && draftCount == 0
 	var b strings.Builder
 	heading := c.tplAggregateTask
 	if scope == "campaign" {
@@ -797,7 +846,7 @@ func RenderAggregate(platform, customBody, lang, scope, title string, items []Fi
 	if draftCount > 0 {
 		b.WriteString("\n" + c.tplDraftNotice + "\n")
 		b.WriteString("\n" + c.tplAggregateDraft + "\n")
-	} else {
+	} else if len(items) > 0 {
 		b.WriteString("\n" + c.tplAggregateFinal + "\n")
 	}
 	if len(items) == 0 {

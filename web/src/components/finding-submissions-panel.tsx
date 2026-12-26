@@ -173,6 +173,8 @@ export function FindingSubmissionsPanel({ findingId, readOnly }: { findingId: st
           return;
         }
         body.amount = n;
+      } else {
+        body.clear_amount = true;
       }
       await api.updateSubmission(editing.id, body);
       toast.success(t("updated"));

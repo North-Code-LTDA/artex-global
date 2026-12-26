@@ -133,12 +133,26 @@ func TestTemplateValidationAndDraftWatermark(t *testing.T) {
 	if !strings.Contains(draft, "RASCUNHO") || !strings.Contains(draft, "# T — high") {
 		t.Fatalf("custom draft rendering wrong:\n%s", draft)
 	}
-	// BugPay custom template still surfaces the optional video URL.
-	withVideo, err := RenderTemplate("bugpay", "# {{.Title}}", "en", FindingData{FindingID: 1, Title: "T", Final: true, VideoURL: "https://video.example.test/v/1"})
+	// Target content containing the draft notice or video URL cannot suppress
+	// the renderer-owned draft watermark / optional BugPay video section.
+	setReportLang(t, "pt-BR")
+	notice := catalogs["pt-BR"].tplDraftNotice
+	injected, err := RenderTemplate("generic", "# {{.Title}}\n\n{{.Description}}", "pt-BR", FindingData{
+		FindingID: 1, Title: "T", Summary: "target says: " + notice, Final: false,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(withVideo, "https://video.example.test/v/1") || strings.Contains(strings.ToLower(withVideo), "rascunho") {
+	if !strings.HasPrefix(injected, notice+"\n\n") {
+		t.Fatalf("target content suppressed draft watermark:\n%s", injected)
+	}
+	withVideo, err := RenderTemplate("bugpay", "# {{.Title}}\n\n{{.Description}}", "en", FindingData{
+		FindingID: 1, Title: "T", Summary: "leaked https://video.example.test/v/1", Final: true, VideoURL: "https://video.example.test/v/1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(withVideo, "https://video.example.test/v/1") || !strings.Contains(withVideo, "## Video") || strings.Contains(strings.ToLower(withVideo), "rascunho") {
 		t.Fatalf("custom BugPay video handling wrong:\n%s", withVideo)
 	}
 	// Without a video URL no video section is emitted.
@@ -178,6 +192,13 @@ func TestRenderAggregateFinalFlagAndLocalization(t *testing.T) {
 	}
 	if r, ok := hasHangulOrHan(md); ok {
 		t.Fatalf("aggregate leaked CJK %q", string(r))
+	}
+	emptyMD, emptyFinal, err := RenderAggregate("generic", "", "pt-BR", "campaign", "Campanha Vazia", nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if emptyFinal || strings.Contains(emptyMD, "Todos os itens são relatórios finais") || !strings.Contains(emptyMD, "Nenhuma vulnerabilidade") {
+		t.Fatalf("empty aggregate must not be final: final=%v md=%s", emptyFinal, emptyMD)
 	}
 	for i := range items {
 		items[i].Final = true

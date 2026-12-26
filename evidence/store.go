@@ -194,12 +194,14 @@ func (s *Store) Record(ctx context.Context, in db.RecordFindingInput, refs []db.
 	if err != nil || out == nil {
 		return out, err
 	}
-	// P5: best-effort automatic linking of relevant discovery traffic. The
-	// binding is deterministic (exact host+path+window) and remains editable.
-	if _, aerr := s.AutoBindFindingTraffic(ctx, out.FindingID); aerr != nil {
-		log.Printf("[evidence] auto-bind finding %d: %v", out.FindingID, aerr)
-	} else if updated, gerr := s.DB.GetFindingTraffic(ctx, out.FindingID); gerr == nil {
-		out.Traffic = updated
+	// P5: best-effort automatic linking of relevant discovery traffic, gated by
+	// the host-injected campaign flag so legacy/flag-off flows are unchanged.
+	if AutoBindEnabled != nil && AutoBindEnabled() {
+		if _, aerr := s.AutoBindFindingTraffic(ctx, out.FindingID); aerr != nil {
+			log.Printf("[evidence] auto-bind finding %d: %v", out.FindingID, aerr)
+		} else if updated, gerr := s.DB.GetFindingTraffic(ctx, out.FindingID); gerr == nil {
+			out.Traffic = updated
+		}
 	}
 	return out, nil
 }

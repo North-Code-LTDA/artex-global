@@ -153,6 +153,7 @@ function TaskTemplateReport({ taskId }: { taskId: string }) {
     async (p: string) => {
       setLoading(true);
       setError("");
+      setReport(null);
       try {
         setReport(await api.taskReport(taskId, p));
       } catch {
@@ -188,7 +189,13 @@ function TaskTemplateReport({ taskId }: { taskId: string }) {
           <FileTextIcon className="size-4" /> {t("templateTitle")}
         </CardTitle>
         <div className="flex flex-wrap items-center gap-2">
-          <Select value={platform} onValueChange={(v) => setPlatform(v)}>
+          <Select
+            value={platform}
+            onValueChange={(v) => {
+              setPlatform(v);
+              void load(v);
+            }}
+          >
             <SelectTrigger size="sm" className="w-40" aria-label={t("platform")}>
               <SelectValue />
             </SelectTrigger>
