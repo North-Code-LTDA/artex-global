@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -178,13 +179,40 @@ func parseDirectCIDRs(in []string) ([]directCIDR, error) {
 	return out, nil
 }
 
+const maxLoopbackPorts = 16
+
+// normalizeLoopbackPorts validates task-owned pivot loopback ports.
+func normalizeLoopbackPorts(in []int) ([]int, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	if len(in) > maxLoopbackPorts {
+		return nil, fmt.Errorf("too many loopback ports (%d > %d)", len(in), maxLoopbackPorts)
+	}
+	seen := map[int]bool{}
+	out := make([]int, 0, len(in))
+	for _, p := range in {
+		if p <= 0 || p > 65535 {
+			return nil, fmt.Errorf("invalid loopback port %d", p)
+		}
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	sort.Ints(out)
+	return out, nil
+}
+
 // addRun restricts uid to 127.0.0.1:<proxyPort> and 127.0.0.1:<apiPort> (apiPort
 // may be 0 when toolchain is disabled), plus explicit DirectCIDRs when the
 // operator enabled raw_sockets for the task/user scope (also allows the Docker
 // embedded DNS 127.0.0.11:53 so raw tools can resolve names; DNS answers still
-// cannot widen the iptables destination allowlist). Every rule is owner-matched
-// to the run's unique outer UID; cleanup removes all of them.
-func (m *iptablesManager) addRun(uid, proxyPort, apiPort int, directCIDRs []string) error {
+// cannot widen the iptables destination allowlist) and task-owned managed
+// network-session loopback ports (P12). Every rule is owner-matched to the
+// run's unique outer UID; cleanup removes all of them.
+func (m *iptablesManager) addRun(uid, proxyPort, apiPort int, directCIDRs []string, loopbackPorts []int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.locked {
@@ -197,17 +225,43 @@ func (m *iptablesManager) addRun(uid, proxyPort, apiPort int, directCIDRs []stri
 		return err
 	}
 	rollback := func() {
-		_ = m.removeRunLocked(uid, proxyPort, apiPort, directCIDRs)
+		_ = m.removeRunLocked(uid, proxyPort, apiPort, directCIDRs, loopbackPorts)
 	}
 	if err := addAccept(m.ip4, "-m", "owner", "--uid-owner", uidS,
 		"-d", "127.0.0.1/32", "-p", "tcp", "--dport", portS, "-j", "ACCEPT"); err != nil {
 		return fmt.Errorf("sandbox: iptables allow proxy: %w", err)
+	}
+	// Replies on already-established inbound connections (e.g. a managed
+	// listener/pivot accepting a connection from a later run's allowed
+	// LoopbackPort) must be able to leave the run UID; NEW outbound loopback
+	// connections remain subject to the explicit port/CIDR allowlist+catch-all.
+	// This makes the OUTPUT-only owner-match firewall work for bidirectional
+	// loopback services without opening new destinations.
+	if err := addAccept(m.ip4, "-m", "owner", "--uid-owner", uidS,
+		"-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"); err != nil {
+		rollback()
+		return fmt.Errorf("sandbox: iptables allow established replies: %w", err)
 	}
 	if apiPort > 0 {
 		if err := addAccept(m.ip4, "-m", "owner", "--uid-owner", uidS,
 			"-d", "127.0.0.1/32", "-p", "tcp", "--dport", strconv.Itoa(apiPort), "-j", "ACCEPT"); err != nil {
 			rollback()
 			return fmt.Errorf("sandbox: iptables allow api: %w", err)
+		}
+	}
+	ports, perr := normalizeLoopbackPorts(loopbackPorts)
+	if perr != nil {
+		rollback()
+		return fmt.Errorf("sandbox: loopback ports: %w", perr)
+	}
+	for _, p := range ports {
+		if p == proxyPort || (apiPort > 0 && p == apiPort) {
+			continue // already allowed above; avoid duplicate identical rules
+		}
+		if err := addAccept(m.ip4, "-m", "owner", "--uid-owner", uidS,
+			"-d", "127.0.0.1/32", "-p", "tcp", "--dport", strconv.Itoa(p), "-j", "ACCEPT"); err != nil {
+			rollback()
+			return fmt.Errorf("sandbox: iptables allow loopback port %d: %w", p, err)
 		}
 	}
 	direct, err := parseDirectCIDRs(directCIDRs)
@@ -243,10 +297,10 @@ func (m *iptablesManager) addRun(uid, proxyPort, apiPort int, directCIDRs []stri
 	return nil
 }
 
-func (m *iptablesManager) removeRun(uid, proxyPort, apiPort int, directCIDRs []string) error {
+func (m *iptablesManager) removeRun(uid, proxyPort, apiPort int, directCIDRs []string, loopbackPorts []int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.removeRunLocked(uid, proxyPort, apiPort, directCIDRs)
+	return m.removeRunLocked(uid, proxyPort, apiPort, directCIDRs, loopbackPorts)
 }
 
 func ruleAbsentErr(err error) bool {
@@ -257,7 +311,7 @@ func ruleAbsentErr(err error) bool {
 	return strings.Contains(s, "bad rule") || strings.Contains(s, "does a matching rule exist")
 }
 
-func (m *iptablesManager) removeRunLocked(uid, proxyPort, apiPort int, directCIDRs []string) error {
+func (m *iptablesManager) removeRunLocked(uid, proxyPort, apiPort int, directCIDRs []string, loopbackPorts []int) error {
 	uidS := strconv.Itoa(uid)
 	var firstErr error
 	delRule := func(bin string, args []string) {
@@ -290,6 +344,16 @@ func (m *iptablesManager) removeRunLocked(uid, proxyPort, apiPort int, directCID
 	}
 	delPort(proxyPort)
 	delPort(apiPort)
+	delRule(m.ip4, []string{"-m", "owner", "--uid-owner", uidS,
+		"-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-j", "ACCEPT"})
+	if ports, perr := normalizeLoopbackPorts(loopbackPorts); perr == nil {
+		for _, p := range ports {
+			if p == proxyPort || (apiPort > 0 && p == apiPort) {
+				continue
+			}
+			delPort(p)
+		}
+	}
 	direct, _ := parseDirectCIDRs(directCIDRs)
 	if len(direct) > 0 {
 		for _, d := range direct {

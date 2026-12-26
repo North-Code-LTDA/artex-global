@@ -4574,7 +4574,8 @@
       "mcp_tools": "MCP tools",
       "interactive_shell": "Interactive shell",
       "background_tasks": "Background tasks",
-      "raw_sockets": "Raw sockets (RoE opt-in)"
+      "raw_sockets": "Raw sockets (RoE opt-in)",
+      "network_sessions": "Managed network sessions (pivots/tunnels)"
     },
     "featureHints": {
       "deep_dive": "Allows deep_dive intents with extra turns/time and persistent scratchpad.",
@@ -4587,7 +4588,8 @@
       "mcp_tools": "Exposes MCP tools; stdio MCP runs in the rootless sandbox and HTTP/SSE MCP uses the pinned task proxy.",
       "interactive_shell": "Interactive PTY shell sessions (currently unsupported in the per-run rootless sandbox).",
       "background_tasks": "Background shell tasks (currently unsupported in the per-run rootless sandbox).",
-      "raw_sockets": "Allows direct (non-proxy) sockets only to task-scope/RoE destinations after explicit opt-in (pentest/redteam; off by default, never in bounty)."
+      "raw_sockets": "Allows direct (non-proxy) sockets only to task-scope/RoE destinations after explicit opt-in (pentest/redteam; off by default, never in bounty).",
+      "network_sessions": "Server-managed SOCKS/port-forward/listener/reverse-shell/C2 sessions in pentest/redteam with lifecycle, graph and cleanup; requires raw_sockets and scope/RoE; never in bounty."
     },
     "limits": {
       "deep_dive_default_turns": "Deep-dive default turns",
@@ -4617,7 +4619,61 @@
       "report_render_max_bytes": "Max rendered report bytes",
       "api_token_min_ttl_sec": "API token min TTL (s)",
       "api_token_default_ttl_sec": "API token default TTL (s)",
-      "api_token_max_ttl_sec": "API token max TTL (s)"
+      "api_token_max_ttl_sec": "API token max TTL (s)",
+      "network_session_max_active": "Max active network sessions per task",
+      "network_session_max_ttl_sec": "Network session max TTL (s)"
+    }
+  },
+  "vault": {
+    "title": "Encrypted secret vault",
+    "desc": "Scoped AES-256-GCM vault; the master key stays outside the sandbox/agent. Secret values are write-only and injected ephemerally at execution with audit.",
+    "loadFailed": "Failed to load vault: {error}",
+    "nameRequired": "Name is required",
+    "scopeIdRequired": "Scope ID must be a positive number",
+    "valueRequired": "Secret value is required",
+    "created": "Secret stored",
+    "createFailed": "Failed to create secret: {error}",
+    "revokedToast": "Secret revoked",
+    "revokeFailed": "Failed to revoke secret: {error}",
+    "deletedToast": "Secret deleted",
+    "deleteFailed": "Failed to delete secret: {error}",
+    "rotatedToast": "Secret rotated",
+    "rotateFailed": "Failed to rotate secret: {error}",
+    "confirmDelete": "Delete this vault entry? Audit history is preserved.",
+    "statusOn": "Vault key configured",
+    "statusOff": "Vault unavailable (fail-closed)",
+    "secretNeverShown": "Secret values are write-only and never displayed.",
+    "refresh": "Refresh",
+    "scope": "Scope",
+    "scopeId": "Scope ID",
+    "name": "Name",
+    "kind": "Kind",
+    "description": "Description",
+    "value": "Value",
+    "expiresAt": "Expires at (RFC3339, optional)",
+    "valuePlaceholder": "Write-only secret value",
+    "create": "Store secret",
+    "secretsTitle": "Stored secrets (metadata only)",
+    "includeRevoked": "Include revoked",
+    "loading": "Loading…",
+    "noSecrets": "No secrets registered.",
+    "revoked": "revoked",
+    "active": "active",
+    "expiresLabel": "expires",
+    "rotate": "Rotate",
+    "revoke": "Revoke",
+    "delete": "Delete",
+    "rotatePlaceholder": "New secret value",
+    "rotateSave": "Save rotation",
+    "auditTitle": "Audit",
+    "auditDesc": "Every store/rotate/revoke/delete and injection attempt is recorded without plaintext.",
+    "auditEmpty": "No audit entries yet.",
+    "scopes": {
+      "task": "Task",
+      "campaign": "Campaign",
+      "program": "Program",
+      "company": "Company",
+      "global": "Global"
     }
   }
 }

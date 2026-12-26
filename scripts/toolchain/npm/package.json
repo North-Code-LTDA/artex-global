@@ -1,0 +1,12 @@
+{
+  "name": "artex-playwright-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "P12 pinned Playwright CLI/MCP and browser tooling (npm ci with lockfile).",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@playwright/cli": "0.1.27",
+    "@playwright/mcp": "0.0.88",
+    "playwright": "1.66.1"
+  }
+}

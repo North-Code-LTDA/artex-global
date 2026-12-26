@@ -347,14 +347,14 @@ func TestP8ToolchainProfileCapsAndModeScopeBoundary(t *testing.T) {
 		t.Fatalf("load policy: %v %v", data, err)
 	}
 	pol := egress.BuildPolicy(data, f.s.egressResolver)
-	args, _, _, err := f.s.buildToolchainArgv(context.Background(), "dnsx", "dns", pol, toolchainExecRequest{TaskID: f.taskID, Record: "a"}, f.host, db.EngagementModeBounty)
+	args, _, _, err := f.s.buildToolchainArgv(context.Background(), "dnsx", "dns", pol, toolchainExecRequest{TaskID: f.taskID, Record: "a"}, f.host, db.EngagementModeBounty, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !containsArgPair(args, "-rate-limit", "7") {
 		t.Fatalf("dnsx args missing profile rate: %v", args)
 	}
-	args, _, _, err = f.s.buildToolchainArgv(context.Background(), "katana", "http", pol, toolchainExecRequest{TaskID: f.taskID, Depth: 99}, "https://"+f.host+"/x", db.EngagementModeBounty)
+	args, _, _, err = f.s.buildToolchainArgv(context.Background(), "katana", "http", pol, toolchainExecRequest{TaskID: f.taskID, Depth: 99}, "https://"+f.host+"/x", db.EngagementModeBounty, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

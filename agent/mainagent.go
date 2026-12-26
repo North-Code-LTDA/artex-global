@@ -134,6 +134,9 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 	if IsRedTeamMode(mode) && m.redteamStore != nil && taskID > 0 {
 		base = append(base, NewRedTeamTools(m.redteamStore, taskID, mode)...)
 	}
+	if isNetworkSessionMode(mode) && taskID > 0 {
+		base = append(base, NewNetworkSessionTools()...)
+	}
 	base = prepareBaseToolsForMode(mode, base)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), EngagementMode: mode})
 	tools, def, cleanup := AugmentTools(ctx, "mainagent", base)

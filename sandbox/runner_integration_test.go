@@ -1047,6 +1047,98 @@ for line in sys.stdin:
 	}
 	_ = os.Remove(lockedGrantPath)
 
+	// 9e) P12: grant secrets reach only the child env and are redacted from
+	// returned output; malformed secret keys fail grant consumption.
+	secRunID := fmt.Sprintf("%032x", grantSeq.Add(1))
+	secGrant := Grant{RunID: secRunID, TaskID: 7, IntentID: 11, ProxyToken: proxyToken, CAPEM: caPEM,
+		ExpiresAt: time.Now().Add(2 * time.Minute).Unix(),
+		Secrets:   map[string]string{"PASSWORD": "integration-secret-77"}}
+	secRaw, _ := json.Marshal(secGrant)
+	if err := os.WriteFile(filepath.Join(grants, secRunID+".json"), secRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secRes, secErr := client.Exec(context.Background(), ExecRequest{
+		RunID: secRunID, Command: `printf 'pw=%s\n' "$ARTEX_SECRET_PASSWORD"`, WorkingDir: workDir, TimeoutMS: 5000,
+	})
+	if secErr != nil || secRes.ExitCode != 0 {
+		t.Fatalf("secret exec failed: res=%+v err=%v", secRes, secErr)
+	}
+	if strings.Contains(secRes.Output, "integration-secret-77") || !strings.Contains(secRes.Output, "pw=[REDACTED]") {
+		t.Fatalf("grant secret not redacted in output: %q", secRes.Output)
+	}
+	if _, err := os.Stat(filepath.Join(grants, secRunID+".json")); !os.IsNotExist(err) {
+		t.Fatal("secret grant not consumed")
+	}
+	badSecRunID := fmt.Sprintf("%032x", grantSeq.Add(1))
+	badSecGrant := Grant{RunID: badSecRunID, TaskID: 7, ProxyToken: proxyToken, CAPEM: caPEM,
+		ExpiresAt: time.Now().Add(2 * time.Minute).Unix(), Secrets: map[string]string{"lower": "x"}}
+	badSecRaw, _ := json.Marshal(badSecGrant)
+	if err := os.WriteFile(filepath.Join(grants, badSecRunID+".json"), badSecRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Exec(context.Background(), ExecRequest{RunID: badSecRunID, Command: "true", WorkingDir: workDir, TimeoutMS: 5000}); err == nil || !strings.Contains(err.Error(), "invalid secrets") {
+		t.Fatalf("bad grant secrets error=%v want invalid secrets", err)
+	}
+
+	// 9f) P12: task-owned loopback ports are reachable only when allowed by
+	// LoopbackPorts owner-match rules; without them the per-run UID is rejected.
+	loopLn, lerr := net.Listen("tcp4", "127.0.0.1:0")
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	loopPort := loopLn.Addr().(*net.TCPAddr).Port
+	_ = loopLn.Close()
+	loopServer := fmt.Sprintf(`import socket
+s=socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", %d))
+s.listen(8)
+while True:
+    c,_=s.accept()
+    try:
+        c.recv(4096)
+        c.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 11\r\n\r\nloopback-ok")
+    finally:
+        c.close()
+`, loopPort)
+	loopSID, loopRun, _ := startSession(7, workDir, []string{"python3", "-u", "-c", loopServer}, 45000, false, nil)
+	waitFor(3*time.Second, "loopback http listener", func() bool {
+		c, derr := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", loopPort), 150*time.Millisecond)
+		if derr == nil {
+			_ = c.Close()
+			return true
+		}
+		return false
+	})
+	denyRunID, _, denyGrantPath := newGrant(7, false)
+	denyRes, denyErr := client.Exec(context.Background(), ExecRequest{
+		RunID: denyRunID, Command: fmt.Sprintf("curl -sS --max-time 3 --noproxy '*' http://127.0.0.1:%d/", loopPort),
+		WorkingDir: workDir, TimeoutMS: 6000,
+	})
+	if denyErr != nil {
+		t.Fatalf("deny loopback exec error: %v", denyErr)
+	}
+	if denyRes.ExitCode == 0 || strings.Contains(denyRes.Output, "loopback-ok") {
+		t.Fatalf("loopback port reachable without LoopbackPorts: %+v", denyRes)
+	}
+	_ = os.Remove(denyGrantPath)
+	allowRunID, _, allowGrantPath := newGrant(7, false)
+	allowRes, allowErr := client.Exec(context.Background(), ExecRequest{
+		RunID: allowRunID, Command: fmt.Sprintf("curl -fsS --max-time 3 --noproxy '*' http://127.0.0.1:%d/", loopPort),
+		WorkingDir: workDir, TimeoutMS: 6000, LoopbackPorts: []int{loopPort},
+	})
+	if allowErr != nil || allowRes.ExitCode != 0 || !strings.Contains(allowRes.Output, "loopback-ok") {
+		t.Fatalf("loopback port not reachable with LoopbackPorts: res=%+v err=%v", allowRes, allowErr)
+	}
+	_ = os.Remove(allowGrantPath)
+	if err := client.CancelSession(context.Background(), loopSID); err != nil {
+		t.Fatalf("cancel loopback session: %v", err)
+	}
+	waitFor(6*time.Second, "loopback session cleanup", func() bool { return runDirGone(loopRun) && !chainHasDport() })
+	if rules, rerr := chainRules(); rerr != nil || strings.Contains(rules, "ESTABLISHED") {
+		t.Fatalf("stale ESTABLISHED reply rule after run cleanup: %q err=%v", rules, rerr)
+	}
+
 	// 10) Expired grants are rejected (fail-closed).
 	expiredRunID := fmt.Sprintf("%032x", grantSeq.Add(1))
 	expiredG := Grant{RunID: expiredRunID, TaskID: 7, ProxyToken: proxyToken, CAPEM: caPEM, ExpiresAt: time.Now().Add(-time.Hour).Unix()}

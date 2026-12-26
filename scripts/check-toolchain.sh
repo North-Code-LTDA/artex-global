@@ -9,6 +9,11 @@ WRAPPER="scripts/toolchain/artex-bounty-tool"
 DOCKERFILE="Dockerfile"
 PY_INSTALLER="scripts/toolchain/install-python-tools.sh"
 REQUIREMENTS="scripts/toolchain/requirements-python.txt"
+PY_LOCK="scripts/toolchain/requirements-python.lock.txt"
+NPM_LOCK="scripts/toolchain/npm/package-lock.json"
+GEMFILE="scripts/toolchain/ruby/Gemfile"
+GEMLOCK="scripts/toolchain/ruby/Gemfile.lock"
+SBOM_GEN="scripts/toolchain/generate-sbom.sh"
 APT_PACKAGES="scripts/toolchain/apt-packages.txt"
 
 require() {
@@ -100,12 +105,27 @@ if grep -Eq '^ENV PATH=.*(/opt/artex-tools/bin)' "$DOCKERFILE"; then
 fi
 require "artex-bounty-tool" "$DOCKERFILE"
 require "--ignore-scripts" "$DOCKERFILE"
-require "evil-winrm -v 4.1" "$DOCKERFILE"
 require 'PROD_BIN_DIR = "/opt/artex-tools/bin"' "$WRAPPER"
-# Supply-chain note: npm top-level versions are exact and scripts are disabled;
-# pip requirements are exact-pinned with --no-deps and pip check; gem
-# evil-winrm is pinned by exact version. Full hash/lockfiles are documented as
-# a residual in TOOLCHAIN.md (no partial/insecure lockfiles in the repo).
+# P12 supply chain: verifiable locks + deterministic SBOM. Detailed coverage,
+# hash/integrity validation and SBOM fixture checks run in verify_supply_chain.py.
+for f in "$PY_LOCK" "$REQUIREMENTS" "$NPM_LOCK" "$GEMFILE" "$GEMLOCK" "$SBOM_GEN" \
+         scripts/toolchain/npm/package.json scripts/toolchain/verify_supply_chain.py; do
+  [ -s "$f" ] || { echo "check-toolchain: missing supply-chain file $f" >&2; exit 1; }
+done
+require "requirements-python.lock.txt" "$DOCKERFILE"
+require "scripts/toolchain/npm/package-lock.json" "$DOCKERFILE"
+require "scripts/toolchain/ruby/Gemfile.lock" "$DOCKERFILE"
+require "generate-sbom.sh" "$DOCKERFILE"
+require "/usr/share/artex/sbom.json" "$DOCKERFILE"
+require "bundle install" "$DOCKERFILE"
+require "GEM_HOME=/out/gems" "$DOCKERFILE"
+require "--require-hashes" "$PY_INSTALLER"
+require "--no-deps" "$PY_INSTALLER"
+require "--disable-pip-version-check" "$PY_INSTALLER"
+require "requirements-python.lock.txt" "$PY_INSTALLER"
+require "pip check" "$PY_INSTALLER"
+require "GEM_HOME=/opt/artex-tools/bin/gems" scripts/toolchain/wrappers/evil-winrm
+require "/opt/artex-tools/bin/gems/bin/evil-winrm" scripts/toolchain/wrappers/evil-winrm
 [ "$(grep -cE '^FROM [^ ]+@sha256:[0-9a-f]{64}' "$DOCKERFILE")" -ge 6 ] \
   || { echo "check-toolchain: base images must be digest-pinned" >&2; exit 1; }
 # No unpinned downloads/installs.
@@ -118,8 +138,21 @@ require 'if not resp.get("allowed"):' "$WRAPPER"
 for f in "$INSTALLER" scripts/toolchain/*.sh; do bash -n "$f"; done
 for f in scripts/toolchain/wrappers/*; do sh -n "$f"; done
 bash -n scripts/deploy-prod.sh
-PYTHONDONTWRITEBYTECODE=1 python3 -c "import ast,sys; [ast.parse(open(f, encoding='utf-8').read(), filename=f) for f in sys.argv[1:]]" "$WRAPPER" scripts/toolchain/test_artex_bounty_tool.py
+PYTHONDONTWRITEBYTECODE=1 python3 -c "import ast,sys; [ast.parse(open(f, encoding='utf-8').read(), filename=f) for f in sys.argv[1:]]" "$WRAPPER" scripts/toolchain/test_artex_bounty_tool.py scripts/toolchain/verify_supply_chain.py
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/toolchain/verify_supply_chain.py
 test_count="$(grep -c '^    def test_' scripts/toolchain/test_artex_bounty_tool.py)"
 [ "$test_count" -ge 14 ] || { echo "check-toolchain: expected >=14 wrapper tests, got $test_count" >&2; exit 1; }
-python3 scripts/toolchain/test_artex_bounty_tool.py
-echo "check-toolchain: OK (pins verified per artifact, $test_count wrapper tests passed)"
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/toolchain/test_artex_bounty_tool.py
+echo "check-toolchain: OK (pins verified per artifact, locks/SBOM verified, $test_count wrapper tests passed)"
+
+# P12 managed network-session helper (trusted argv-driven pivot inside sandbox).
+require "artex-pivot" "$DOCKERFILE"
+require "/usr/local/bin/artex-pivot" "$DOCKERFILE"
+python3 -c 'compile(open("scripts/toolchain/artex-pivot").read(), "artex-pivot", "exec")' \
+  || { echo "check-toolchain: invalid artex-pivot helper" >&2; exit 1; }
+[ -x scripts/toolchain/artex-pivot ] || { echo "check-toolchain: artex-pivot must be executable" >&2; exit 1; }
+# P12 artex-pivot loopback-only behavior tests (listener/forward/SOCKS/revshell).
+[ -s scripts/toolchain/test_artex_pivot.py ] || { echo "check-toolchain: missing artex-pivot tests" >&2; exit 1; }
+PYTHONDONTWRITEBYTECODE=1 python3 -W ignore scripts/toolchain/test_artex_pivot.py >/dev/null \
+  || { echo "check-toolchain: artex-pivot tests failed" >&2; exit 1; }
+echo "check-toolchain: artex-pivot helper tests passed"

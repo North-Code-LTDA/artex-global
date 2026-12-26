@@ -59,7 +59,7 @@ func TestP11ToolchainDalfoxArjunArgvAuthorizeAndScope(t *testing.T) {
 
 	dalfoxTarget := "https://" + f.host + "/search?q=1"
 	args, stdin, proxyNeeded, err := f.s.buildToolchainArgv(context.Background(), "dalfox", "active", pol,
-		toolchainExecRequest{TaskID: f.taskID}, dalfoxTarget, db.EngagementModeBounty)
+		toolchainExecRequest{TaskID: f.taskID}, dalfoxTarget, db.EngagementModeBounty, nil)
 	if err != nil {
 		t.Fatalf("dalfox buildToolchainArgv: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestP11ToolchainDalfoxArjunArgvAuthorizeAndScope(t *testing.T) {
 
 	arjunTarget := "https://" + f.host + "/api"
 	args, stdin, proxyNeeded, err = f.s.buildToolchainArgv(context.Background(), "arjun", "active", pol,
-		toolchainExecRequest{TaskID: f.taskID}, arjunTarget, db.EngagementModeBounty)
+		toolchainExecRequest{TaskID: f.taskID}, arjunTarget, db.EngagementModeBounty, nil)
 	if err != nil {
 		t.Fatalf("arjun buildToolchainArgv: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestP11ToolchainDalfoxArjunArgvAuthorizeAndScope(t *testing.T) {
 	for _, tool := range []string{"dalfox", "arjun"} {
 		target := "https://" + f.host + "/pentest"
 		_, _, proxyNeeded, err := f.s.buildToolchainArgv(context.Background(), tool, "active", ptPol,
-			toolchainExecRequest{TaskID: ptID}, target, db.EngagementModePentest)
+			toolchainExecRequest{TaskID: ptID}, target, db.EngagementModePentest, nil)
 		if err != nil || !proxyNeeded {
 			t.Fatalf("pentest %s argv failed: proxyNeeded=%v err=%v", tool, proxyNeeded, err)
 		}
@@ -147,7 +147,7 @@ func TestP11ToolchainDalfoxArjunArgvAuthorizeAndScope(t *testing.T) {
 	for _, tool := range []string{"dalfox", "arjun"} {
 		for _, target := range badTargets {
 			if _, _, _, err := f.s.buildToolchainArgv(context.Background(), tool, "active", pol,
-				toolchainExecRequest{TaskID: f.taskID}, target, db.EngagementModeBounty); err == nil {
+				toolchainExecRequest{TaskID: f.taskID}, target, db.EngagementModeBounty, nil); err == nil {
 				t.Fatalf("buildToolchainArgv %s accepted bad target %q", tool, target)
 			}
 			if _, out := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{
@@ -192,7 +192,7 @@ func TestP11ToolchainDalfoxArjunArgvAuthorizeAndScope(t *testing.T) {
 	for _, tool := range []string{"dalfox", "arjun"} {
 		target := "https://blocked." + f.host + "/x"
 		if _, _, _, err := f.s.buildToolchainArgv(context.Background(), tool, "active", rtPol,
-			toolchainExecRequest{TaskID: rtID}, target, db.EngagementModeRedteam); err == nil {
+			toolchainExecRequest{TaskID: rtID}, target, db.EngagementModeRedteam, nil); err == nil {
 			t.Fatalf("redteam no_touch %s target accepted", tool)
 		}
 		if _, out := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{

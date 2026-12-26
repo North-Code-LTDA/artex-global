@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Autumn-27/artex/vault"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -27,6 +28,10 @@ type SandboxExecRequest struct {
 	Timeout    time.Duration
 	Env        []string
 	Stdin      []byte
+	// SecretRefs maps normalized env suffixes (ARTEX_SECRET_<KEY>) to vault://
+	// references resolved server-side for this run only; values never enter the
+	// agent transcript and are redacted from returned output.
+	SecretRefs map[string]string
 }
 
 // SandboxExecResult is the bounded outcome of a sandboxed command.
@@ -113,6 +118,10 @@ func (t *sandboxBashTool) InputSchema() map[string]any {
 		"properties": map[string]any{
 			"command":    map[string]any{"type": "string", "description": "The shell command to execute."},
 			"timeout_ms": map[string]any{"type": "integer", "description": "Timeout in ms (default 120000, bounded by the server sandbox timeout ceiling)."},
+			"secrets": map[string]any{
+				"type": "object", "additionalProperties": map[string]any{"type": "string"},
+				"description": "Optional vault injection for this command: key -> vault:// reference (max 8). Values are injected only as ARTEX_SECRET_<KEY> env vars in the child process and redacted from output.",
+			},
 		},
 		"required": []any{"command"},
 	}
@@ -139,9 +148,10 @@ func (t *sandboxBashTool) Call(ctx context.Context, input json.RawMessage, tc *a
 		return actool.Errorf("Error: sandboxed Bash is unavailable for this run (fail-closed)"), nil
 	}
 	var in struct {
-		Command         string `json:"command"`
-		TimeoutMS       int    `json:"timeout_ms"`
-		RunInBackground bool   `json:"run_in_background"`
+		Command         string            `json:"command"`
+		TimeoutMS       int               `json:"timeout_ms"`
+		RunInBackground bool              `json:"run_in_background"`
+		Secrets         map[string]string `json:"secrets"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
 		return actool.Errorf("Error: " + err.Error()), nil
@@ -163,10 +173,28 @@ func (t *sandboxBashTool) Call(ctx context.Context, input json.RawMessage, tc *a
 			timeout = maxTimeout
 		}
 	}
+	if len(in.Secrets) > 8 {
+		return actool.Errorf("Error: too many secrets requested (max 8)"), nil
+	}
+	refs := map[string]string{}
+	for rawKey, rawRef := range in.Secrets {
+		key, kerr := vault.NormalizeEnvKey(rawKey)
+		if kerr != nil {
+			return actool.Errorf(fmt.Sprintf("Error: invalid secret key %q: %v", rawKey, kerr)), nil
+		}
+		ref := strings.TrimSpace(rawRef)
+		if ref == "" || len(ref) > 256 || strings.ContainsAny(ref, "\x00\r\n") {
+			return actool.Errorf(fmt.Sprintf("Error: invalid vault reference for secret %q", rawKey)), nil
+		}
+		refs[key] = ref
+	}
 	req := SandboxExecRequest{
 		Tool:    "Bash",
 		Command: in.Command,
 		Timeout: timeout,
+	}
+	if len(refs) > 0 {
+		req.SecretRefs = refs
 	}
 	if tc != nil {
 		req.WorkingDir = tc.WorkingDir

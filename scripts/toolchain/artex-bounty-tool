@@ -47,6 +47,11 @@ TOOLS = {
     "subfinder", "httpx", "katana", "gau", "waybackurls", "dnsx", "ffuf", "nuclei", "sqlmap",
     "dalfox", "arjun",
 }
+# P12 first-class AD/network wrappers: server-side execution only in
+# pentest/redteam with explicit active_tools/scope/RoE/window; credentials are
+# vault:// references (never plaintext passwords) injected ephemerally by the
+# server and redacted from output.
+AD_TOOLS = {"nmap", "nxc", "netexec", "impacket", "certipy", "bloodhound", "enum4linux"}
 PASSIVE_TOOLS = {"subfinder", "gau", "waybackurls"}
 HTTP_TOOLS = {"httpx", "katana", "ffuf", "nuclei", "sqlmap", "dalfox", "arjun"}
 MAX_ASSETS = 2000
@@ -207,6 +212,42 @@ def api_exec(payload: dict) -> str:
             fail(f"tool exited with code {code}: {err}", 4)
         fail(f"tool execution failed: {err}", 4)
     return str(resp.get("stdout") or "")
+
+
+def api_exec_json(payload: dict) -> dict:
+    """Run a structured server-side AD/network wrapper and return the full JSON response."""
+    req_timeout = int(payload.get("timeout") or 120) + 30
+    resp = api_post("/api/toolchain/exec", payload, timeout=req_timeout)
+    if not isinstance(resp, dict):
+        fail("invalid toolchain exec response", 4)
+    if resp.get("timed_out"):
+        fail(f"tool timed out after {payload.get('timeout', 120)}s", 4, timed_out=True)
+    code = resp.get("exit_code", 0)
+    if not resp.get("ok") or code != 0:
+        # Server output is already redacted; still keep the error bounded.
+        err = safe_out(resp.get("stderr") or resp.get("stdout") or resp.get("error") or "", 300)
+        fail(f"tool exited with code {code}: {err}", 4, exit_code=code)
+    return resp
+
+
+def validate_vault_ref(raw: str, flag: str) -> str:
+    ref = (raw or "").strip()
+    if not ref or len(ref) > 256 or not ref.startswith("vault://") or any(ord(c) < 32 for c in ref):
+        fail(f"{flag} must be a vault:// reference", 2)
+    return ref
+
+
+def build_ad_secrets(args) -> dict:
+    secrets = {}
+    pref = getattr(args, "password_ref", "") or ""
+    href = getattr(args, "hash_ref", "") or ""
+    if pref:
+        secrets["password"] = validate_vault_ref(pref, "--password-ref")
+    if href:
+        secrets["hash"] = validate_vault_ref(href, "--hash-ref")
+    if pref and href:
+        fail("use only one of --password-ref or --hash-ref", 2)
+    return secrets
 
 
 def json_lines(text: str):
@@ -563,6 +604,57 @@ def main() -> None:
     p = sub.add_parser("arjun", help="HTTP parameter discovery (active, opt-in only; pinned proxy)")
     p.add_argument("--target", required=True)
 
+    p = sub.add_parser("nmap", help="AD/network port/service scan (pentest/redteam, server-side, scoped)")
+    p.add_argument("--target", required=True)
+    p.add_argument("--ports", default="")
+    p.add_argument("--top-ports", type=int, default=0)
+    p.add_argument("--service-detect", action="store_true")
+    p.add_argument("--scripts", default="")
+
+    for name in ("nxc", "netexec"):
+        p = sub.add_parser(name, help="NetExec AD/network probe (pentest/redteam, vault refs)")
+        p.add_argument("--protocol", required=True)
+        p.add_argument("--target", required=True)
+        p.add_argument("--username", default="")
+        p.add_argument("--domain", default="")
+        p.add_argument("--dc-ip", default="")
+        p.add_argument("--command", default="")
+        p.add_argument("--password-ref", default="")
+        p.add_argument("--hash-ref", default="")
+
+    p = sub.add_parser("impacket", help="Impacket AD tool (pentest/redteam, vault refs)")
+    p.add_argument("--script", required=True)
+    p.add_argument("--target", required=True)
+    p.add_argument("--username", default="")
+    p.add_argument("--domain", default="")
+    p.add_argument("--dc-ip", default="")
+    p.add_argument("--command", default="")
+    p.add_argument("--password-ref", default="")
+    p.add_argument("--hash-ref", default="")
+
+    p = sub.add_parser("certipy", help="Certipy AD CS enumeration/request (pentest/redteam, vault refs)")
+    p.add_argument("--action", default="find", choices=["find", "req"])
+    p.add_argument("--target", required=True)
+    p.add_argument("--username", required=True)
+    p.add_argument("--domain", default="")
+    p.add_argument("--ca", default="")
+    p.add_argument("--template", default="")
+    p.add_argument("--password-ref", default="")
+    p.add_argument("--hash-ref", default="")
+
+    p = sub.add_parser("bloodhound", help="BloodHound AD collector (pentest/redteam, vault refs)")
+    p.add_argument("--target", required=True)
+    p.add_argument("--domain", required=True)
+    p.add_argument("--username", required=True)
+    p.add_argument("--dc-ip", default="")
+    p.add_argument("--collection", default="All")
+    p.add_argument("--password-ref", default="")
+
+    p = sub.add_parser("enum4linux", help="enum4linux-ng enumeration (pentest/redteam, vault refs)")
+    p.add_argument("--target", required=True)
+    p.add_argument("--username", default="")
+    p.add_argument("--password-ref", default="")
+
     try:
         args = parser.parse_args()
     except SystemExit as e:
@@ -571,11 +663,14 @@ def main() -> None:
         fail("invalid arguments; use: artex-bounty-tool <tool> --target ...", 2)
 
     tool = args.tool
-    if tool not in TOOLS:
+    if tool not in TOOLS and tool not in AD_TOOLS:
         fail(f"unsupported tool: {tool}", 2)
     target = (args.target or "").strip()
     if not target or len(target) > 2048 or any(ord(c) < 32 for c in target):
         fail("invalid --target", 2)
+    if tool in AD_TOOLS:
+        if len(target) > 253 or any(c.isspace() for c in target) or any(c in target for c in "/@?#"):
+            fail("invalid --target host", 2)
     if tool == "ffuf" and "FUZZ" not in target:
         try:
             parts = urllib.parse.urlsplit(target)
@@ -599,6 +694,74 @@ def main() -> None:
         "task_id": task_id, "intent_id": intent_num, "tool": tool,
         "target": target, "timeout": timeout,
     }
+    if tool in AD_TOOLS:
+        secrets = build_ad_secrets(args)
+        if secrets:
+            exec_req["secrets"] = secrets
+        if tool == "nmap":
+            if args.ports:
+                exec_req["ports"] = args.ports
+            if args.top_ports:
+                exec_req["top_ports"] = args.top_ports
+            if args.service_detect:
+                exec_req["service_detect"] = True
+            if args.scripts:
+                exec_req["scripts"] = args.scripts
+        elif tool in ("nxc", "netexec"):
+            exec_req["protocol"] = args.protocol
+            if args.username:
+                exec_req["username"] = args.username
+            if args.domain:
+                exec_req["domain"] = args.domain
+            if args.dc_ip:
+                exec_req["dc_ip"] = args.dc_ip
+            if args.command:
+                exec_req["command"] = args.command
+        elif tool == "impacket":
+            exec_req["script"] = args.script
+            if args.username:
+                exec_req["username"] = args.username
+            if args.domain:
+                exec_req["domain"] = args.domain
+            if args.dc_ip:
+                exec_req["dc_ip"] = args.dc_ip
+            if args.command:
+                exec_req["command"] = args.command
+        elif tool == "certipy":
+            exec_req["action"] = args.action
+            exec_req["username"] = args.username
+            if args.domain:
+                exec_req["domain"] = args.domain
+            if args.ca:
+                exec_req["ca"] = args.ca
+            if args.template:
+                exec_req["template"] = args.template
+        elif tool == "bloodhound":
+            exec_req["domain"] = args.domain
+            exec_req["username"] = args.username
+            exec_req["collection"] = args.collection
+            if args.dc_ip:
+                exec_req["dc_ip"] = args.dc_ip
+        elif tool == "enum4linux":
+            if args.username:
+                exec_req["username"] = args.username
+        resp = api_exec_json(exec_req)
+        stdout = str(resp.get("stdout") or "")
+        if len(stdout) > 65536:
+            stdout = stdout[:65536] + "\n[stdout truncated by wrapper]"
+        stderr = str(resp.get("stderr") or "")
+        if len(stderr) > 4000:
+            stderr = stderr[:4000]
+        out_obj = {
+            "ok": True, "tool": tool, "target": safe_out(target, 300), "action": action,
+            "exit_code": resp.get("exit_code", 0), "stdout": stdout, "stderr": stderr,
+        }
+        if "parsed" in resp:
+            out_obj["parsed"] = resp["parsed"]
+        if "artifacts" in resp:
+            out_obj["artifacts"] = resp["artifacts"]
+        emit(out_obj)
+        return
 
     if tool in ("subfinder", "gau", "waybackurls"):
         sources = [s for s in auth.get("datasources", []) if isinstance(s, str) and re.match(r"^[a-z0-9_-]+$", s)]

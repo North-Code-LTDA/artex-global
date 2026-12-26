@@ -7,6 +7,8 @@ set -euo pipefail
 OUT_ROOT="${1:-/opt/artex-tools/bin}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REQ="$SCRIPT_DIR/requirements-python.txt"
+LOCK="$SCRIPT_DIR/requirements-python.lock.txt"
+[ -s "$LOCK" ] || { echo "missing Python hash lock: $LOCK" >&2; exit 1; }
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -36,7 +38,9 @@ fetch_verified "https://codeload.github.com/dolevf/graphql-cop/tar.gz/refs/tags/
 mkdir -p "$OUT_ROOT"
 VENV="$OUT_ROOT/venv"
 python3 -m venv "$VENV"
-"$VENV/bin/python" -m pip install --no-cache-dir --disable-pip-version-check --no-deps -r "$REQ"
+"$VENV/bin/python" -m pip install \
+  --require-hashes --no-deps --no-cache-dir --disable-pip-version-check \
+  -r "$LOCK"
 
 # Project packages (dependencies are already provided by the pinned list above).
 "$VENV/bin/python" -m pip install --no-cache-dir --disable-pip-version-check --no-deps "$TMP/enum4linux-ng.tar.gz"
@@ -62,4 +66,14 @@ for name in arjun bloodhound-python certipy enum4linux-ng frida frida-ps impacke
 done
 
 "$VENV/bin/python" -m pip check
+
+# P12 image optimization (done in the builder stage before COPY, so the
+# discarded files never enter the final image layer): strip bytecode caches,
+# package test suites and pip itself (pip check already ran above; runtime
+# tools only need site-packages + console scripts).
+find "$VENV" -type d -name __pycache__ -prune -exec rm -rf {} +
+find "$VENV" -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete
+find "$VENV"/lib/python*/site-packages -type d -name tests -prune -exec rm -rf {} +
+rm -rf "$VENV"/lib/python*/site-packages/pip "$VENV"/lib/python*/site-packages/pip-*.dist-info \
+       "$VENV"/bin/pip*
 echo "installed python toolchain: $(find "$VENV"/bin -maxdepth 1 -type f | wc -l) console scripts"

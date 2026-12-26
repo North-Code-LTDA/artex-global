@@ -221,3 +221,16 @@ type clientSessionConn struct {
 func (c *clientSessionConn) Read(p []byte) (int, error)  { return c.r.Read(p) }
 func (c *clientSessionConn) Write(p []byte) (int, error) { return c.conn.Write(p) }
 func (c *clientSessionConn) Close() error                { return c.conn.Close() }
+
+// ListSessions returns the runner's live stdio sessions (P12 reconciliation).
+func (c *Client) ListSessions(ctx context.Context) ([]SessionInfo, error) {
+	body, err := c.do(ctx, http.MethodGet, "/v1/sessions", nil)
+	if err != nil {
+		return nil, err
+	}
+	var out SessionListResponse
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("sandbox: invalid session list response: %w", err)
+	}
+	return out.Sessions, nil
+}

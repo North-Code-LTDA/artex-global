@@ -48,6 +48,7 @@ class MockAPI:
         self.exec_stderr = ""
         self.exec_exit = 0
         self.exec_timed_out = False
+        self.exec_extra = {}
         self.requests = []
         outer = self
 
@@ -77,6 +78,7 @@ class MockAPI:
                         "exit_code": outer.exec_exit,
                         "timed_out": outer.exec_timed_out,
                     }
+                    resp.update(outer.exec_extra)
                 elif self.path == "/api/toolchain/ingest":
                     resp = {"ok": True, "assets_accepted": len(body.get("assets", [])),
                             "assets_out_of_scope": 0, "assets_invalid": 0,
@@ -392,6 +394,78 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(self.paths(), [])
         out = json.loads(proc.stdout)
         self.assertFalse(out["ok"])
+
+
+    def test_p12_ad_network_wrappers_json_and_vault_refs(self):
+        self.api.authorize_response = {"allowed": True, "action": "ad"}
+        self.api.exec_extra = {
+            "parsed": {"host_count": 1, "hosts": [{"address": "10.0.0.5", "ports": [{"port": 80, "state": "open"}]}]}
+        }
+        proc = self.run_wrapper([
+            "nmap", "--target", "10.0.0.5", "--ports", "80,443",
+            "--service-detect", "--scripts", "smb-os-discovery",
+        ])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["tool"], "nmap")
+        self.assertEqual(out["parsed"]["host_count"], 1)
+        self.assertNotIn("/api/toolchain/ingest", self.paths())
+        self.assertEqual(self.paths(), ["/api/toolchain/authorize", "/api/toolchain/exec"])
+        self.assertEqual(self.api.requests[0]["body"]["action"] if "action" in self.api.requests[0]["body"] else "ad", "ad")
+        auth_body = self.api.requests[0]["body"]
+        self.assertEqual((auth_body["tool"], auth_body["target"]), ("nmap", "10.0.0.5"))
+        exec_body = self.api.requests[1]["body"]
+        self.assertEqual(exec_body["tool"], "nmap")
+        self.assertEqual(exec_body["ports"], "80,443")
+        self.assertTrue(exec_body["service_detect"])
+        self.assertEqual(exec_body["scripts"], "smb-os-discovery")
+
+        self.api.requests.clear()
+        self.api.exec_stdout = "Administrator:500:..."
+        proc = self.run_wrapper([
+            "impacket", "--script", "secretsdump", "--target", "10.0.0.5",
+            "--username", "alice", "--domain", "CORP", "--dc-ip", "10.0.0.1",
+            "--password-ref", "vault://task/7/ad-pass",
+        ])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertTrue(out["ok"])
+        self.assertEqual(out["tool"], "impacket")
+        exec_body = self.api.requests[1]["body"]
+        self.assertEqual(exec_body["secrets"], {"password": "vault://task/7/ad-pass"})
+        self.assertEqual(exec_body["script"], "secretsdump")
+        self.assertEqual(exec_body["username"], "alice")
+        self.assertEqual(exec_body["domain"], "CORP")
+        self.assertEqual(exec_body["dc_ip"], "10.0.0.1")
+        self.assertNotIn("password", exec_body)
+        self.assertNotIn("vault://task/7/ad-pass", proc.stderr)
+
+        self.api.requests.clear()
+        self.api.exec_extra = {"artifacts": [{"name": "corp.zip", "path": "artifacts/corp.zip", "size": 12, "sha256": "ab"}]}
+        proc = self.run_wrapper([
+            "bloodhound", "--target", "10.0.0.1", "--domain", "CORP",
+            "--username", "alice", "--password-ref", "vault://task/7/ad-pass",
+        ])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["artifacts"][0]["path"], "artifacts/corp.zip")
+        self.assertEqual(self.api.requests[1]["body"]["tool"], "bloodhound")
+        self.assertEqual(self.api.requests[1]["body"]["secrets"], {"password": "vault://task/7/ad-pass"})
+
+    def test_p12_ad_wrapper_rejects_non_vault_refs_and_urls(self):
+        self.api.authorize_response = {"allowed": True, "action": "ad"}
+        proc = self.run_wrapper([
+            "nxc", "--protocol", "smb", "--target", "10.0.0.5",
+            "--username", "alice", "--password-ref", "https://plaintext.example/pw",
+        ])
+        self.assertEqual(proc.returncode, 2)
+        self.assertNotIn("/api/toolchain/exec", self.paths())
+        self.assertIn("vault://", proc.stdout)
+        self.api.requests.clear()
+        proc = self.run_wrapper(["nmap", "--target", "http://10.0.0.5/x"])
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(self.paths(), [])
 
 
 if __name__ == "__main__":

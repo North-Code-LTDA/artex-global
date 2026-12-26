@@ -46,6 +46,11 @@ type Grant struct {
 	ToolToken  string `json:"tool_token,omitempty"`
 	CAPEM      string `json:"ca_pem,omitempty"`
 	ExpiresAt  int64  `json:"expires_at"`
+	// Secrets are ephemeral plaintext values keyed by normalized env suffix
+	// (ARTEX_SECRET_<KEY>) resolved by the server from the vault for one run.
+	// They are read from this 0600 grant and injected only into the child env;
+	// the runner redacts them from the returned output.
+	Secrets map[string]string `json:"secrets,omitempty"`
 }
 
 // ExecRequest is sent by ARTEX over the 0600 Unix socket. It deliberately has
@@ -62,6 +67,10 @@ type ExecRequest struct {
 	// keeps the run strictly proxy-only. Validated and enforced by iptables
 	// owner-match per run UID.
 	DirectCIDRs []string `json:"direct_cidrs,omitempty"`
+	// LoopbackPorts are task-owned managed network-session ports (P12) that
+	// this run may connect to on 127.0.0.1 (owner-match iptables). Server
+	// populates only from active sessions of the same task.
+	LoopbackPorts []int `json:"loopback_ports,omitempty"`
 }
 
 // SessionStartRequest starts a long-lived stdio session (e.g. an MCP server)
@@ -69,11 +78,13 @@ type ExecRequest struct {
 // carries no credential fields: proxy/tool tokens come only from the per-run
 // grant file and are injected by the runner-side forwarders.
 type SessionStartRequest struct {
-	RunID      string   `json:"run_id"`
-	Command    []string `json:"command"`
-	WorkingDir string   `json:"working_dir"`
-	TimeoutMS  int      `json:"timeout_ms"`
-	Env        []string `json:"env,omitempty"`
+	RunID         string   `json:"run_id"`
+	Command       []string `json:"command"`
+	WorkingDir    string   `json:"working_dir"`
+	TimeoutMS     int      `json:"timeout_ms"`
+	Env           []string `json:"env,omitempty"`
+	DirectCIDRs   []string `json:"direct_cidrs,omitempty"`
+	LoopbackPorts []int    `json:"loopback_ports,omitempty"`
 }
 
 // SessionStartResponse returns the opaque id used to attach once to the
@@ -97,4 +108,16 @@ type ExecResult struct {
 // expired grant, isolation setup failure).
 type ErrorResponse struct {
 	Error string `json:"error"`
+}
+
+// SessionInfo is one live runner session exposed for reconciliation.
+type SessionInfo struct {
+	ID     string `json:"id"`
+	RunID  string `json:"run_id"`
+	Status string `json:"status"`
+}
+
+// SessionListResponse is returned by GET /v1/sessions.
+type SessionListResponse struct {
+	Sessions []SessionInfo `json:"sessions"`
 }

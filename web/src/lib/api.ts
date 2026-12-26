@@ -14,6 +14,9 @@ import type {
   AgentTrigger,
   AggregateReportResponse,
   APIToken,
+  VaultAuditEntry,
+  VaultSecretMeta,
+  VaultStatus,
   ArchiveBatchItem,
   Asset,
   AssetInterceptRule,
@@ -1668,6 +1671,48 @@ export const api = {
   capabilities: () => get<CapabilitiesResponse>("/capabilities"),
   putCapabilities: (input: { reset?: boolean; profiles?: Record<string, CapabilityProfilePatch> }) =>
     put<CapabilitiesResponse>("/capabilities", input),
+  // ---- P12: encrypted scoped vault (metadata/audit only; values never returned) ----
+  vaultStatus: () => get<VaultStatus>("/vault/status"),
+  vaultSecrets: (params?: { scope_kind?: string; scope_id?: number; include_revoked?: boolean }) => {
+    const q = new URLSearchParams();
+    if (params?.scope_kind) q.set("scope_kind", params.scope_kind);
+    if (params?.scope_kind && params.scope_kind !== "global" && params.scope_id) {
+      q.set("scope_id", String(params.scope_id));
+    }
+    if (params?.include_revoked) q.set("include_revoked", "true");
+    const suffix = q.toString() ? `?${q.toString()}` : "";
+    return get<{ secrets: VaultSecretMeta[]; count: number }>(`/vault/secrets${suffix}`).then((r) => ({
+      secrets: arr(r.secrets),
+      count: r.count ?? 0,
+    }));
+  },
+  createVaultSecret: (input: {
+    scope_kind: string;
+    scope_id: number;
+    name: string;
+    kind?: string;
+    description?: string;
+    metadata?: Record<string, unknown>;
+    value: string;
+    expires_at?: string;
+  }) => post<VaultSecretMeta>("/vault/secrets", input),
+  patchVaultSecret: (
+    id: number,
+    input: { kind?: string; description?: string; metadata?: Record<string, unknown>; value?: string; expires_at?: string },
+  ) => patch<VaultSecretMeta>(`/vault/secrets/${id}`, input),
+  revokeVaultSecret: (id: number) => post<VaultSecretMeta>(`/vault/secrets/${id}/revoke`, {}),
+  deleteVaultSecret: (id: number) => del<{ ok: boolean; id: number }>(`/vault/secrets/${id}`),
+  vaultAudit: (params?: { secret_id?: number; task_id?: number; limit?: number }) => {
+    const q = new URLSearchParams();
+    if (params?.secret_id) q.set("secret_id", String(params.secret_id));
+    if (params?.task_id) q.set("task_id", String(params.task_id));
+    if (params?.limit) q.set("limit", String(params.limit));
+    const suffix = q.toString() ? `?${q.toString()}` : "";
+    return get<{ audit: VaultAuditEntry[]; count: number }>(`/vault/audit${suffix}`).then((r) => ({
+      audit: arr(r.audit),
+      count: r.count ?? 0,
+    }));
+  },
   // ---- P7: red team plan, ATT&CK, graph, cleanup, report ----
   redTeamCatalog: () => get<RedTeamCatalog>("/redteam/attack-catalog"),
   redTeamGet: (taskId: string) => get<RedTeamView>(`/tasks/${encodeURIComponent(taskId)}/redteam`),

@@ -4574,7 +4574,8 @@
       "mcp_tools": "MCP tools",
       "interactive_shell": "Interactive shell",
       "background_tasks": "Background tasks",
-      "raw_sockets": "生ソケット（RoE オプトイン）"
+      "raw_sockets": "生ソケット（RoE オプトイン）",
+      "network_sessions": "管理ネットワークセッション（ピボット/トンネル）"
     },
     "featureHints": {
       "deep_dive": "Allows deep_dive intents with extra turns/time and persistent scratchpad.",
@@ -4587,7 +4588,8 @@
       "mcp_tools": "MCP ツールを公開します。stdio MCP は rootless サンドボックス、HTTP/SSE MCP はタスク固定プロキシを使用します。",
       "interactive_shell": "対話 PTY シェルセッション（現在 run ごとの rootless サンドボックスでは未対応）。",
       "background_tasks": "バックグラウンドシェルタスク（現在 run ごとの rootless サンドボックスでは未対応）。",
-      "raw_sockets": "明示的なオプトイン後、タスクのスコープ/RoE の宛先にのみ直接（非プロキシ）ソケットを許可します（pentest/redteam、既定無効、bounty 不可）。"
+      "raw_sockets": "明示的なオプトイン後、タスクのスコープ/RoE の宛先にのみ直接（非プロキシ）ソケットを許可します（pentest/redteam、既定無効、bounty 不可）。",
+      "network_sessions": "pentest/redteam でサーバー管理の SOCKS/ポート転送/リスナー/リバースシェル/C2 セッションをライフサイクル・グラフ・クリーンアップ付きで実行します。raw_sockets とスコープ/RoE が必要で、bounty では使用不可です。"
     },
     "limits": {
       "deep_dive_default_turns": "Deep-dive default turns",
@@ -4617,7 +4619,61 @@
       "report_render_max_bytes": "レンダリング済みレポート最大バイト数",
       "api_token_min_ttl_sec": "API トークン最小 TTL（秒）",
       "api_token_default_ttl_sec": "API トークン既定 TTL（秒）",
-      "api_token_max_ttl_sec": "API トークン最大 TTL（秒）"
+      "api_token_max_ttl_sec": "API トークン最大 TTL（秒）",
+      "network_session_max_active": "タスクあたりの最大アクティブネットワークセッション数",
+      "network_session_max_ttl_sec": "ネットワークセッション最大 TTL（秒）"
+    }
+  },
+  "vault": {
+    "title": "暗号化シークレットボルト",
+    "desc": "スコープ付き AES-256-GCM ボルト。マスターキーはサンドボックス/エージェントの外に保持されます。値は書き込み専用で、実行時に一時的に注入され監査されます。",
+    "loadFailed": "ボルトの読み込みに失敗しました: {error}",
+    "nameRequired": "名前は必須です",
+    "scopeIdRequired": "スコープ ID は正の整数である必要があります",
+    "valueRequired": "シークレット値は必須です",
+    "created": "シークレットを保存しました",
+    "createFailed": "シークレットの作成に失敗しました: {error}",
+    "revokedToast": "シークレットを失効しました",
+    "revokeFailed": "シークレットの失効に失敗しました: {error}",
+    "deletedToast": "シークレットを削除しました",
+    "deleteFailed": "シークレットの削除に失敗しました: {error}",
+    "rotatedToast": "シークレットをローテーションしました",
+    "rotateFailed": "シークレットのローテーションに失敗しました: {error}",
+    "confirmDelete": "このエントリを削除しますか？監査履歴は保持されます。",
+    "statusOn": "ボルトキー設定済み",
+    "statusOff": "ボルト利用不可（fail-closed）",
+    "secretNeverShown": "シークレット値は書き込み専用で表示されません。",
+    "refresh": "更新",
+    "scope": "スコープ",
+    "scopeId": "スコープ ID",
+    "name": "名前",
+    "kind": "種類",
+    "description": "説明",
+    "value": "値",
+    "expiresAt": "有効期限（RFC3339、省略可）",
+    "valuePlaceholder": "書き込み専用の値",
+    "create": "シークレットを保存",
+    "secretsTitle": "保存済みシークレット（メタデータのみ）",
+    "includeRevoked": "失効済みを含む",
+    "loading": "読み込み中…",
+    "noSecrets": "登録されたシークレットはありません。",
+    "revoked": "失効",
+    "active": "有効",
+    "expiresLabel": "期限",
+    "rotate": "ローテーション",
+    "revoke": "失効",
+    "delete": "削除",
+    "rotatePlaceholder": "新しいシークレット値",
+    "rotateSave": "ローテーションを保存",
+    "auditTitle": "監査",
+    "auditDesc": "保存/ローテーション/失効/削除と注入試行が平文なしで記録されます。",
+    "auditEmpty": "監査エントリはまだありません。",
+    "scopes": {
+      "task": "タスク",
+      "campaign": "キャンペーン",
+      "program": "プログラム",
+      "company": "企業",
+      "global": "グローバル"
     }
   }
 }

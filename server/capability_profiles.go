@@ -30,6 +30,7 @@ const (
 	CapFeatureWebSearch           = "web_search"
 	CapFeatureMCPTools            = "mcp_tools"
 	CapFeatureRawSockets          = "raw_sockets"
+	CapFeatureNetworkSessions     = "network_sessions"
 	CapFeatureInteractiveShell    = "interactive_shell"
 	CapFeatureBackgroundTasks     = "background_tasks"
 )
@@ -37,7 +38,7 @@ const (
 var capabilityFeatureKeys = []string{
 	CapFeatureDeepDive, CapFeatureReconIngest, CapFeatureToolchain, CapFeatureActiveTools,
 	CapFeatureFindingVerification, CapFeatureNonProxyTools, CapFeatureWebSearch,
-	CapFeatureMCPTools, CapFeatureRawSockets, CapFeatureInteractiveShell, CapFeatureBackgroundTasks,
+	CapFeatureMCPTools, CapFeatureRawSockets, CapFeatureNetworkSessions, CapFeatureInteractiveShell, CapFeatureBackgroundTasks,
 }
 
 // Capability limit identifiers (all configurable with high sanity bounds).
@@ -70,6 +71,8 @@ const (
 	CapLimitAPITokenMinTTL          = "api_token_min_ttl_sec"
 	CapLimitAPITokenDefaultTTL      = "api_token_default_ttl_sec"
 	CapLimitAPITokenMaxTTL          = "api_token_max_ttl_sec"
+	CapLimitNetworkSessionMaxActive = "network_session_max_active"
+	CapLimitNetworkSessionMaxTTL    = "network_session_max_ttl_sec"
 )
 
 var capabilityLimitDefaults = map[string]int64{
@@ -102,6 +105,9 @@ var capabilityLimitDefaults = map[string]int64{
 	CapLimitAPITokenMinTTL:         60,
 	CapLimitAPITokenDefaultTTL:     86400,
 	CapLimitAPITokenMaxTTL:         30 * 24 * 3600,
+	// P12 managed network sessions (pivots/SOCKS/port-forward/listeners).
+	CapLimitNetworkSessionMaxActive: 8,
+	CapLimitNetworkSessionMaxTTL:    3600,
 }
 
 var capabilityLimitBounds = map[string][2]int64{
@@ -133,6 +139,8 @@ var capabilityLimitBounds = map[string][2]int64{
 	CapLimitAPITokenMinTTL:          {30, 3600},
 	CapLimitAPITokenDefaultTTL:      {60, 30 * 24 * 3600},
 	CapLimitAPITokenMaxTTL:          {300, 365 * 24 * 3600},
+	CapLimitNetworkSessionMaxActive: {1, 64},
+	CapLimitNetworkSessionMaxTTL:    {30, 7200},
 }
 
 // capabilityProfileOverride stores explicit operator overrides for one mode.
@@ -240,6 +248,12 @@ func (s *Server) defaultCapabilityFeature(mode, feature string) (bool, string) {
 		// Explicit opt-in only: raw sockets are never enabled by default.
 		return false, "explicit_roes_opt_in"
 	}
+	if feature == CapFeatureNetworkSessions {
+		if mode == db.EngagementModeBounty {
+			return false, "bounty_proxy_only"
+		}
+		return true, "default"
+	}
 	return true, "default"
 }
 
@@ -305,7 +319,7 @@ func (s *Server) capabilityFeatureValue(feature, mode string) (bool, string) {
 	prereq := s.capabilityPrerequisites()
 	if prereq["egress_kill_switch"] && (feature == CapFeatureToolchain || feature == CapFeatureActiveTools ||
 		feature == CapFeatureNonProxyTools || feature == CapFeatureWebSearch || feature == CapFeatureMCPTools ||
-		feature == CapFeatureRawSockets) {
+		feature == CapFeatureRawSockets || feature == CapFeatureNetworkSessions) {
 		return false, "kill_switch"
 	}
 	// Raw sockets require explicit opt-in and never apply to bounty proxy-only
@@ -318,6 +332,9 @@ func (s *Server) capabilityFeatureValue(feature, mode string) (bool, string) {
 			return false, origin
 		}
 		return true, "override"
+	}
+	if feature == CapFeatureNetworkSessions && mode == db.EngagementModeBounty {
+		return false, "bounty_proxy_only"
 	}
 	if mode == db.EngagementModeBounty && !prereq["campaign_enabled"] {
 		switch feature {
@@ -705,6 +722,10 @@ func (s *Server) putCapabilities(w http.ResponseWriter, r *http.Request) {
 				}
 				if f == CapFeatureRawSockets && mode == db.EngagementModeBounty {
 					writeErr(w, http.StatusBadRequest, "raw sockets are not allowed in bounty proxy-only mode")
+					return
+				}
+				if f == CapFeatureNetworkSessions && mode == db.EngagementModeBounty {
+					writeErr(w, http.StatusBadRequest, "network sessions are not allowed in bounty proxy-only mode")
 					return
 				}
 			}

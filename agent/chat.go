@@ -188,6 +188,9 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	if IsRedTeamMode(ri.EngagementMode) && c.redteamStore != nil && ri.TaskID > 0 {
 		base = append(base, NewRedTeamTools(c.redteamStore, ri.TaskID, ri.EngagementMode)...)
 	}
+	if isNetworkSessionMode(ri.EngagementMode) && ri.TaskID > 0 {
+		base = append(base, NewNetworkSessionTools()...)
+	}
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()
 	if len(c.allowedTools) > 0 {

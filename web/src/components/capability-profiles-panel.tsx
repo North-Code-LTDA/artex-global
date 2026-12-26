@@ -27,6 +27,7 @@ const FEATURE_KEYS = [
   "web_search",
   "mcp_tools",
   "raw_sockets",
+  "network_sessions",
   "interactive_shell",
   "background_tasks",
 ] as const;
@@ -60,6 +61,8 @@ const LIMIT_KEYS = [
   "api_token_min_ttl_sec",
   "api_token_default_ttl_sec",
   "api_token_max_ttl_sec",
+  "network_session_max_active",
+  "network_session_max_ttl_sec",
 ] as const;
 
 const GLOBAL_LIMIT_KEYS = [
@@ -74,12 +77,16 @@ const GLOBAL_LIMIT_KEYS = [
   "api_token_min_ttl_sec",
   "api_token_default_ttl_sec",
   "api_token_max_ttl_sec",
+  "network_session_max_active",
+  "network_session_max_ttl_sec",
 ] as const;
 
 // P11: MCP/browser/web_search are routed through the sandbox/pinned proxy and
 // are no longer hard-blocked. Every mode runs agent tools in the per-run
 // rootless sandbox, which has no PTY shell/background task manager yet; raw
 // sockets require an explicit operator opt-in (raw_sockets, pentest/redteam).
+// P12 managed network sessions are available in pentest/redteam when both
+// network_sessions and raw_sockets are enabled and are always disabled in bounty.
 const SANDBOX_UNSUPPORTED = new Set(["interactive_shell", "background_tasks"]);
 
 function originLabel(origin: string | undefined, t: ReturnType<typeof useTranslations>) {
@@ -229,7 +236,9 @@ export function CapabilityProfilesPanel() {
             <div className="flex flex-col gap-2">
               <Label className="text-xs font-medium">{t("featuresTitle")}</Label>
               {FEATURE_KEYS.map((key) => {
-                const hardBlocked = SANDBOX_UNSUPPORTED.has(key) || (mode === "bounty" && key === "raw_sockets");
+                const hardBlocked =
+                  SANDBOX_UNSUPPORTED.has(key) ||
+                  (mode === "bounty" && (key === "raw_sockets" || key === "network_sessions"));
                 const checked = !!profile.features?.[key];
                 return (
                   <div key={key} className="flex items-center justify-between gap-2">

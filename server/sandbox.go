@@ -10,12 +10,14 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/sandbox"
+	"github.com/Autumn-27/artex/vault"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -171,6 +173,23 @@ func (s *Server) sandboxExecHook(ctx context.Context, req agent.SandboxExecReque
 	if s.m == nil || s.m.pg == nil || s.m.pg.GetBool(settingEgressKillSwitch, false) {
 		return agent.SandboxExecResult{}, errors.New("egress kill switch is active")
 	}
+	var grantSecrets map[string]string
+	var secretValues []string
+	if len(req.SecretRefs) > 0 {
+		vals, list, verr := s.resolveVaultSecretMap(ctx, ri.TaskID, req.SecretRefs, "sandbox:"+req.Tool, "sandbox-bash")
+		if verr != nil {
+			return agent.SandboxExecResult{}, verr
+		}
+		total := 0
+		for _, v := range vals {
+			total += len(v)
+		}
+		if total > 48<<10 {
+			return agent.SandboxExecResult{}, errors.New("injected sandbox secrets exceed grant size limit")
+		}
+		grantSecrets = vals
+		secretValues = list
+	}
 	timeout := req.Timeout
 	if timeout <= 0 {
 		timeout = 120 * time.Second
@@ -252,6 +271,7 @@ func (s *Server) sandboxExecHook(ctx context.Context, req agent.SandboxExecReque
 		ToolToken:  toolToken,
 		CAPEM:      string(caPEM),
 		ExpiresAt:  time.Now().Add(ttl).Unix(),
+		Secrets:    grantSecrets,
 	}
 	grantPath := filepath.Join(s.sandboxGrantsDir, runID+".json")
 	if err := writeSandboxGrant(grantPath, grant); err != nil {
@@ -260,19 +280,41 @@ func (s *Server) sandboxExecHook(ctx context.Context, req agent.SandboxExecReque
 	}
 	defer os.Remove(grantPath)
 
+	// P12: allow this run to reach loopback ports of this task's active managed
+	// network sessions (never another task's ports). Best-effort: DB errors
+	// simply expose no pivot ports (existing proxy/scope rules still apply).
+	var loopbackPorts []int
+	if sess, lerr := s.m.pg.ListNetworkSessions(ri.TaskID, true, 32); lerr == nil {
+		seen := map[int]bool{}
+		for _, ns := range sess {
+			if ns == nil || ns.LocalPort <= 0 || ns.LocalPort > 65535 || seen[ns.LocalPort] {
+				continue
+			}
+			seen[ns.LocalPort] = true
+			loopbackPorts = append(loopbackPorts, ns.LocalPort)
+			if len(loopbackPorts) >= 16 {
+				break
+			}
+		}
+		sort.Ints(loopbackPorts)
+	}
 	cctx, cancel := context.WithTimeout(ctx, timeout+30*time.Second)
 	defer cancel()
 	res, err := s.sandboxClient.Exec(cctx, sandbox.ExecRequest{
-		RunID:       runID,
-		Command:     req.Command,
-		WorkingDir:  req.WorkingDir,
-		TimeoutMS:   int(timeout / time.Millisecond),
-		Env:         sanitizeSandboxEnv(req.Env),
-		Stdin:       req.Stdin,
-		DirectCIDRs: directCIDRs,
+		RunID:         runID,
+		Command:       req.Command,
+		WorkingDir:    req.WorkingDir,
+		TimeoutMS:     int(timeout / time.Millisecond),
+		Env:           sanitizeSandboxEnv(req.Env),
+		Stdin:         req.Stdin,
+		DirectCIDRs:   directCIDRs,
+		LoopbackPorts: loopbackPorts,
 	})
 	if err != nil {
 		return agent.SandboxExecResult{}, err
+	}
+	if len(secretValues) > 0 {
+		res.Output = vault.Redact(res.Output, secretValues)
 	}
 	return agent.SandboxExecResult{
 		Output:   res.Output,
@@ -371,7 +413,11 @@ func (s *Server) syncSandboxKillSwitch(ctx context.Context, on bool) error {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if on {
-		return s.sandboxClient.EmergencyStop(cctx)
+		err := s.sandboxClient.EmergencyStop(cctx)
+		// The runner cancelled all sessions; close/verify tracked network
+		// sessions (cleanup items) and revoke their egress proxy tokens.
+		s.closeAllNetworkSessions(ctx, "kill switch")
+		return err
 	}
 	return s.sandboxClient.Resume(cctx)
 }

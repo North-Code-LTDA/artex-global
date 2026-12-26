@@ -13,12 +13,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Autumn-27/artex/egress"
+	"github.com/Autumn-27/artex/vault"
 )
 
 // Toolchain binary/dir locations in the ARTEX container. They are package vars
@@ -36,16 +38,31 @@ var toolchainWrapWordlistRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 var toolchainParamRe = regexp.MustCompile(`^[A-Za-z0-9_.\[\]-]{1,64}$`)
 
 type toolchainExecRequest struct {
-	TaskID      int64    `json:"task_id"`
-	IntentID    int64    `json:"intent_id,omitempty"`
-	Tool        string   `json:"tool"`
-	Target      string   `json:"target"`
-	Datasources []string `json:"datasources,omitempty"`
-	Depth       int      `json:"depth,omitempty"`
-	Record      string   `json:"record,omitempty"`
-	Wordlist    string   `json:"wordlist,omitempty"`
-	Param       string   `json:"param,omitempty"`
-	Timeout     int      `json:"timeout,omitempty"`
+	TaskID        int64             `json:"task_id"`
+	IntentID      int64             `json:"intent_id,omitempty"`
+	Tool          string            `json:"tool"`
+	Target        string            `json:"target"`
+	Datasources   []string          `json:"datasources,omitempty"`
+	Depth         int               `json:"depth,omitempty"`
+	Record        string            `json:"record,omitempty"`
+	Wordlist      string            `json:"wordlist,omitempty"`
+	Param         string            `json:"param,omitempty"`
+	Timeout       int               `json:"timeout,omitempty"`
+	Script        string            `json:"script,omitempty"`         // impacket script
+	Protocol      string            `json:"protocol,omitempty"`       // nxc protocol
+	Username      string            `json:"username,omitempty"`       // AD username
+	Domain        string            `json:"domain,omitempty"`         // AD domain
+	DCIP          string            `json:"dc_ip,omitempty"`          // DC host/IP
+	Command       string            `json:"command,omitempty"`        // optional command for exec scripts / -x
+	Collection    string            `json:"collection,omitempty"`     // bloodhound collection
+	Action        string            `json:"action,omitempty"`         // certipy action
+	Template      string            `json:"template,omitempty"`       // certipy template
+	CA            string            `json:"ca,omitempty"`             // certipy CA
+	Ports         string            `json:"ports,omitempty"`          // nmap -p
+	Scripts       string            `json:"scripts,omitempty"`        // nmap NSE scripts
+	ServiceDetect bool              `json:"service_detect,omitempty"` // nmap -sV
+	TopPorts      int               `json:"top_ports,omitempty"`      // nmap --top-ports
+	Secrets       map[string]string `json:"secrets,omitempty"`        // key -> vault://ref
 }
 
 type cappedBuffer struct {
@@ -111,8 +128,12 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusForbidden, "toolchain is disabled for this mode/engagement")
 		return
 	}
-	if action == "active" && !s.activeToolsEnabledForMode(mode) {
+	if (action == "active" || action == "network" || action == "ad") && !s.activeToolsEnabledForMode(mode) {
 		fail(http.StatusForbidden, "active tool wrappers are disabled for this mode/engagement: "+tool)
+		return
+	}
+	if (action == "network" || action == "ad") && mode != "pentest" && mode != "redteam" {
+		fail(http.StatusForbidden, "direct AD/network wrappers are only allowed in pentest/redteam engagements (bounty is proxy-only)")
 		return
 	}
 	data, err := s.m.pg.LoadTaskEgressPolicy(req.TaskID)
@@ -136,8 +157,30 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 	}
 	timeoutSec := s.toolchainTimeoutSeconds(mode, tool, req.Timeout)
 
+	// P12 vault injection: resolve secrets only for direct AD/network wrappers
+	// (server-side execution boundary). Values stay ephemeral in this call and
+	// are redacted from all returned output.
+	var secretValues map[string]string
+	var secretPlain []string
+	if len(req.Secrets) > 0 {
+		if action != "ad" && action != "network" {
+			fail(http.StatusForbidden, "vault secret injection is only supported for AD/network wrappers")
+			return
+		}
+		vals, list, verr := s.resolveVaultSecretMap(r.Context(), req.TaskID, req.Secrets, "toolchain:"+tool, "toolchain:"+tool)
+		if verr != nil {
+			fail(http.StatusForbidden, verr.Error())
+			return
+		}
+		secretValues = map[string]string{}
+		for k, v := range vals {
+			secretValues[strings.ToLower(k)] = v
+		}
+		secretPlain = list
+	}
+
 	// Build argv + env per tool with strict validated inputs.
-	args, stdin, proxyNeeded, err := s.buildToolchainArgv(r.Context(), tool, action, pol, req, target, mode)
+	args, stdin, proxyNeeded, err := s.buildToolchainArgv(r.Context(), tool, action, pol, req, target, mode, secretValues)
 	if err != nil {
 		fail(http.StatusForbidden, err.Error())
 		return
@@ -184,15 +227,8 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 		a = strings.ReplaceAll(a, "{{TMPDIR}}", tmpDir)
 		finalArgs = append(finalArgs, a)
 	}
-	bin := filepath.Join(toolchainBinDir, tool)
-	if tool == "sqlmap" {
-		if _, statErr := os.Stat("/opt/artex-tools/bin/sqlmap"); statErr == nil {
-			bin = "/opt/artex-tools/bin/sqlmap"
-		} else if _, statErr := os.Stat("/opt/sqlmap/sqlmap.py"); statErr == nil {
-			bin = "/opt/sqlmap/sqlmap.py"
-		}
-	}
-	if info, statErr := os.Stat(bin); statErr != nil || info.IsDir() {
+	bin, berr := resolveToolchainBinaryPath(tool, req)
+	if berr != nil {
 		fail(http.StatusServiceUnavailable, "tool binary not available")
 		return
 	}
@@ -211,6 +247,27 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 			"SSL_CERT_FILE="+caPath, "CURL_CA_BUNDLE="+caPath,
 			"REQUESTS_CA_BUNDLE="+caPath, "NODE_EXTRA_CA_CERTS="+caPath,
 		)
+	}
+	if len(secretValues) > 0 {
+		keys := make([]string, 0, len(secretValues))
+		for k := range secretValues {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			up := strings.ToUpper(k)
+			if !vault.ValidEnvKey(k) {
+				continue
+			}
+			v := secretValues[k]
+			env = append(env, "ARTEX_SECRET_"+up+"="+v)
+			// Also provide a 0600 file for tools that accept credential files;
+			// the temp dir is removed when execution returns.
+			fp := filepath.Join(tmpDir, "secret_"+k)
+			if werr := os.WriteFile(fp, []byte(v), 0o600); werr == nil {
+				env = append(env, "ARTEX_SECRET_"+up+"_FILE="+fp)
+			}
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeoutSec)*time.Second)
 	defer cancel()
@@ -262,13 +319,27 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	errStr := stderr.buf.String()
+	redactVals := append([]string(nil), secretPlain...)
 	if proxyToken != "" {
-		outStr = strings.ReplaceAll(outStr, proxyToken, "[REDACTED]")
-		errStr = strings.ReplaceAll(errStr, proxyToken, "[REDACTED]")
+		redactVals = append(redactVals, proxyToken)
+	}
+	if len(redactVals) > 0 {
+		outStr = vault.Redact(outStr, redactVals)
+		errStr = vault.Redact(errStr, redactVals)
 	}
 	resp := map[string]any{
 		"ok": true, "tool": upper, "exit_code": exitCode, "timed_out": timedOut,
 		"stdout": outStr, "stderr": errStr,
+	}
+	if tool == "nmap" {
+		if parsed := parseNmapXML(outStr); parsed != nil {
+			resp["parsed"] = parsed
+		}
+	}
+	if tool == "bloodhound" || tool == "bloodhound-python" || tool == "bloodhound-ce-python" {
+		if arts := s.saveToolchainArtifacts(req.TaskID, tmpDir); len(arts) > 0 {
+			resp["artifacts"] = arts
+		}
 	}
 	if exitCode == -1 && !timedOut {
 		resp["ok"] = false
@@ -312,7 +383,10 @@ func (s *Server) toolchainTimeoutSeconds(mode, tool string, requested int) int {
 // buildToolchainArgv validates tool-specific inputs against policy/allowlists
 // and returns argv (with placeholders), optional stdin, and whether the pinned
 // proxy must be injected.
-func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, pol *egress.Policy, req toolchainExecRequest, target, mode string) ([]string, string, bool, error) {
+func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, pol *egress.Policy, req toolchainExecRequest, target, mode string, secrets map[string]string) ([]string, string, bool, error) {
+	if action == "ad" || action == "network" {
+		return s.buildADNetworkArgv(ctx, tool, action, pol, req, target, mode, secrets)
+	}
 	switch tool {
 	case "subfinder":
 		host, err := passiveTargetHost(target)

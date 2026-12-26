@@ -19,6 +19,7 @@ import { toast } from "sonner";
 
 import { CapabilityProfilesPanel } from "@/components/capability-profiles-panel";
 import { P6BridgePanel } from "@/components/p6-bridge-panel";
+import { VaultPanel } from "@/components/vault-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -688,6 +689,8 @@ export default function SystemSettingsPage() {
         ) : null}
 
         <CapabilityProfilesPanel />
+
+        <VaultPanel />
 
         <P6BridgePanel />
 

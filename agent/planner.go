@@ -388,6 +388,9 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	if IsRedTeamMode(mode) && p.redteamStore != nil {
 		base = append(base, NewRedTeamTools(p.redteamStore, taskID, mode)...)
 	}
+	if isNetworkSessionMode(mode) {
+		base = append(base, NewNetworkSessionTools()...)
+	}
 	sandboxed := RequiresSandbox(mode)
 	base = prepareBaseToolsForMode(mode, base)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), EngagementMode: mode})

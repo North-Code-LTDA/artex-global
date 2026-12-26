@@ -1,0 +1,4 @@
+# P12 pinned Ruby gem toolchain (evil-winrm into /opt/artex-tools/bin/gems).
+source "https://rubygems.org"
+
+gem "evil-winrm", "4.1"

@@ -2343,3 +2343,40 @@ export interface CapabilitiesResponse {
   updated_at?: string;
   ok?: boolean;
 }
+
+
+// ---- P12: encrypted scoped vault (metadata only; values are never returned) ----
+export interface VaultSecretMeta {
+  id: number;
+  scope_kind: string;
+  scope_id: number;
+  name: string;
+  kind: string;
+  description: string;
+  metadata: Record<string, unknown>;
+  key_version: number;
+  version: number;
+  expires_at?: string | null;
+  revoked_at?: string | null;
+  last_used_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VaultAuditEntry {
+  id: number;
+  secret_id?: number | null;
+  task_id: number;
+  actor: string;
+  action: string;
+  result: string;
+  detail: string;
+  created_at: string;
+}
+
+export interface VaultStatus {
+  ok: boolean;
+  configured: boolean;
+  algorithm: string;
+  key_version: number;
+}

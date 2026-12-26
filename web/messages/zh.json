@@ -4574,7 +4574,8 @@
       "mcp_tools": "MCP tools",
       "interactive_shell": "Interactive shell",
       "background_tasks": "Background tasks",
-      "raw_sockets": "原始套接字（RoE 选项）"
+      "raw_sockets": "原始套接字（RoE 选项）",
+      "network_sessions": "受管网络会话（枢纽/隧道）"
     },
     "featureHints": {
       "deep_dive": "Allows deep_dive intents with extra turns/time and persistent scratchpad.",
@@ -4587,7 +4588,8 @@
       "mcp_tools": "暴露 MCP 工具；stdio MCP 在 rootless 沙箱中运行，HTTP/SSE MCP 使用任务固定代理。",
       "interactive_shell": "交互式 PTY shell 会话（当前每次 run 的 rootless 沙箱不支持）。",
       "background_tasks": "后台 shell 任务（当前每次 run 的 rootless 沙箱不支持）。",
-      "raw_sockets": "显式启用后仅允许向任务范围/RoE 目标直接（非代理）套接字（pentest/redteam；默认关闭，bounty 不可用）。"
+      "raw_sockets": "显式启用后仅允许向任务范围/RoE 目标直接（非代理）套接字（pentest/redteam；默认关闭，bounty 不可用）。",
+      "network_sessions": "在 pentest/redteam 中由服务器管理的 SOCKS/端口转发/监听器/反弹 Shell/C2 会话，具备生命周期、图谱和清理；需要 raw_sockets 与范围/RoE，bounty 禁止使用。"
     },
     "limits": {
       "deep_dive_default_turns": "Deep-dive default turns",
@@ -4617,7 +4619,61 @@
       "report_render_max_bytes": "渲染报告最大字节数",
       "api_token_min_ttl_sec": "API 令牌最小 TTL（秒）",
       "api_token_default_ttl_sec": "API 令牌默认 TTL（秒）",
-      "api_token_max_ttl_sec": "API 令牌最大 TTL（秒）"
+      "api_token_max_ttl_sec": "API 令牌最大 TTL（秒）",
+      "network_session_max_active": "每个任务的最大活动网络会话数",
+      "network_session_max_ttl_sec": "网络会话最大 TTL（秒）"
+    }
+  },
+  "vault": {
+    "title": "加密密钥保险库",
+    "desc": "分作用域 AES-256-GCM 保险库；主密钥保存在沙箱/代理之外。密钥值为只写，在执行时临时注入并审计。",
+    "loadFailed": "加载保险库失败：{error}",
+    "nameRequired": "名称必填",
+    "scopeIdRequired": "作用域 ID 必须为正整数",
+    "valueRequired": "密钥值必填",
+    "created": "密钥已保存",
+    "createFailed": "创建密钥失败：{error}",
+    "revokedToast": "密钥已吊销",
+    "revokeFailed": "吊销密钥失败：{error}",
+    "deletedToast": "密钥已删除",
+    "deleteFailed": "删除密钥失败：{error}",
+    "rotatedToast": "密钥已轮换",
+    "rotateFailed": "轮换密钥失败：{error}",
+    "confirmDelete": "删除此条目？审计历史将保留。",
+    "statusOn": "保险库密钥已配置",
+    "statusOff": "保险库不可用（fail-closed）",
+    "secretNeverShown": "密钥值为只写且永不显示。",
+    "refresh": "刷新",
+    "scope": "作用域",
+    "scopeId": "作用域 ID",
+    "name": "名称",
+    "kind": "类型",
+    "description": "描述",
+    "value": "值",
+    "expiresAt": "过期时间（RFC3339，可选）",
+    "valuePlaceholder": "只写密钥值",
+    "create": "保存密钥",
+    "secretsTitle": "已存密钥（仅元数据）",
+    "includeRevoked": "包含已吊销",
+    "loading": "加载中…",
+    "noSecrets": "尚未注册密钥。",
+    "revoked": "已吊销",
+    "active": "有效",
+    "expiresLabel": "过期",
+    "rotate": "轮换",
+    "revoke": "吊销",
+    "delete": "删除",
+    "rotatePlaceholder": "新密钥值",
+    "rotateSave": "保存轮换",
+    "auditTitle": "审计",
+    "auditDesc": "每次保存/轮换/吊销/删除与注入尝试均记录且不含明文。",
+    "auditEmpty": "暂无审计条目。",
+    "scopes": {
+      "task": "任务",
+      "campaign": "活动",
+      "program": "项目",
+      "company": "公司",
+      "global": "全局"
     }
   }
 }

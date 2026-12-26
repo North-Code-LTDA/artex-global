@@ -18,17 +18,27 @@ import (
 )
 
 var toolchainWrappers = map[string]string{
-	"subfinder":   "passive",
-	"gau":         "passive",
-	"waybackurls": "passive",
-	"dnsx":        "dns",
-	"httpx":       "http",
-	"katana":      "http",
-	"ffuf":        "active",
-	"nuclei":      "active",
-	"sqlmap":      "active",
-	"dalfox":      "active",
-	"arjun":       "active",
+	"subfinder":            "passive",
+	"gau":                  "passive",
+	"waybackurls":          "passive",
+	"dnsx":                 "dns",
+	"httpx":                "http",
+	"katana":               "http",
+	"ffuf":                 "active",
+	"nuclei":               "active",
+	"sqlmap":               "active",
+	"dalfox":               "active",
+	"arjun":                "active",
+	"nmap":                 "network",
+	"nxc":                  "ad",
+	"netexec":              "ad",
+	"impacket":             "ad",
+	"certipy":              "ad",
+	"bloodhound":           "ad",
+	"bloodhound-python":    "ad",
+	"bloodhound-ce-python": "ad",
+	"enum4linux":           "ad",
+	"enum4linux-ng":        "ad",
 }
 
 // Passive datasource names each wrapper is allowed to contact. Anything not in
@@ -117,7 +127,7 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 		deny("toolchain is disabled for this mode/engagement (toolchain=false, campaign/scope prerequisite or kill switch)")
 		return
 	}
-	if action == "active" && !s.activeToolsEnabledForMode(mode) {
+	if (action == "active" || action == "network" || action == "ad") && !s.activeToolsEnabledForMode(mode) {
 		deny("active tool wrappers are disabled for this mode/engagement: " + tool)
 		return
 	}
@@ -144,6 +154,20 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 		"allowed": true, "tool": tool, "action": action, "target": target,
 	}
 	switch action {
+	case "network", "ad":
+		if mode != db.EngagementModePentest && mode != db.EngagementModeRedteam {
+			deny("direct AD/network wrappers are only allowed in pentest/redteam engagements (bounty is proxy-only)")
+			return
+		}
+		host, err := normalizeToolchainHost(target, false)
+		if err != nil {
+			deny("invalid host target")
+			return
+		}
+		if err := s.checkToolchainScope(r.Context(), pol, mode, host, "", ""); err != nil {
+			deny(err.Error())
+			return
+		}
 	case "passive":
 		sources := s.toolchainAllowedPassive(tool)
 		if req.Datasource != "" {

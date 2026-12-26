@@ -1962,3 +1962,84 @@ CREATE INDEX IF NOT EXISTS idx_redteam_cleanup_task ON redteam_cleanup_items(tas
 DROP TRIGGER IF EXISTS trg_redteam_cleanup_upd ON redteam_cleanup_items;
 CREATE TRIGGER trg_redteam_cleanup_upd BEFORE UPDATE ON redteam_cleanup_items
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- =====================================================================
+-- P12 — Encrypted scoped vault + managed network sessions
+-- Additive and idempotent.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS vault_secrets (
+    id            BIGSERIAL PRIMARY KEY,
+    scope_kind    TEXT NOT NULL CHECK (scope_kind IN ('global','company','program','campaign','task')),
+    scope_id      BIGINT NOT NULL DEFAULT 0,
+    name          TEXT NOT NULL,
+    kind          TEXT NOT NULL DEFAULT 'generic',
+    description   TEXT NOT NULL DEFAULT '',
+    metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    ciphertext    BYTEA NOT NULL,
+    nonce         BYTEA NOT NULL,
+    key_version   INT NOT NULL DEFAULT 1,
+    version       INT NOT NULL DEFAULT 1,
+    expires_at    TIMESTAMPTZ,
+    revoked_at    TIMESTAMPTZ,
+    last_used_at  TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (scope_kind, scope_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_vault_secrets_scope ON vault_secrets(scope_kind, scope_id, name);
+DROP TRIGGER IF EXISTS trg_vault_secrets_upd ON vault_secrets;
+CREATE TRIGGER trg_vault_secrets_upd BEFORE UPDATE ON vault_secrets
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS vault_audit (
+    id          BIGSERIAL PRIMARY KEY,
+    secret_id   BIGINT REFERENCES vault_secrets(id) ON DELETE SET NULL,
+    task_id     BIGINT NOT NULL DEFAULT 0,
+    actor       TEXT NOT NULL DEFAULT '',
+    action      TEXT NOT NULL,
+    result      TEXT NOT NULL DEFAULT 'ok',
+    detail      TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_vault_audit_secret ON vault_audit(secret_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_vault_audit_task ON vault_audit(task_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_vault_audit_created ON vault_audit(id DESC);
+
+CREATE TABLE IF NOT EXISTS network_sessions (
+    id                BIGSERIAL PRIMARY KEY,
+    task_id           BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind              TEXT NOT NULL,
+    tool              TEXT NOT NULL,
+    target_host       TEXT NOT NULL DEFAULT '',
+    target_port       INT NOT NULL DEFAULT 0,
+    local_port        INT NOT NULL DEFAULT 0,
+    params            JSONB NOT NULL DEFAULT '{}'::jsonb,
+    run_id            TEXT NOT NULL DEFAULT '',
+    runner_session_id TEXT NOT NULL DEFAULT '',
+    status            TEXT NOT NULL DEFAULT 'starting' CHECK (status IN ('starting','active','closed','expired','failed')),
+    graph_node_id     BIGINT,
+    cleanup_id        BIGINT,
+    expires_at        TIMESTAMPTZ NOT NULL,
+    closed_at         TIMESTAMPTZ,
+    last_error        TEXT NOT NULL DEFAULT '',
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_network_sessions_task ON network_sessions(task_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_network_sessions_status ON network_sessions(status, expires_at);
+DROP TRIGGER IF EXISTS trg_network_sessions_upd ON network_sessions;
+CREATE TRIGGER trg_network_sessions_upd BEFORE UPDATE ON network_sessions
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS network_session_audit (
+    id          BIGSERIAL PRIMARY KEY,
+    session_id  BIGINT REFERENCES network_sessions(id) ON DELETE SET NULL,
+    task_id     BIGINT NOT NULL DEFAULT 0,
+    actor       TEXT NOT NULL DEFAULT '',
+    action      TEXT NOT NULL,
+    result      TEXT NOT NULL DEFAULT 'ok',
+    detail      TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_network_session_audit_session ON network_session_audit(session_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_network_session_audit_task ON network_session_audit(task_id, id DESC);

@@ -60,42 +60,70 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates=20250419~deb12u2 curl=7.88.1-10+deb12u15 \
       tar=1.34+dfsg-1.2+deb12u1 gzip=1.12-1 build-essential=12.9 \
     && rm -rf /var/lib/apt/lists/*
-COPY scripts/toolchain/install-python-tools.sh scripts/toolchain/requirements-python.txt /tmp/tc/
+COPY scripts/toolchain/install-python-tools.sh scripts/toolchain/requirements-python.txt scripts/toolchain/requirements-python.lock.txt /tmp/tc/
 RUN chmod +x /tmp/tc/install-python-tools.sh \
     && /tmp/tc/install-python-tools.sh /opt/artex-tools/bin \
     && rm -rf /root/.cache /tmp/tc
 
-# P10: evil-winrm Ruby gem (pinned top-level version) in a discarded builder
-# that matches the Debian bookworm Ruby runtime exactly.
+# P10/P12: evil-winrm Ruby gem tree from Gemfile.lock (exact transitive
+# versions) in a discarded builder that matches the Debian bookworm Ruby
+# runtime exactly. Bundler installs into GEM_HOME with the classic RubyGems
+# layout (/out/gems/bin/evil-winrm), so the existing wrapper path is preserved.
 FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS ruby-tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates=20250419~deb12u2 ruby=1:3.1 ruby-dev=1:3.1 build-essential=12.9 \
+      ca-certificates=20250419~deb12u2 ruby=1:3.1 ruby-dev=1:3.1 \
+      ruby-bundler=2.3.15-2+deb12u1 build-essential=12.9 \
       libreadline-dev=8.2-1.3 \
     && rm -rf /var/lib/apt/lists/*
-RUN gem install --no-document --install-dir /out/gems evil-winrm -v 4.1 \
-    && rm -rf /out/gems/cache \
-    && test -x /out/gems/bin/evil-winrm
+COPY scripts/toolchain/ruby/Gemfile scripts/toolchain/ruby/Gemfile.lock /tmp/ruby/
+RUN cd /tmp/ruby \
+    && GEM_HOME=/out/gems GEM_PATH=/out/gems BUNDLE_FROZEN=true \
+       bundle install --gemfile /tmp/ruby/Gemfile --jobs="$(nproc)" --retry 3 --frozen --no-cache \
+    && test -x /out/gems/bin/evil-winrm \
+    && rm -rf /out/gems/cache /out/gems/doc /out/gems/build_info /tmp/ruby
 
 FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 ARG TARGETARCH
+ARG ARTEX_VERSION=dev
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+ENV PYTHONDONTWRITEBYTECODE=1
 # 상용 도구: ripgrep / curl / vim 에 더해 recon·AD·pivoting·mobile·cloud 묶음.
 # 버전은 scripts/toolchain/apt-packages.txt 에 고정(pinned)되어 있다.
 COPY scripts/toolchain/apt-packages.txt /tmp/apt-packages.txt
 COPY scripts/toolchain/install-node.sh /tmp/install-node.sh
+COPY scripts/toolchain/npm/package.json scripts/toolchain/npm/package-lock.json /tmp/npm/
 RUN apt-get update \
     && xargs -r -a /tmp/apt-packages.txt apt-get install -y --no-install-recommends \
     && chmod +x /tmp/install-node.sh \
     && /tmp/install-node.sh "${TARGETARCH:-amd64}" /usr/local \
-    && rm -f /tmp/apt-packages.txt /tmp/install-node.sh \
-    && npm install -g --no-fund --no-audit --ignore-scripts \
-         playwright@1.66.1 @playwright/mcp@0.0.88 @playwright/cli@0.1.27 \
+    && mkdir -p /usr/local/lib/node_modules \
+    && cd /tmp/npm \
+    && npm ci --ignore-scripts --no-fund --no-audit --omit=dev \
+    && cp -a /tmp/npm/node_modules/. /usr/local/lib/node_modules/ \
+    && ln -sfn ../lib/node_modules/playwright/cli.js /usr/local/bin/playwright \
+    && ln -sfn ../lib/node_modules/@playwright/cli/playwright-cli.js /usr/local/bin/playwright-cli \
+    && ln -sfn ../lib/node_modules/@playwright/mcp/cli.js /usr/local/bin/playwright-mcp \
     && playwright-cli --help >/dev/null \
     && playwright install --with-deps chromium \
     && chmod -R a+rX /ms-playwright \
-    && npm cache clean --force \
-    && rm -rf /root/.cache /root/.npm /var/lib/apt/lists/*
+    && rm -f /tmp/apt-packages.txt /tmp/install-node.sh \
+    && rm -rf /tmp/npm /root/.cache /root/.npm /var/lib/apt/lists/* /var/cache/apt/* /var/log/* \
+    && rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/* \
+    && rm -rf /usr/local/include /usr/local/share/doc /usr/local/share/man \
+    && rm -rf /usr/local/lib/node_modules/npm/docs /usr/local/lib/node_modules/npm/man \
+    && rm -rf /usr/share/vim/vim90/doc /usr/share/vim/vim90/tutor \
+    && rm -rf /usr/lib/python3/dist-packages/awscli/examples \
+    && find /usr/lib/python3/dist-packages -type d -name tests -prune -exec rm -rf {} + \
+    && rm -rf /usr/local/lib/python3.12/site-packages/pip /usr/local/lib/python3.12/site-packages/pip-*.dist-info /usr/local/bin/pip* \
+    && find /usr /usr/local -xdev -type d -name __pycache__ -prune -exec rm -rf {} + \
+    && find /usr /usr/local -xdev -type f \( -name '*.pyc' -o -name '*.pyo' \) -delete \
+    && for d in /ms-playwright/chromium-*/chrome-linux*/locales /ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/locales; do \
+         [ -d "$d" ] || continue; \
+         find "$d" -maxdepth 1 -type f -name '*.pak' \
+           ! -name 'en-US*.pak' ! -name 'pt-BR*.pak' ! -name 'es*.pak' \
+           ! -name 'zh-CN*.pak' ! -name 'ja*.pak' ! -name 'ko*.pak' -delete; \
+       done
 # P4C/P10: pinned offline wordlists + hidden raw tool binaries/wrappers. The
 # raw binaries live outside PATH (/opt/artex-tools/bin) and are hidden by
 # tmpfs in the bounty sandbox; the server executes them via its API. Raw
@@ -111,6 +139,7 @@ COPY --from=python-tools /opt/artex-tools/bin/ /opt/artex-tools/bin/
 COPY --from=ruby-tools /out/gems /opt/artex-tools/bin/gems
 COPY --from=bounty-tools /opt/sqlmap /opt/sqlmap
 COPY scripts/toolchain/artex-bounty-tool /usr/local/bin/artex-bounty-tool
+COPY scripts/toolchain/artex-pivot /usr/local/bin/artex-pivot
 COPY scripts/toolchain/wrappers/jadx /opt/artex-tools/bin/jadx
 COPY scripts/toolchain/wrappers/jwt_tool /opt/artex-tools/bin/jwt_tool
 COPY scripts/toolchain/wrappers/graphql-cop /opt/artex-tools/bin/graphql-cop
@@ -129,7 +158,7 @@ RUN ln -sf /opt/sqlmap/sqlmap.py /opt/artex-tools/bin/sqlmap \
          base="${src##*/}"; base="${base%.py}"; \
          [ -e "/opt/artex-tools/bin/impacket-$base" ] || ln -sfn "venv/bin/${src##*/}" "/opt/artex-tools/bin/impacket-$base"; \
        done \
-    && chmod 0755 /usr/local/bin/artex-bounty-tool /opt/sqlmap/sqlmap.py \
+    && chmod 0755 /usr/local/bin/artex-bounty-tool /usr/local/bin/artex-pivot /opt/sqlmap/sqlmap.py \
     && chmod 0755 /opt/artex-tools/bin/* \
     && rm -rf /tmp/* /var/tmp/*
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -142,6 +171,28 @@ COPY dist/${TARGETARCH}/artex /app/artex
 COPY start.sh /app/start.sh
 RUN chmod +x /app/artex /app/start.sh
 COPY skills/ /app/skills/
+# P12 deterministic SBOM (CycloneDX 1.5-style) generated from the final
+# filesystem: base images, installed dpkg versions, pip/npm/gem locks, tool
+# binaries + hashes, nuclei templates/wordlists pins and browser revisions.
+COPY scripts/toolchain/generate-sbom.sh \
+     scripts/toolchain/apt-packages.txt \
+     scripts/toolchain/requirements-python.txt \
+     scripts/toolchain/requirements-python.lock.txt \
+     scripts/toolchain/install-toolchain.sh \
+     scripts/toolchain/install-jadx.sh \
+     scripts/toolchain/install-node.sh \
+     scripts/toolchain/install-nuclei-templates.sh \
+     scripts/toolchain/install-wordlists.sh \
+     scripts/toolchain/install-python-tools.sh \
+     /tmp/sbom/
+COPY scripts/toolchain/npm/package.json scripts/toolchain/npm/package-lock.json /tmp/sbom/npm/
+COPY scripts/toolchain/ruby/Gemfile scripts/toolchain/ruby/Gemfile.lock /tmp/sbom/ruby/
+COPY Dockerfile /tmp/sbom/Dockerfile
+RUN chmod +x /tmp/sbom/generate-sbom.sh \
+    && TOOLCHAIN_DIR=/tmp/sbom DOCKERFILE=/tmp/sbom/Dockerfile ARTEX_VERSION="$ARTEX_VERSION" \
+       /tmp/sbom/generate-sbom.sh /usr/share/artex/sbom.json \
+    && chmod 0644 /usr/share/artex/sbom.json \
+    && rm -rf /tmp/sbom
 # data/(SQLite + jwt.key) 영속화 지점
 VOLUME ["/app/data"]
 EXPOSE 8787 8788

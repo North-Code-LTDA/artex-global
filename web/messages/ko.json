@@ -4574,7 +4574,8 @@
       "mcp_tools": "MCP tools",
       "interactive_shell": "Interactive shell",
       "background_tasks": "Background tasks",
-      "raw_sockets": "원시 소켓(RoE 옵트인)"
+      "raw_sockets": "원시 소켓(RoE 옵트인)",
+      "network_sessions": "관리형 네트워크 세션(피벗/터널)"
     },
     "featureHints": {
       "deep_dive": "Allows deep_dive intents with extra turns/time and persistent scratchpad.",
@@ -4587,7 +4588,8 @@
       "mcp_tools": "MCP 도구를 노출합니다. stdio MCP는 rootless 샌드박스, HTTP/SSE MCP는 작업 고정 프록시를 사용합니다.",
       "interactive_shell": "대화형 PTY 셸 세션(현재 run별 rootless 샌드박스에서 미지원).",
       "background_tasks": "백그라운드 셸 작업(현재 run별 rootless 샌드박스에서 미지원).",
-      "raw_sockets": "명시적 옵트인 후 작업 범위/RoE 대상으로만 직접(비프록시) 소켓을 허용합니다(pentest/redteam, 기본 비활성, bounty 불가)."
+      "raw_sockets": "명시적 옵트인 후 작업 범위/RoE 대상으로만 직접(비프록시) 소켓을 허용합니다(pentest/redteam, 기본 비활성, bounty 불가).",
+      "network_sessions": "pentest/redteam에서 수명주기·그래프·정리를 포함한 서버 관리 SOCKS/포트 포워딩/리스너/리버스 셸/C2 세션입니다. raw_sockets와 범위/RoE가 필요하며 bounty에서는 사용할 수 없습니다."
     },
     "limits": {
       "deep_dive_default_turns": "Deep-dive default turns",
@@ -4617,7 +4619,61 @@
       "report_render_max_bytes": "렌더링된 보고서 최대 바이트",
       "api_token_min_ttl_sec": "API 토큰 최소 TTL(초)",
       "api_token_default_ttl_sec": "API 토큰 기본 TTL(초)",
-      "api_token_max_ttl_sec": "API 토큰 최대 TTL(초)"
+      "api_token_max_ttl_sec": "API 토큰 최대 TTL(초)",
+      "network_session_max_active": "작업당 최대 활성 네트워크 세션 수",
+      "network_session_max_ttl_sec": "네트워크 세션 최대 TTL(초)"
+    }
+  },
+  "vault": {
+    "title": "암호화된 시크릿 보관소",
+    "desc": "범위 지정 AES-256-GCM 보관소이며 마스터 키는 샌드박스/에이전트 외부에 유지됩니다. 값은 쓰기 전용이며 실행 시 임시 주입되고 감사됩니다.",
+    "loadFailed": "보관소를 불러오지 못했습니다: {error}",
+    "nameRequired": "이름이 필요합니다",
+    "scopeIdRequired": "범위 ID는 양의 정수여야 합니다",
+    "valueRequired": "시크릿 값이 필요합니다",
+    "created": "시크릿을 저장했습니다",
+    "createFailed": "시크릿 생성 실패: {error}",
+    "revokedToast": "시크릿을 취소했습니다",
+    "revokeFailed": "시크릿 취소 실패: {error}",
+    "deletedToast": "시크릿을 삭제했습니다",
+    "deleteFailed": "시크릿 삭제 실패: {error}",
+    "rotatedToast": "시크릿을 회전했습니다",
+    "rotateFailed": "시크릿 회전 실패: {error}",
+    "confirmDelete": "이 항목을 삭제할까요? 감사 기록은 보존됩니다.",
+    "statusOn": "보관소 키 구성됨",
+    "statusOff": "보관소 사용 불가(fail-closed)",
+    "secretNeverShown": "시크릿 값은 쓰기 전용이며 표시되지 않습니다.",
+    "refresh": "새로고침",
+    "scope": "범위",
+    "scopeId": "범위 ID",
+    "name": "이름",
+    "kind": "종류",
+    "description": "설명",
+    "value": "값",
+    "expiresAt": "만료 시각(RFC3339, 선택)",
+    "valuePlaceholder": "쓰기 전용 값",
+    "create": "시크릿 저장",
+    "secretsTitle": "저장된 시크릿(메타데이터만)",
+    "includeRevoked": "취소됨 포함",
+    "loading": "불러오는 중…",
+    "noSecrets": "등록된 시크릿이 없습니다.",
+    "revoked": "취소됨",
+    "active": "활성",
+    "expiresLabel": "만료",
+    "rotate": "회전",
+    "revoke": "취소",
+    "delete": "삭제",
+    "rotatePlaceholder": "새 시크릿 값",
+    "rotateSave": "회전 저장",
+    "auditTitle": "감사",
+    "auditDesc": "저장/회전/취소/삭제와 주입 시도가 평문 없이 기록됩니다.",
+    "auditEmpty": "아직 감사 항목이 없습니다.",
+    "scopes": {
+      "task": "태스크",
+      "campaign": "캠페인",
+      "program": "프로그램",
+      "company": "회사",
+      "global": "전역"
     }
   }
 }

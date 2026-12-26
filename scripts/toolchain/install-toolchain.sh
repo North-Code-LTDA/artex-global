@@ -144,6 +144,9 @@ echo "${SQLMAP_SHA}  sqlmap.tar.gz" | sha256sum -c - >/dev/null
 rm -rf /opt/sqlmap
 mkdir -p /opt/sqlmap
 tar -xzf sqlmap.tar.gz -C /opt/sqlmap --strip-components=1 --no-same-owner
+# P12 image optimization in builder stage: drop tests/docs/CI metadata before
+# the tree is copied into the final image (runtime sqlmap files are unchanged).
+rm -rf /opt/sqlmap/tests /opt/sqlmap/doc /opt/sqlmap/.github
 ln -sf /opt/sqlmap/sqlmap.py /usr/local/bin/sqlmap
 chmod 0755 /opt/sqlmap/sqlmap.py
 rm -f sqlmap.tar.gz

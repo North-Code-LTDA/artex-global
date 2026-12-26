@@ -4574,7 +4574,8 @@
       "mcp_tools": "Ferramentas MCP",
       "interactive_shell": "Shell interativo",
       "background_tasks": "Tarefas em background",
-      "raw_sockets": "Sockets crus (opt-in RoE)"
+      "raw_sockets": "Sockets crus (opt-in RoE)",
+      "network_sessions": "Sessões de rede gerenciadas (pivôs/túneis)"
     },
     "featureHints": {
       "deep_dive": "Permite intenções deep_dive com mais turnos/tempo e scratchpad persistente.",
@@ -4587,7 +4588,8 @@
       "mcp_tools": "Expõe ferramentas MCP; MCP stdio roda no sandbox rootless e MCP HTTP/SSE usa o proxy pinado da tarefa.",
       "interactive_shell": "Sessões de shell interativo (PTY) — atualmente não suportadas no sandbox rootless por run.",
       "background_tasks": "Tarefas de shell em background — atualmente não suportadas no sandbox rootless por run.",
-      "raw_sockets": "Permite sockets diretos (sem proxy) somente para destinos do escopo/RoE da tarefa após opt-in explícito (pentest/redteam; padrão desligado, nunca em bounty)."
+      "raw_sockets": "Permite sockets diretos (sem proxy) somente para destinos do escopo/RoE da tarefa após opt-in explícito (pentest/redteam; padrão desligado, nunca em bounty).",
+      "network_sessions": "Sessões SOCKS/port-forward/listener/reverse-shell/C2 gerenciadas pelo servidor em pentest/redteam com lifecycle, grafo e cleanup; exige raw_sockets e escopo/RoE; nunca em bounty."
     },
     "limits": {
       "deep_dive_default_turns": "Turnos padrão do deep-dive",
@@ -4617,7 +4619,61 @@
       "report_render_max_bytes": "Bytes máx. do relatório renderizado",
       "api_token_min_ttl_sec": "TTL mínimo do token de API (s)",
       "api_token_default_ttl_sec": "TTL padrão do token de API (s)",
-      "api_token_max_ttl_sec": "TTL máximo do token de API (s)"
+      "api_token_max_ttl_sec": "TTL máximo do token de API (s)",
+      "network_session_max_active": "Máximo de sessões de rede ativas por task",
+      "network_session_max_ttl_sec": "TTL máximo de sessão de rede (s)"
+    }
+  },
+  "vault": {
+    "title": "Cofre criptografado de segredos",
+    "desc": "Cofre AES-256-GCM escopado; a chave-mestra fica fora do sandbox/agente. Valores são somente escrita e injetados de forma efêmera na execução com auditoria.",
+    "loadFailed": "Falha ao carregar cofre: {error}",
+    "nameRequired": "Nome é obrigatório",
+    "scopeIdRequired": "Escopo ID deve ser um número positivo",
+    "valueRequired": "Valor do segredo é obrigatório",
+    "created": "Segredo armazenado",
+    "createFailed": "Falha ao criar segredo: {error}",
+    "revokedToast": "Segredo revogado",
+    "revokeFailed": "Falha ao revogar segredo: {error}",
+    "deletedToast": "Segredo removido",
+    "deleteFailed": "Falha ao remover segredo: {error}",
+    "rotatedToast": "Segredo rotacionado",
+    "rotateFailed": "Falha ao rotacionar segredo: {error}",
+    "confirmDelete": "Remover esta entrada do cofre? O histórico de auditoria é preservado.",
+    "statusOn": "Chave do cofre configurada",
+    "statusOff": "Cofre indisponível (fail-closed)",
+    "secretNeverShown": "Valores são somente escrita e nunca exibidos.",
+    "refresh": "Atualizar",
+    "scope": "Escopo",
+    "scopeId": "Escopo ID",
+    "name": "Nome",
+    "kind": "Tipo",
+    "description": "Descrição",
+    "value": "Valor",
+    "expiresAt": "Expira em (RFC3339, opcional)",
+    "valuePlaceholder": "Valor somente escrita",
+    "create": "Armazenar segredo",
+    "secretsTitle": "Segredos armazenados (somente metadados)",
+    "includeRevoked": "Incluir revogados",
+    "loading": "Carregando…",
+    "noSecrets": "Nenhum segredo registrado.",
+    "revoked": "revogado",
+    "active": "ativo",
+    "expiresLabel": "expira",
+    "rotate": "Rotacionar",
+    "revoke": "Revogar",
+    "delete": "Remover",
+    "rotatePlaceholder": "Novo valor do segredo",
+    "rotateSave": "Salvar rotação",
+    "auditTitle": "Auditoria",
+    "auditDesc": "Cada armazenamento/rotação/revogação/remoção e tentativa de injeção é registrado sem plaintext.",
+    "auditEmpty": "Nenhuma entrada de auditoria ainda.",
+    "scopes": {
+      "task": "Task",
+      "campaign": "Campanha",
+      "program": "Programa",
+      "company": "Empresa",
+      "global": "Global"
     }
   }
 }

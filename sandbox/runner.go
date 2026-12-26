@@ -16,12 +16,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/Autumn-27/artex/vault"
 	"golang.org/x/sys/unix"
 )
 
@@ -59,6 +61,7 @@ type Runner struct {
 }
 
 var runIDRe = regexp.MustCompile(`^[a-f0-9]{16,64}$`)
+var grantSecretKeyRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,31}$`)
 
 // NewRunner validates paths, installs the iptables isolation chain and
 // prepares the broker directories. It fails closed if isolation cannot be set
@@ -178,6 +181,7 @@ func (r *Runner) Start() error {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"ok":true,"service":"artex-sandbox"}`)
 	})
+	mux.HandleFunc("GET /v1/sessions", r.handleSessionList)
 	mux.HandleFunc("POST /v1/exec", r.handleExec)
 	mux.HandleFunc("POST /v1/session/start", r.handleSessionStart)
 	mux.HandleFunc("POST /v1/session/cancel", r.handleSessionCancel)
@@ -346,6 +350,10 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 		writeErr(http.StatusBadRequest, "invalid command")
 		return
 	}
+	if _, perr := normalizeLoopbackPorts(in.LoopbackPorts); perr != nil {
+		writeErr(http.StatusBadRequest, perr.Error())
+		return
+	}
 	if r.isLockedDown() {
 		writeErr(http.StatusServiceUnavailable, "sandbox is locked down (kill switch active)")
 		return
@@ -360,7 +368,7 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 		writeErr(http.StatusForbidden, err.Error())
 		return
 	}
-	pr, err := r.prepareRun(grant, workDir, in.DirectCIDRs)
+	pr, err := r.prepareRun(grant, workDir, in.DirectCIDRs, in.LoopbackPorts)
 	if err != nil {
 		var se *sandboxError
 		if errors.As(err, &se) {
@@ -404,6 +412,10 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 
 	res := runRootlessExec(runCtx, in, pr, timeout, env, scriptPath)
 	pr.cleanup()
+	if vals := grantSecretValues(&grant); len(vals) > 0 {
+		res.Output = vault.Redact(res.Output, vals)
+		res.Error = vault.Redact(res.Error, vals)
+	}
 	res.DurationMS = time.Since(start).Milliseconds()
 
 	w.Header().Set("Content-Type", "application/json")
@@ -428,7 +440,7 @@ func (r *Runner) consumeGrant(runID string) (Grant, error) {
 	if err != nil {
 		return Grant{}, fmt.Errorf("sandbox grant unreadable")
 	}
-	raw, rerr := io.ReadAll(io.LimitReader(f, 64<<10))
+	raw, rerr := io.ReadAll(io.LimitReader(f, 256<<10))
 	_ = f.Close()
 	_ = os.Remove(path)
 	if rerr != nil {
@@ -445,7 +457,40 @@ func (r *Runner) consumeGrant(runID string) (Grant, error) {
 	if g.ExpiresAt <= now-2 || g.ExpiresAt > now+int64(maxGrantTTL/time.Second) {
 		return Grant{}, fmt.Errorf("sandbox grant expired or invalid")
 	}
+	if err := validateGrantSecrets(g.Secrets); err != nil {
+		return Grant{}, fmt.Errorf("sandbox grant invalid secrets")
+	}
 	return g, nil
+}
+
+func validateGrantSecrets(secrets map[string]string) error {
+	if len(secrets) > 8 {
+		return errors.New("too many grant secrets")
+	}
+	total := 0
+	for k, v := range secrets {
+		if !grantSecretKeyRe.MatchString(k) || len(v) == 0 || len(v) > 64<<10 || strings.ContainsRune(v, 0) {
+			return errors.New("invalid grant secret")
+		}
+		total += len(v)
+	}
+	if total > 48<<10 {
+		return errors.New("grant secrets too large")
+	}
+	return nil
+}
+
+func grantSecretValues(g *Grant) []string {
+	if g == nil || len(g.Secrets) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(g.Secrets))
+	for _, v := range g.Secrets {
+		if v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (r *Runner) resolveWorkDir(raw string) (string, error) {
@@ -682,6 +727,20 @@ func buildChildEnv(g *Grant, supplied []string, proxyPort, apiPort int) []string
 		}
 		seen[k] = true
 		env = append(env, k+"="+v)
+	}
+	if len(g.Secrets) > 0 {
+		keys := make([]string, 0, len(g.Secrets))
+		for k := range g.Secrets {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			v := g.Secrets[k]
+			if v == "" || strings.ContainsRune(v, 0) {
+				continue
+			}
+			env = append(env, "ARTEX_SECRET_"+k+"="+v)
+		}
 	}
 	return env
 }

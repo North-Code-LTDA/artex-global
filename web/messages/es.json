@@ -4574,7 +4574,8 @@
       "mcp_tools": "MCP tools",
       "interactive_shell": "Interactive shell",
       "background_tasks": "Background tasks",
-      "raw_sockets": "Sockets crudos (opt-in RoE)"
+      "raw_sockets": "Sockets crudos (opt-in RoE)",
+      "network_sessions": "Sesiones de red gestionadas (pivotes/túneles)"
     },
     "featureHints": {
       "deep_dive": "Allows deep_dive intents with extra turns/time and persistent scratchpad.",
@@ -4587,7 +4588,8 @@
       "mcp_tools": "Expone herramientas MCP; MCP stdio se ejecuta en el sandbox rootless y MCP HTTP/SSE usa el proxy fijado de la tarea.",
       "interactive_shell": "Sesiones de shell interactivo PTY (no soportadas actualmente en el sandbox rootless por run).",
       "background_tasks": "Tareas de shell en segundo plano (no soportadas actualmente en el sandbox rootless por run).",
-      "raw_sockets": "Permite sockets directos (sin proxy) solo a destinos del alcance/RoE de la tarea tras opt-in explícito (pentest/redteam; desactivado por defecto, nunca en bounty)."
+      "raw_sockets": "Permite sockets directos (sin proxy) solo a destinos del alcance/RoE de la tarea tras opt-in explícito (pentest/redteam; desactivado por defecto, nunca en bounty).",
+      "network_sessions": "Sesiones SOCKS/port-forward/listener/reverse-shell/C2 gestionadas por el servidor en pentest/redteam con ciclo de vida, grafo y limpieza; requiere raw_sockets y alcance/RoE; nunca en bounty."
     },
     "limits": {
       "deep_dive_default_turns": "Deep-dive default turns",
@@ -4617,7 +4619,61 @@
       "report_render_max_bytes": "Bytes máx. del informe renderizado",
       "api_token_min_ttl_sec": "TTL mínimo del token de API (s)",
       "api_token_default_ttl_sec": "TTL predeterminado del token de API (s)",
-      "api_token_max_ttl_sec": "TTL máximo del token de API (s)"
+      "api_token_max_ttl_sec": "TTL máximo del token de API (s)",
+      "network_session_max_active": "Máximo de sesiones de red activas por tarea",
+      "network_session_max_ttl_sec": "TTL máximo de sesión de red (s)"
+    }
+  },
+  "vault": {
+    "title": "Caja fuerte cifrada de secretos",
+    "desc": "Caja AES-256-GCM con alcance; la clave maestra permanece fuera del sandbox/agente. Los valores son solo escritura y se inyectan de forma efímera al ejecutar con auditoría.",
+    "loadFailed": "No se pudo cargar la caja: {error}",
+    "nameRequired": "El nombre es obligatorio",
+    "scopeIdRequired": "El ID de alcance debe ser un número positivo",
+    "valueRequired": "El valor del secreto es obligatorio",
+    "created": "Secreto almacenado",
+    "createFailed": "No se pudo crear el secreto: {error}",
+    "revokedToast": "Secreto revocado",
+    "revokeFailed": "No se pudo revocar el secreto: {error}",
+    "deletedToast": "Secreto eliminado",
+    "deleteFailed": "No se pudo eliminar el secreto: {error}",
+    "rotatedToast": "Secreto rotado",
+    "rotateFailed": "No se pudo rotar el secreto: {error}",
+    "confirmDelete": "¿Eliminar esta entrada? El historial de auditoría se conserva.",
+    "statusOn": "Clave de la caja configurada",
+    "statusOff": "Caja no disponible (fail-closed)",
+    "secretNeverShown": "Los valores son solo escritura y nunca se muestran.",
+    "refresh": "Actualizar",
+    "scope": "Alcance",
+    "scopeId": "ID de alcance",
+    "name": "Nombre",
+    "kind": "Tipo",
+    "description": "Descripción",
+    "value": "Valor",
+    "expiresAt": "Expira el (RFC3339, opcional)",
+    "valuePlaceholder": "Valor solo escritura",
+    "create": "Almacenar secreto",
+    "secretsTitle": "Secretos almacenados (solo metadatos)",
+    "includeRevoked": "Incluir revocados",
+    "loading": "Cargando…",
+    "noSecrets": "No hay secretos registrados.",
+    "revoked": "revocado",
+    "active": "activo",
+    "expiresLabel": "expira",
+    "rotate": "Rotar",
+    "revoke": "Revocar",
+    "delete": "Eliminar",
+    "rotatePlaceholder": "Nuevo valor del secreto",
+    "rotateSave": "Guardar rotación",
+    "auditTitle": "Auditoría",
+    "auditDesc": "Cada almacenamiento/rotación/revocación/eliminación e intento de inyección se registra sin texto plano.",
+    "auditEmpty": "Aún no hay entradas de auditoría.",
+    "scopes": {
+      "task": "Tarea",
+      "campaign": "Campaña",
+      "program": "Programa",
+      "company": "Empresa",
+      "global": "Global"
     }
   }
 }

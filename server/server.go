@@ -32,6 +32,7 @@ import (
 	"github.com/Autumn-27/artex/report"
 	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/artex/traffic"
+	"github.com/Autumn-27/artex/vault"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
@@ -244,6 +245,16 @@ type Server struct {
 	sandboxDir       string
 	sandboxGrantsDir string
 	sandboxSocket    string
+
+	// P12 encrypted scoped vault (key 0600 outside the sandbox share).
+	vaultKey    []byte
+	vaultKeyDir string
+	vaultKeyErr string
+
+	// P12 managed network sessions: serialize local-port allocation/DB create
+	// and hold per-run egress proxy tokens so stop/expiry/kill switch revokes.
+	netSessMu     sync.Mutex
+	netSessTokens map[string]string
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -293,6 +304,13 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if strings.TrimSpace(proxyDir) == "" {
 		proxyDir = os.TempDir()
 	}
+	s.vaultKeyDir = filepath.Join(proxyDir, "runtime", "vault")
+	if vk, verr := vault.LoadOrCreateKey(s.vaultKeyDir); verr != nil {
+		s.vaultKeyErr = verr.Error()
+		log.Printf("[vault] unavailable (fail-closed): %v", verr)
+	} else {
+		s.vaultKey = vk
+	}
 	sbxRT := loadSandboxRuntimeConfig(dataDir)
 	s.sandboxDir = sbxRT.dir
 	s.sandboxGrantsDir = sbxRT.grantsDir
@@ -326,6 +344,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.webSearchGuard = wsProxy
 	agent.SandboxExec = s.sandboxExecHook
 	agent.SandboxFetch = s.agentBountyFetch
+	agent.NetworkSessionStart = s.agentNetworkSessionStartHook
+	agent.NetworkSessionList = s.agentNetworkSessionListHook
+	agent.NetworkSessionStop = s.agentNetworkSessionStopHook
 	// Reconcile the sticky sandbox kill-switch state with the persisted setting
 	// once the sidecar socket is reachable (server may restart while the sidecar
 	// keeps running). Retries briefly; all execution hooks still re-check the DB.
@@ -1201,6 +1222,19 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/campaigns/{id}/tasks", s.campaignTasks)
 	mux.HandleFunc("GET /api/programs/{id}/findings", s.programFindings)
 	// P7: redteam plan/phases, ATT&CK techniques, credential/pivot/loot graph, cleanup, report.
+	// P12 encrypted vault admin API (JWTs only; PATs stay default-deny).
+	mux.HandleFunc("GET /api/vault/status", s.getVaultStatus)
+	mux.HandleFunc("GET /api/vault/secrets", s.listVaultSecrets)
+	mux.HandleFunc("POST /api/vault/secrets", s.createVaultSecret)
+	mux.HandleFunc("PATCH /api/vault/secrets/{id}", s.patchVaultSecret)
+	mux.HandleFunc("POST /api/vault/secrets/{id}/revoke", s.revokeVaultSecret)
+	mux.HandleFunc("DELETE /api/vault/secrets/{id}", s.deleteVaultSecret)
+	mux.HandleFunc("GET /api/vault/audit", s.listVaultAudit)
+	// P12 managed network sessions (pivots/SOCKS/port forwarding/listeners/C2).
+	mux.HandleFunc("GET /api/tasks/{id}/network-sessions", s.listNetworkSessionsHandler)
+	mux.HandleFunc("POST /api/tasks/{id}/network-sessions", s.startNetworkSessionHandler)
+	mux.HandleFunc("POST /api/tasks/{id}/network-sessions/{sid}/stop", s.stopNetworkSessionHandler)
+	mux.HandleFunc("GET /api/tasks/{id}/network-sessions/audit", s.listNetworkSessionAuditHandler)
 	mux.HandleFunc("GET /api/redteam/attack-catalog", s.redteamAttackCatalog)
 	mux.HandleFunc("GET /api/tasks/{id}/redteam", s.getRedTeamPlan)
 	mux.HandleFunc("PUT /api/tasks/{id}/redteam", s.putRedTeamPlan)

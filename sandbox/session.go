@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -179,6 +180,14 @@ func (r *Runner) handleSessionStart(w http.ResponseWriter, req *http.Request) {
 		writeSandboxError(w, http.StatusBadRequest, "invalid command")
 		return
 	}
+	if _, derr := parseDirectCIDRs(in.DirectCIDRs); derr != nil {
+		writeSandboxError(w, http.StatusBadRequest, derr.Error())
+		return
+	}
+	if _, perr := normalizeLoopbackPorts(in.LoopbackPorts); perr != nil {
+		writeSandboxError(w, http.StatusBadRequest, perr.Error())
+		return
+	}
 	if r.isLockedDown() {
 		writeSandboxError(w, http.StatusServiceUnavailable, "sandbox is locked down (kill switch active)")
 		return
@@ -198,7 +207,7 @@ func (r *Runner) handleSessionStart(w http.ResponseWriter, req *http.Request) {
 		writeSandboxError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	pr, err := r.prepareRun(grant, workDir, nil)
+	pr, err := r.prepareRun(grant, workDir, in.DirectCIDRs, in.LoopbackPorts)
 	if err != nil {
 		var se *sandboxError
 		if errors.As(err, &se) {
@@ -399,4 +408,23 @@ func (s *session) status() string {
 		return "attached"
 	}
 	return "pending"
+}
+
+// handleSessionList exposes live sessions for server-side reconciliation
+// (P12 network sessions). It never exposes child output or credentials.
+func (r *Runner) handleSessionList(w http.ResponseWriter, _ *http.Request) {
+	r.mu.Lock()
+	sessions := make([]*session, 0, len(r.sessions))
+	for _, s := range r.sessions {
+		sessions = append(sessions, s)
+	}
+	r.mu.Unlock()
+	out := SessionListResponse{Sessions: make([]SessionInfo, 0, len(sessions))}
+	for _, s := range sessions {
+		out.Sessions = append(out.Sessions, SessionInfo{ID: s.id, RunID: s.runID, Status: s.status()})
+	}
+	// Deterministic order by id.
+	sort.Slice(out.Sessions, func(i, j int) bool { return out.Sessions[i].ID < out.Sessions[j].ID })
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
 }

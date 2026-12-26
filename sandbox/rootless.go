@@ -58,11 +58,12 @@ type preparedRun struct {
 	runDir  string
 	caPath  string
 
-	proxyFwd    *proxyForwarder
-	apiFwd      *toolAPIForwarder
-	proxyPort   int
-	apiPort     int
-	directCIDRs []string
+	proxyFwd      *proxyForwarder
+	apiFwd        *toolAPIForwarder
+	proxyPort     int
+	apiPort       int
+	directCIDRs   []string
+	loopbackPorts []int
 
 	rulesAttempted bool
 	cleanupOnce    sync.Once
@@ -78,7 +79,7 @@ func sandboxHostname(runID string) string {
 // prepareRun allocates the per-run isolation resources. It never consumes or
 // stores credentials in the child environment: tokens live only in the
 // forwarder objects in runner memory.
-func (r *Runner) prepareRun(grant Grant, workDir string, directCIDRs []string) (*preparedRun, error) {
+func (r *Runner) prepareRun(grant Grant, workDir string, directCIDRs []string, loopbackPorts []int) (*preparedRun, error) {
 	if r == nil || r.ipt == nil {
 		return nil, apiErr(500, "sandbox isolation unavailable")
 	}
@@ -87,7 +88,12 @@ func (r *Runner) prepareRun(grant Grant, workDir string, directCIDRs []string) (
 		return nil, apiErr(429, err.Error())
 	}
 	directCIDRs = normalizeDirectCIDRs(directCIDRs)
-	p := &preparedRun{r: r, grant: grant, uid: uid, gid: gid, workDir: workDir, directCIDRs: directCIDRs}
+	normalizedPorts, portErr := normalizeLoopbackPorts(loopbackPorts)
+	if portErr != nil {
+		r.releaseUID(uid)
+		return nil, apiErr(400, portErr.Error())
+	}
+	p := &preparedRun{r: r, grant: grant, uid: uid, gid: gid, workDir: workDir, directCIDRs: directCIDRs, loopbackPorts: normalizedPorts}
 	ok := false
 	defer func() {
 		if !ok {
@@ -120,7 +126,7 @@ func (r *Runner) prepareRun(grant Grant, workDir string, directCIDRs []string) (
 	}
 
 	p.rulesAttempted = true
-	if err := r.ipt.addRun(uid, p.proxyPort, p.apiPort, p.directCIDRs); err != nil {
+	if err := r.ipt.addRun(uid, p.proxyPort, p.apiPort, p.directCIDRs, p.loopbackPorts); err != nil {
 		return nil, apiErr(500, "sandbox isolation setup failed")
 	}
 
@@ -164,7 +170,7 @@ func (p *preparedRun) cleanup() {
 		if p.uid > 0 {
 			killUID(p.uid)
 			if p.rulesAttempted {
-				if err := p.r.ipt.removeRun(p.uid, p.proxyPort, p.apiPort, p.directCIDRs); err != nil {
+				if err := p.r.ipt.removeRun(p.uid, p.proxyPort, p.apiPort, p.directCIDRs, p.loopbackPorts); err != nil {
 					log.Printf("[sandbox] WARN keeping uid=%d reserved after rule cleanup failure: %v", p.uid, err)
 				} else {
 					p.r.releaseUID(p.uid)
