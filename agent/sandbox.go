@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Autumn-27/artex/db"
@@ -406,14 +407,23 @@ func anchoredWorkspacePath(wsRel, rel string) string {
 }
 
 func readConfinedLimited(root *os.Root, rel string) ([]byte, error) {
-	if info, err := root.Stat(rel); err == nil && info.Size() > maxConfinedFileBytes {
-		return nil, errConfinedFileTooLarge
-	}
-	f, err := root.Open(rel)
+	// O_NONBLOCK + Fstat regular-file check avoids blocking forever if the
+	// workspace entry is swapped for a FIFO/device between stat and open.
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	if info.Size() > maxConfinedFileBytes {
+		return nil, errConfinedFileTooLarge
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxConfinedFileBytes+1))
 	if err != nil {
 		return nil, err
@@ -422,6 +432,34 @@ func readConfinedLimited(root *os.Root, rel string) ([]byte, error) {
 		return nil, errConfinedFileTooLarge
 	}
 	return data, nil
+}
+
+func writeConfinedRegular(root *os.Root, rel string, data []byte) error {
+	if len(data) > maxConfinedFileBytes {
+		return errConfinedFileTooLarge
+	}
+	// O_NONBLOCK + Fstat regular-file check avoids blocking on FIFOs/opening
+	// devices; O_TRUNC is done only after the type check.
+	f, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|syscall.O_NONBLOCK, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("not a regular file")
+	}
+	if err := f.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return err
 }
 
 func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
@@ -478,6 +516,9 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 		}
 		if info.IsDir() {
 			return actool.Errorf(fmt.Sprintf("Error: %s is a directory, not a file. Use LS to list its contents.", in.FilePath)), nil
+		}
+		if !info.Mode().IsRegular() {
+			return actool.Errorf(fmt.Sprintf("Error reading %s: not a regular file", in.FilePath)), nil
 		}
 		data, rerr := readConfinedLimited(root, rel)
 		if rerr != nil {
@@ -547,6 +588,9 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 			if info.IsDir() {
 				return actool.Errorf(fmt.Sprintf("Error: %s is an existing directory, not a file.", in.FilePath)), nil
 			}
+			if !info.Mode().IsRegular() {
+				return actool.Errorf(fmt.Sprintf("Error writing %s: not a regular file", in.FilePath)), nil
+			}
 			existed = true
 		}
 		if dir := filepath.Dir(rel); dir != "." && dir != "" {
@@ -554,7 +598,7 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 				return actool.Errorf("Error creating directory: " + err.Error()), nil
 			}
 		}
-		if err := root.WriteFile(rel, []byte(in.Content), 0o600); err != nil {
+		if err := writeConfinedRegular(root, rel, []byte(in.Content)); err != nil {
 			return actool.Errorf(fmt.Sprintf("Error writing %s: %v", in.FilePath, err)), nil
 		}
 		verb := "Created"
@@ -571,6 +615,9 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 		}
 		if err := json.Unmarshal(input, &in); err != nil {
 			return actool.Errorf("Error: " + err.Error()), nil
+		}
+		if in.OldString == "" {
+			return actool.Errorf("Error: old_string must not be empty"), nil
 		}
 		if in.OldString == in.NewString {
 			return actool.Errorf("Error: old_string and new_string are identical"), nil
@@ -598,13 +645,24 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 		if count > 1 && !in.ReplaceAll {
 			return actool.Errorf(fmt.Sprintf("Error: old_string is not unique in %s (%d matches); add context or set replace_all", in.FilePath, count)), nil
 		}
+		replN := int64(1)
+		if in.ReplaceAll {
+			replN = int64(count)
+		}
+		newSize := int64(len(content)) - replN*int64(len(in.OldString)) + replN*int64(len(in.NewString))
+		if newSize < 0 || newSize > int64(maxConfinedFileBytes) {
+			return actool.Errorf("Error: edited content exceeds confined workspace size limit"), nil
+		}
 		var updated string
 		if in.ReplaceAll {
 			updated = strings.ReplaceAll(content, in.OldString, in.NewString)
 		} else {
 			updated = strings.Replace(content, in.OldString, in.NewString, 1)
 		}
-		if err := root.WriteFile(rel, []byte(updated), 0o600); err != nil {
+		if len(updated) > maxConfinedFileBytes {
+			return actool.Errorf("Error: edited content exceeds confined workspace size limit"), nil
+		}
+		if err := writeConfinedRegular(root, rel, []byte(updated)); err != nil {
 			return actool.Errorf(fmt.Sprintf("Error writing %s: %v", in.FilePath, err)), nil
 		}
 		return actool.Text(fmt.Sprintf("Edited %s (%d replacement(s))", in.FilePath, count)), nil

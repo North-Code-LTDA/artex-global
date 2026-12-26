@@ -297,6 +297,13 @@ func TestP41ToolchainExecServerSideValidationAndScrub(t *testing.T) {
 	if strings.Contains(stdout, "http://task:") && !strings.Contains(stdout, "http://task:[REDACTED]@") {
 		t.Fatalf("proxy token not scrubbed: %q", stdout)
 	}
+	// FQDN trailing dot in URL remains accepted and normalized for scope checks.
+	if _, aout := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://" + f.host + "./"}, tok); aout["allowed"] != true {
+		t.Fatalf("trailing-dot FQDN URL denied: %v", aout)
+	}
+	if code, eout := call(map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://" + f.host + "./"}, tok, ""); code != 200 || eout["ok"] != true {
+		t.Fatalf("trailing-dot FQDN URL exec failed: %d %v", code, eout)
+	}
 
 	// Active tool works when opt-in; ffuf output file is returned as JSON.
 	status, out = call(map[string]any{"task_id": f.taskID, "tool": "ffuf", "target": "https://" + f.host + "/FUZZ", "wordlist": "common.txt"}, tok, "")

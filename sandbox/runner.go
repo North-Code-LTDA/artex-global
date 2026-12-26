@@ -89,6 +89,13 @@ func NewRunner(cfg RunnerConfig) (*Runner, error) {
 	if err := os.Chmod(cfg.GrantsDir, 0o700); err != nil {
 		return nil, err
 	}
+	// Grant files are one-shot; anything left in the grants dir at startup is
+	// stale (defense in depth even if the server did not clean its side).
+	if entries, err := os.ReadDir(cfg.GrantsDir); err == nil {
+		for _, e := range entries {
+			_ = os.Remove(filepath.Join(cfg.GrantsDir, e.Name()))
+		}
+	}
 	// Remove stale per-run /tmp workspaces and legacy CA files from a prior
 	// container lifecycle (GID counters restart at 30000, so residue could be
 	// reachable by a future task with the same GID).

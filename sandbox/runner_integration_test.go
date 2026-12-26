@@ -143,6 +143,15 @@ func TestRunnerIsolationIntegration(t *testing.T) {
 	}))
 	defer apiSrv.Close()
 
+	// A stale grant file from a previous sidecar lifecycle must be cleaned by
+	// NewRunner (defense in depth alongside server-side cleanup).
+	if err := os.MkdirAll(grants, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staleGrant := filepath.Join(grants, "deadbeefdeadbeefdeadbeefdeadbeef.json")
+	if err := os.WriteFile(staleGrant, []byte(`{"run_id":"deadbeefdeadbeefdeadbeefdeadbeef"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	runner, err := NewRunner(RunnerConfig{
 		SocketPath:   socket,
 		GrantsDir:    grants,
@@ -150,6 +159,12 @@ func TestRunnerIsolationIntegration(t *testing.T) {
 		ArtexAPIURL:  apiSrv.URL,
 		WorkRoots:    []string{workTasksRoot, workSessionsRoot},
 	})
+	if err != nil {
+		t.Fatalf("NewRunner: %v", err)
+	}
+	if _, serr := os.Stat(staleGrant); !os.IsNotExist(serr) {
+		t.Fatalf("stale grant was not removed by NewRunner: %v", serr)
+	}
 	if err != nil {
 		t.Fatalf("NewRunner: %v", err)
 	}

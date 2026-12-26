@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -311,6 +312,61 @@ func TestBountyFileToolsAreConfinedToTaskWorkspace(t *testing.T) {
 	if res, _ := edit.Call(ctx, json.RawMessage(`{"file_path":"large.bin","old_string":"x","new_string":"y"}`), tc); !res.IsError {
 		t.Fatalf("oversized Edit not rejected: %s", res.Flatten())
 	}
+	// FIFO/non-regular workspace entries must fail fast (never block ARTEX).
+	pipe := filepath.Join(root, "pipe")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatalf("mkfifo: %v", err)
+	}
+	checkFastError := func(name string, tl actool.CoreTool, input string) {
+		t.Helper()
+		ch := make(chan actool.Result, 1)
+		go func() {
+			res, _ := tl.Call(ctx, json.RawMessage(input), tc)
+			ch <- res
+		}()
+		select {
+		case res := <-ch:
+			if !res.IsError {
+				t.Fatalf("%s on FIFO succeeded: %s", name, res.Flatten())
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s hung on FIFO", name)
+		}
+	}
+	checkFastError("Read FIFO", read, `{"file_path":"pipe"}`)
+	checkFastError("Write FIFO", write, `{"file_path":"pipe","content":"x"}`)
+	checkFastError("Edit FIFO", edit, `{"file_path":"pipe","old_string":"a","new_string":"b"}`)
+
+	// Edit expansion must be bounded before allocation (replace_all and empty old).
+	many := strings.Repeat("a", maxConfinedFileBytes)
+	manyPath := filepath.Join(root, "many.txt")
+	if err := os.WriteFile(manyPath, []byte(many), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bigRepl := strings.Repeat("bb", 1024)
+	inExpand, _ := json.Marshal(map[string]any{
+		"file_path": "many.txt", "old_string": "a", "new_string": bigRepl, "replace_all": true,
+	})
+	if res, _ := edit.Call(ctx, inExpand, tc); !res.IsError || !strings.Contains(strings.ToLower(res.Flatten()), "size limit") {
+		t.Fatalf("Edit expansion not rejected by size limit: %s", res.Flatten())
+	}
+	inEmptyOld, _ := json.Marshal(map[string]any{
+		"file_path": "many.txt", "old_string": "", "new_string": "x", "replace_all": true,
+	})
+	if res, _ := edit.Call(ctx, inEmptyOld, tc); !res.IsError {
+		t.Fatalf("Edit with empty old_string succeeded: %s", res.Flatten())
+	}
+	if fi, _ := os.Stat(manyPath); fi == nil || fi.Size() != int64(maxConfinedFileBytes) {
+		t.Fatalf("many.txt changed after rejected edits: %v", fi)
+	}
+	// Oversized Write content is rejected as well.
+	inBigWrite, _ := json.Marshal(map[string]any{
+		"file_path": "too-big.txt", "content": strings.Repeat("z", maxConfinedFileBytes+1),
+	})
+	if res, _ := write.Call(ctx, inBigWrite, tc); !res.IsError || !strings.Contains(strings.ToLower(res.Flatten()), "size limit") {
+		t.Fatalf("oversized Write not rejected: %s", res.Flatten())
+	}
+
 	// CRITICAL: the WorkingDir itself (tasks/7/i1) is writable by sandboxed code;
 	// swapping it for a symlink to / or another task must NOT let os.Root escape.
 	rootReal := root + ".real"

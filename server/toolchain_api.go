@@ -185,11 +185,12 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 			deny("target must be an absolute http(s) URL")
 			return
 		}
-		if _, herr := validateHostnameOrIP(u.Hostname()); herr != nil {
+		host, herr := validateHostnameOrIP(u.Hostname())
+		if herr != nil {
 			deny("invalid target host")
 			return
 		}
-		if err := s.checkToolchainScope(r.Context(), pol, u.Hostname(), u.Path, target); err != nil {
+		if err := s.checkToolchainScope(r.Context(), pol, host, u.Path, target); err != nil {
 			deny(err.Error())
 			return
 		}
@@ -207,6 +208,9 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 
 func validateHostnameOrIP(host string) (string, error) {
 	h := strings.ToLower(host)
+	// Normalize one trailing root label dot (FQDN); a second dot remains and is
+	// rejected by the empty-label check below.
+	h = strings.TrimSuffix(h, ".")
 	if h == "" || len(h) > 253 {
 		return "", errors.New("invalid host target")
 	}
@@ -269,8 +273,7 @@ func normalizeToolchainHost(raw string, allowURL bool) (string, error) {
 	if strings.ContainsAny(raw, "/@?#,;\\") {
 		return "", errors.New("invalid host target")
 	}
-	host := strings.TrimSuffix(strings.ToLower(raw), ".")
-	return validateHostnameOrIP(host)
+	return validateHostnameOrIP(strings.ToLower(raw))
 }
 
 func passiveTargetHost(target string) (string, error) {

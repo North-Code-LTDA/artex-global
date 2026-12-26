@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -436,8 +437,16 @@ func parseToolchainHTTPURL(raw string) (*url.URL, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
 		return nil, errors.New("target must be an absolute http(s) URL without credentials")
 	}
-	if _, herr := validateHostnameOrIP(u.Hostname()); herr != nil {
+	normHost, herr := validateHostnameOrIP(u.Hostname())
+	if herr != nil {
 		return nil, errors.New("invalid target host")
+	}
+	if port := u.Port(); port != "" {
+		u.Host = net.JoinHostPort(normHost, port)
+	} else if strings.Contains(normHost, ":") {
+		u.Host = "[" + normHost + "]"
+	} else {
+		u.Host = normHost
 	}
 	return u, nil
 }
