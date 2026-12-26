@@ -88,7 +88,29 @@ de session header do verifier.
   permanente e via QA overlay.
 
 ## 4. Deploy incremental / produção
-<!-- DEPLOY_RESULTS -->
+- Build local determinístico: `./scripts/deploy-prod.sh build` → imagem
+  `ghcr.io/north-code-ltda/artex-global:sha-d2daa1dec9de` (4,46 GB; SBOM
+  CycloneDX `version=sha-d2daa1dec9de`, 694 componentes).
+- Deploy: `./scripts/deploy-prod.sh deploy sha-d2daa1dec9de` — rc=0; backup
+  `/opt/artex/backups/20261226T225428Z` (`previous-image.txt =
+  sha-0d05de9217e9`); rollback documentado:
+  `./scripts/deploy-prod.sh rollback /opt/artex/backups/20261226T225428Z`.
+  Apenas artex+sandbox recriados; postgres/`artex_pgdata` preservados (healthy,
+  3 dias); AppArmor `artex-p11-sandbox` recarregado antes do cutover.
+- Smoke produção: `/api/health` = `sha-d2daa1dec9de`; `/` 200;
+  `/api/capabilities`, `/api/budget/estimates`, `/api/vault/status`,
+  `/api/tasks`, `/api/campaigns` = 401 sem auth; containers artex+sandbox na
+  imagem nova; sandbox `no-new-privileges`, `seccomp=unconfined`,
+  `apparmor=artex-p11-sandbox`, `CapDrop=["ALL"]`, `MaskedPaths=[]`, AppArmor
+  `artex-p11-sandbox (enforce)`; sockets runner/egress 600 root:root; logs sem
+  panic/fatal/erro.
+- DB produção: `p13_zero_limit_defaults_v1=true`,
+  `p13_verifier_zero_limit_v1=true`, `prompts_p9_rewrite_v1=true`,
+  `campaign_enabled=true`; agentes `goals/planner/mainagent/worker/auto/
+  verifier/reporter/retester` com `max_turns=0/run_seconds=0`; default da
+  coluna `agents.run_seconds=0`; prompts 23; provider perfil 1 OpenCode Go —
+  DeepSeek V4.1 Flash (Max) com chave/default intactos; `campaigns=0`,
+  `tasks=0`, `findings=0` (nenhuma campanha real AUVP iniciada).
 
 ## 5. Limitações / observações
 - Smoke/legado usaram timeout explícito de 480s/task (vs teto de calibração 3h)
