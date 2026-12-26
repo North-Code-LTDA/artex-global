@@ -9,7 +9,7 @@ import (
 
 func TestNoTouchMatchingAndTechniqueValidation(t *testing.T) {
 	entries := []string{"10.0.0.0/8", "192.168.1.10", "*.prod.example", "secret.internal"}
-	for _, target := range []string{"10.20.30.40", "https://10.1.2.3:8443/x", "192.168.1.10", "api.prod.example", "https://deep.api.prod.example/path", "secret.internal"} {
+	for _, target := range []string{"10.20.30.40", "https://10.1.2.3:8443/x", "//10.1.2.3/x", "192.168.1.10", "api.prod.example", "https://deep.api.prod.example/path", "secret.internal"} {
 		if ok, _ := MatchNoTouch(entries, target); !ok {
 			t.Fatalf("target %q should match no-touch", target)
 		}
@@ -18,6 +18,17 @@ func TestNoTouchMatchingAndTechniqueValidation(t *testing.T) {
 		if ok, rule := MatchNoTouch(entries, target); ok {
 			t.Fatalf("target %q unexpectedly matched no-touch %q", target, rule)
 		}
+	}
+	// Malformed/protocol-broken targets are fail-closed for matching and rejected by technique validation.
+	if ok, _ := MatchNoTouch(entries, "http:/10.1.2.3"); !ok {
+		t.Fatal("malformed target should fail closed as matched")
+	}
+	if _, _, _, _, _, _, err := NormalizeTechnique("T1078", "", "", "", "http:/10.1.2.3", "", nil); err == nil {
+		t.Fatal("malformed technique target accepted")
+	}
+	// IPv6 no-touch rule with brackets and target with port.
+	if ok, _ := MatchNoTouch([]string{"[2001:db8::1]"}, "http://[2001:db8::1]:8443/x"); !ok {
+		t.Fatal("bracketed IPv6 no-touch did not match IPv6 target with port")
 	}
 	id, tactic, phase, status, target, notes, err := NormalizeTechnique("t1078", "", "", "", "https://app.example/login", " valid logon ", entries)
 	if err != nil || id != "T1078" || tactic != "initial_access" || phase != "initial_access" || status != "planned" || target != "https://app.example/login" || notes != "valid logon" {
@@ -72,17 +83,34 @@ func TestPlanPhaseGraphCleanupBudgetAndReport(t *testing.T) {
 	if err := ValidatePlan(&bad); err == nil {
 		t.Fatal("bad deconfliction accepted")
 	}
+	bad = *plan
+	bad.RoE.NoTouch = []string{"http:/10.1.2.3"}
+	if err := ValidatePlan(&bad); err == nil {
+		t.Fatal("malformed no_touch rule accepted")
+	}
 	if err := ValidateGraphNode("credential", "acct", "high", "vault://eng/cred1", map[string]any{"role": "tester"}); err != nil {
 		t.Fatalf("valid graph node rejected: %v", err)
 	}
 	if err := ValidateGraphNode("credential", "acct", "high", "", nil); err == nil {
 		t.Fatal("credential without secret_ref accepted")
 	}
-	if err := ValidateGraphNode("credential", "acct", "high", "raw password with spaces", nil); err == nil {
-		t.Fatal("raw secret_ref accepted")
+	for _, rawRef := range []string{"raw password with spaces", "hunter2", "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturevalue"} {
+		if err := ValidateGraphNode("credential", "acct", "high", rawRef, nil); err == nil {
+			t.Fatalf("raw secret_ref %q accepted", rawRef)
+		}
 	}
-	if err := ValidateGraphNode("loot", "proof", "medium", "", map[string]any{"password": "hunter2"}); err == nil {
-		t.Fatal("sensitive attribute accepted")
+	for _, attrs := range []map[string]any{
+		{"password": "hunter2"},
+		{"auth": "hunter2"},
+		{"Auth": "x"},
+		{"cfg": map[string]any{"password": "hunter2"}},
+		{"nested": []any{"x"}},
+		{"note": "password=hunter2"},
+		{"note": "ghp_1234567890abcdefghijklmnopqrstuvwxyz"},
+	} {
+		if err := ValidateGraphNode("loot", "proof", "medium", "", attrs); err == nil {
+			t.Fatalf("sensitive/nested attribute accepted: %v", attrs)
+		}
 	}
 	if err := ValidateCleanup("remove upload", "app.example", "pending", ""); err != nil {
 		t.Fatalf("cleanup rejected: %v", err)
@@ -111,11 +139,19 @@ func TestPlanPhaseGraphCleanupBudgetAndReport(t *testing.T) {
 	if err := ValidateCompletion(plan, techs, cleanup); err != nil {
 		t.Fatalf("completion with verified cleanup rejected: %v", err)
 	}
-	nodes := []*db.RedTeamNode{{ID: 1, TaskID: 7, Kind: "credential", Label: "acct", Confidence: "high", SecretRef: "vault://eng/cred1"}}
+	plan.RoE.Notes = "line <script>alert(1)</script>"
+	nodes := []*db.RedTeamNode{{ID: 1, TaskID: 7, Kind: "credential", Label: "acct<script>x</script>|pipe", Confidence: "high", SecretRef: "vault://eng/cred1"}}
+	techs[0].Notes = "see [link](http://evil.example) | pipe"
+	cleanup[0].Action = "remove <b>upload</b>"
 	md := RenderMarkdown(plan, techs, nodes, cleanup, 1)
-	for _, want := range []string{"# Relatório Red Team", "team/eng-1", "T1078", "vault://eng/cred1", "remove upload", "Total de findings"} {
+	for _, want := range []string{"# Relatório Red Team", "team/eng-1", "T1078", "vault://eng/cred1", "remove", "Total de findings"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("report missing %q:\n%s", want, md)
+		}
+	}
+	for _, raw := range []string{"<script>", "[link](http://evil.example)", "<b>upload</b>", "acct<script>"} {
+		if strings.Contains(md, raw) {
+			t.Fatalf("report contains unescaped %q:\n%s", raw, md)
 		}
 	}
 	sum := Summary(plan, techs, nodes, cleanup, 1)

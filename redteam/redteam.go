@@ -33,7 +33,7 @@ var (
 var (
 	reTechnique = regexp.MustCompile(`^T\d{4}(\.\d{3})?$`)
 	reDeconf    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
-	reSecretRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@#-]{0,199}$`)
+	reSecretRef = regexp.MustCompile(`^(vault|secret|ref|credential|cred|kms|keychain)://[A-Za-z0-9][A-Za-z0-9._/@#:-]{0,180}$`)
 )
 
 type CatalogEntry struct {
@@ -75,6 +75,15 @@ var tacticPhase = map[string]string{
 func ValidTactic(t string) bool {
 	_, ok := tacticPhase[strings.ToLower(strings.TrimSpace(t))]
 	return ok
+}
+
+// TacticPhaseMap returns a copy of the complete tactic -> default phase map.
+func TacticPhaseMap() map[string]string {
+	out := make(map[string]string, len(tacticPhase))
+	for k, v := range tacticPhase {
+		out[k] = v
+	}
+	return out
 }
 
 func PhaseIndex(p string) int {
@@ -154,7 +163,7 @@ func ValidatePlan(p *db.RedTeamPlan) error {
 	}
 	for i, n := range p.RoE.NoTouch {
 		n = strings.TrimSpace(n)
-		if n == "" || len(n) > 200 || !cleanText(n) {
+		if _, _, _, _, err := normalizeNoTouchRule(n); err != nil {
 			return errors.New("invalid no_touch entry")
 		}
 		p.RoE.NoTouch[i] = n
@@ -262,6 +271,9 @@ func NormalizeTechnique(id, tactic, phase, status, target, notes string, noTouch
 		if len(target) > 500 || !cleanText(target) {
 			return "", "", "", "", "", "", errors.New("invalid technique target")
 		}
+		if _, _, _, perr := parseTargetStrict(target); perr != nil {
+			return "", "", "", "", "", "", errors.New("invalid technique target")
+		}
 		if matched, entry := MatchNoTouch(noTouch, target); matched {
 			return "", "", "", "", "", "", fmt.Errorf("target matches no-touch rule %q", entry)
 		}
@@ -273,64 +285,185 @@ func NormalizeTechnique(id, tactic, phase, status, target, notes string, noTouch
 	return id, tactic, phase, status, target, notes, nil
 }
 
-func parseTargetHost(target string) (host string, ip net.IP) {
+// parseTargetStrict extracts a hostname or IP from an absolute URL, scheme-
+// relative URL, host[:port], IP or CIDR. Ambiguous/malformed forms are rejected
+// (fail-closed) instead of being treated as a non-matching host.
+func parseTargetStrict(target string) (host string, ip net.IP, cidr *net.IPNet, err error) {
 	t := strings.TrimSpace(target)
+	if t == "" || len(t) > 500 || !cleanText(t) || strings.ContainsAny(t, " \t") {
+		return "", nil, nil, errors.New("invalid target")
+	}
+	if strings.Contains(t, ":/") && !strings.Contains(t, "://") {
+		return "", nil, nil, errors.New("malformed target URL")
+	}
+	if strings.HasPrefix(t, "//") {
+		t = "http:" + t
+	}
 	if strings.Contains(t, "://") {
-		if u, err := url.Parse(t); err == nil && u.Hostname() != "" {
-			t = u.Hostname()
+		u, uerr := url.Parse(t)
+		if uerr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+			return "", nil, nil, errors.New("invalid target URL")
 		}
+		t = u.Hostname()
+	} else if strings.HasPrefix(t, "/") {
+		return "", nil, nil, errors.New("relative target path is ambiguous")
 	} else if i := strings.IndexAny(t, "/?#"); i >= 0 {
 		t = t[:i]
 	}
-	if h, _, err := net.SplitHostPort(t); err == nil {
-		t = h
+	// Strip optional port; bracketed IPv6.
+	if strings.HasPrefix(t, "[") {
+		if !strings.HasSuffix(t, "]") {
+			h, _, serr := net.SplitHostPort(t)
+			if serr != nil {
+				return "", nil, nil, errors.New("invalid target host")
+			}
+			t = h
+		} else {
+			t = strings.TrimSuffix(strings.TrimPrefix(t, "["), "]")
+		}
+	} else if strings.Count(t, ":") == 1 {
+		if h, _, serr := net.SplitHostPort(t); serr == nil {
+			t = h
+		} else {
+			// host:non-port shape is ambiguous; reject below unless valid IP/CIDR.
+			if !strings.Contains(t, "/") && net.ParseIP(t) == nil {
+				return "", nil, nil, errors.New("invalid target host/port")
+			}
+		}
 	}
-	t = strings.Trim(t, "[]")
-	if p := net.ParseIP(t); p != nil {
-		return t, p
+	if strings.Contains(t, "/") {
+		if ipp, netw, cerr := net.ParseCIDR(t); cerr == nil {
+			return "", ipp, netw, nil
+		}
 	}
-	return strings.TrimSuffix(strings.ToLower(t), "."), nil
+	h := strings.TrimSuffix(strings.ToLower(t), ".")
+	if p := net.ParseIP(h); p != nil {
+		return h, p, nil, nil
+	}
+	h = strings.Trim(h, "[]")
+	if p := net.ParseIP(h); p != nil {
+		return h, p, nil, nil
+	}
+	if h == "" || strings.ContainsAny(h, " []") {
+		return "", nil, nil, errors.New("invalid target host")
+	}
+	for _, label := range strings.Split(h, ".") {
+		if label == "" || len(label) > 63 || strings.ContainsAny(label, "_:/\\") {
+			return "", nil, nil, errors.New("invalid target host")
+		}
+		for _, r := range label {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+				continue
+			}
+			return "", nil, nil, errors.New("invalid target host")
+		}
+	}
+	return h, nil, nil, nil
 }
 
-// MatchNoTouch reports whether target matches any no-touch rule (CIDR, IP,
-// hostname/subdomain wildcard, or URL host).
+// normalizeNoTouchRule validates a no-touch entry and returns its normalized
+// host / IP / CIDR. Malformed rules are rejected when saving the plan.
+func normalizeNoTouchRule(raw string) (kind, value string, ip net.IP, cidr *net.IPNet, err error) {
+	e := strings.TrimSpace(raw)
+	if e == "" || len(e) > 200 || !cleanText(e) || strings.ContainsAny(e, " \t") {
+		return "", "", nil, nil, errors.New("invalid no_touch entry")
+	}
+	if strings.Contains(e, ":/") && !strings.Contains(e, "://") {
+		return "", "", nil, nil, errors.New("malformed no_touch URL")
+	}
+	if strings.Contains(e, "://") || strings.HasPrefix(e, "//") {
+		h, hip, _, perr := parseTargetStrict(e)
+		if perr != nil {
+			return "", "", nil, nil, errors.New("invalid no_touch URL")
+		}
+		if hip != nil {
+			return "ip", h, hip, nil, nil
+		}
+		return "host", h, nil, nil, nil
+	}
+	if strings.HasPrefix(e, "*.") {
+		h := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(e, "*."), "."))
+		if h == "" || strings.ContainsAny(h, "[]/:") {
+			return "", "", nil, nil, errors.New("invalid no_touch wildcard")
+		}
+		if _, _, _, herr := parseTargetStrict(h); herr != nil {
+			return "", "", nil, nil, errors.New("invalid no_touch wildcard")
+		}
+		return "wildcard", h, nil, nil, nil
+	}
+	// Strip optional brackets/port for IP/host entries.
+	candidate := e
+	if strings.HasPrefix(candidate, "[") {
+		if strings.HasSuffix(candidate, "]") {
+			candidate = strings.TrimSuffix(strings.TrimPrefix(candidate, "["), "]")
+		} else if h, _, serr := net.SplitHostPort(candidate); serr == nil {
+			candidate = h
+		} else {
+			return "", "", nil, nil, errors.New("invalid no_touch entry")
+		}
+	} else if strings.Count(candidate, ":") == 1 {
+		if h, _, serr := net.SplitHostPort(candidate); serr == nil {
+			candidate = h
+		}
+	}
+	if ipp, netw, cerr := net.ParseCIDR(candidate); cerr == nil {
+		return "cidr", candidate, ipp, netw, nil
+	}
+	if p := net.ParseIP(candidate); p != nil {
+		return "ip", strings.ToLower(candidate), p, nil, nil
+	}
+	h := strings.TrimSuffix(strings.ToLower(candidate), ".")
+	if h == "" || strings.ContainsAny(h, "[]/:*") {
+		return "", "", nil, nil, errors.New("invalid no_touch entry")
+	}
+	if _, _, _, herr := parseTargetStrict(h); herr != nil {
+		return "", "", nil, nil, errors.New("invalid no_touch entry")
+	}
+	return "host", h, nil, nil, nil
+}
+
+// MatchNoTouch reports whether target matches any no-touch rule. Invalid or
+// ambiguous targets match fail-closed; malformed rules are ignored (plans are
+// validated before storage).
 func MatchNoTouch(entries []string, target string) (bool, string) {
-	host, ip := parseTargetHost(target)
+	host, ip, tnet, err := parseTargetStrict(target)
+	if err != nil {
+		return true, "invalid target"
+	}
 	for _, raw := range entries {
-		e := strings.TrimSpace(raw)
-		if e == "" {
+		kind, val, rip, rnet, nerr := normalizeNoTouchRule(raw)
+		if nerr != nil {
 			continue
 		}
-		if _, netw, err := net.ParseCIDR(e); err == nil {
-			if ip != nil && netw.Contains(ip) {
-				return true, e
+		switch kind {
+		case "cidr":
+			if ip != nil && rnet.Contains(ip) {
+				return true, raw
 			}
-			if strings.Contains(target, "/") {
-				if _, tn, terr := net.ParseCIDR(strings.TrimSpace(target)); terr == nil && (netw.Contains(tn.IP) || tn.Contains(netw.IP)) {
-					return true, e
-				}
+			if tnet != nil && (rnet.Contains(tnet.IP) || tnet.Contains(rnet.IP)) {
+				return true, raw
 			}
-			continue
-		}
-		if p := net.ParseIP(e); p != nil {
-			if ip != nil && p.Equal(ip) {
-				return true, e
+		case "ip":
+			if ip != nil && rip != nil && rip.Equal(ip) {
+				return true, raw
 			}
-			continue
-		}
-		rule := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(e, "."), "."))
-		rule = strings.TrimPrefix(rule, "*.")
-		if rule == "" || host == "" {
-			continue
-		}
-		if host == rule || strings.HasSuffix(host, "."+rule) {
-			return true, e
+		case "wildcard":
+			if host != "" && ip == nil && (host == val || strings.HasSuffix(host, "."+val)) {
+				return true, raw
+			}
+		case "host":
+			if host != "" && (host == val || strings.HasSuffix(host, "."+val)) {
+				return true, raw
+			}
 		}
 	}
 	return false, ""
 }
 
-var sensitiveAttrRe = regexp.MustCompile(`(?i)(password|passwd|secret|token|cookie|authorization|api[_-]?key|private[_-]?key|credential|session)`)
+var (
+	sensitiveAttrRe = regexp.MustCompile(`(?i)(password|passwd|passcode|pwd|secret|token|cookie|authorization|auth|api[_-]?key|private[_-]?key|credential|session|bearer|jwt|recovery|pin)`)
+	secretValueRe   = regexp.MustCompile(`(?i)(eyJ[A-Za-z0-9_-]{8,}\.|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(password|passwd|passcode|secret|token|api[_-]?key)\s*[:=]|\bBearer\s+[A-Za-z0-9._~+/-]{8,}|\b(ghp_|gho_|github_pat_|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{16,}|xox[baprs]-))`)
+)
 
 func ValidateGraphNode(kind, label, confidence, secretRef string, attrs map[string]any) error {
 	if !contains(GraphKinds, kind) {
@@ -348,7 +481,7 @@ func ValidateGraphNode(kind, label, confidence, secretRef string, attrs map[stri
 		return errors.New("credential nodes require an opaque secret_ref (never a raw secret)")
 	}
 	if secretRef != "" && !reSecretRef.MatchString(secretRef) {
-		return errors.New("secret_ref must be an opaque reference (no spaces/raw secrets)")
+		return errors.New("secret_ref must be an opaque reference like vault://... (never a raw secret)")
 	}
 	if attrs == nil {
 		attrs = map[string]any{}
@@ -357,17 +490,44 @@ func ValidateGraphNode(kind, label, confidence, secretRef string, attrs map[stri
 		return errors.New("too many node attributes")
 	}
 	for k, v := range attrs {
-		if !cleanText(k) || sensitiveAttrRe.MatchString(k) {
+		if !cleanText(k) || len(k) > 100 || sensitiveAttrRe.MatchString(k) {
 			return fmt.Errorf("attribute %q is not allowed (use secret_ref for secret references)", k)
 		}
-		if s, ok := v.(string); ok && !cleanText(s) {
-			return fmt.Errorf("attribute %q contains invalid characters", k)
+		if err := validateAttrValue(v, 0); err != nil {
+			return fmt.Errorf("attribute %q: %w", k, err)
 		}
 	}
 	if raw, err := marshalJSON(attrs); err != nil || len(raw) > 8192 {
 		return errors.New("node attributes too large or invalid")
 	}
 	return nil
+}
+
+// validateAttrValue limits attributes to shallow scalar values and rejects
+// anything that looks like a raw credential. Nested containers are refused so
+// secrets cannot hide under neutral keys.
+func validateAttrValue(v any, depth int) error {
+	if depth > 0 {
+		return errors.New("nested attributes are not allowed")
+	}
+	switch x := v.(type) {
+	case nil, bool:
+		return nil
+	case float64:
+		return nil
+	case int, int64:
+		return nil
+	case string:
+		if !cleanText(x) || len(x) > 500 {
+			return errors.New("invalid string value")
+		}
+		if secretValueRe.MatchString(x) {
+			return errors.New("value looks like a raw secret; store only a reference")
+		}
+		return nil
+	default:
+		return errors.New("only scalar attribute values are allowed")
+	}
 }
 
 func marshalJSON(v any) ([]byte, error) {
@@ -486,24 +646,25 @@ func Summary(plan *db.RedTeamPlan, techniques []*db.RedTeamTechnique, nodes []*d
 func RenderMarkdown(plan *db.RedTeamPlan, techniques []*db.RedTeamTechnique, nodes []*db.RedTeamNode, cleanup []*db.RedTeamCleanupItem, findings int) string {
 	u := ComputeUsage(plan, techniques, cleanup, len(nodes), findings)
 	var b strings.Builder
+	esc := mdEscape
 	fmt.Fprintf(&b, "# Relatório Red Team — Task #%d\n\n", plan.TaskID)
-	fmt.Fprintf(&b, "- **Fase:** %s\n- **Status:** %s\n- **Deconfliction:** %s\n", plan.Phase, plan.Status, valueOrDash(plan.Deconfliction))
-	fmt.Fprintf(&b, "- **OPSEC:** %s (redaction=%v, cleanup_required=%v)\n", plan.OpSec.Level, plan.OpSec.EvidenceRedaction, plan.OpSec.CleanupRequired)
-	fmt.Fprintf(&b, "- **Janela RoE:** %s → %s (%s)\n", valueOrDash(plan.RoE.WindowStart), valueOrDash(plan.RoE.WindowEnd), valueOrDash(plan.RoE.Timezone))
-	fmt.Fprintf(&b, "- **No-touch:** %s\n", valueOrDash(strings.Join(plan.RoE.NoTouch, ", ")))
+	fmt.Fprintf(&b, "- **Fase:** %s\n- **Status:** %s\n- **Deconfliction:** %s\n", esc(plan.Phase), esc(plan.Status), esc(valueOrDash(plan.Deconfliction)))
+	fmt.Fprintf(&b, "- **OPSEC:** %s (redaction=%v, cleanup_required=%v)\n", esc(plan.OpSec.Level), plan.OpSec.EvidenceRedaction, plan.OpSec.CleanupRequired)
+	fmt.Fprintf(&b, "- **Janela RoE:** %s → %s (%s)\n", esc(valueOrDash(plan.RoE.WindowStart)), esc(valueOrDash(plan.RoE.WindowEnd)), esc(valueOrDash(plan.RoE.Timezone)))
+	fmt.Fprintf(&b, "- **No-touch:** %s\n", esc(valueOrDash(strings.Join(plan.RoE.NoTouch, ", "))))
 	fmt.Fprintf(&b, "- **Orçamento:** ações %d/%d · técnicas %d/%d · findings %d/%d\n", u.Actions, plan.Budget.MaxActions, u.Techniques, plan.Budget.MaxTechniques, findings, plan.Budget.MaxFindings)
 	if plan.RoE.Notes != "" {
-		fmt.Fprintf(&b, "- **Notas RoE:** %s\n", plan.RoE.Notes)
+		fmt.Fprintf(&b, "- **Notas RoE:** %s\n", esc(plan.RoE.Notes))
 	}
 	if plan.OpSec.Notes != "" {
-		fmt.Fprintf(&b, "- **Notas OPSEC:** %s\n", plan.OpSec.Notes)
+		fmt.Fprintf(&b, "- **Notas OPSEC:** %s\n", esc(plan.OpSec.Notes))
 	}
 	b.WriteString("\n## Objetivos\n\n")
 	if len(plan.Objectives) == 0 {
 		b.WriteString("(nenhum objetivo registrado)\n")
 	} else {
 		for _, o := range plan.Objectives {
-			fmt.Fprintf(&b, "- %s\n", o)
+			fmt.Fprintf(&b, "- %s\n", esc(o))
 		}
 	}
 	b.WriteString("\n## ATT&CK / Técnicas\n\n")
@@ -512,7 +673,7 @@ func RenderMarkdown(plan *db.RedTeamPlan, techniques []*db.RedTeamTechnique, nod
 	} else {
 		b.WriteString("| ID | Tática | Fase | Status | Alvo | Notas |\n|---|---|---|---|---|---|\n")
 		for _, t := range techniques {
-			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", t.TechniqueID, t.Tactic, t.Phase, t.Status, valueOrDash(t.Target), markdownCell(t.Notes))
+			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", esc(t.TechniqueID), esc(t.Tactic), esc(t.Phase), esc(t.Status), esc(valueOrDash(t.Target)), esc(t.Notes))
 		}
 	}
 	b.WriteString("\n## Grafo de credenciais / pivôs / loot\n\n")
@@ -525,7 +686,7 @@ func RenderMarkdown(plan *db.RedTeamPlan, techniques []*db.RedTeamTechnique, nod
 			if n.ParentID != nil {
 				parent = fmt.Sprintf("#%d", *n.ParentID)
 			}
-			fmt.Fprintf(&b, "| #%d | %s | %s | %s | %s | %s |\n", n.ID, n.Kind, markdownCell(n.Label), parent, n.Confidence, valueOrDash(n.SecretRef))
+			fmt.Fprintf(&b, "| #%d | %s | %s | %s | %s | %s |\n", n.ID, esc(n.Kind), esc(n.Label), parent, esc(n.Confidence), esc(valueOrDash(n.SecretRef)))
 		}
 	}
 	b.WriteString("\n## Limpeza\n\n")
@@ -534,13 +695,12 @@ func RenderMarkdown(plan *db.RedTeamPlan, techniques []*db.RedTeamTechnique, nod
 	} else {
 		b.WriteString("| ID | Ação | Alvo | Status | Nota |\n|---|---|---|---|---|\n")
 		for _, c := range cleanup {
-			fmt.Fprintf(&b, "| #%d | %s | %s | %s | %s |\n", c.ID, markdownCell(c.Action), valueOrDash(c.Target), c.Status, markdownCell(c.Note))
+			fmt.Fprintf(&b, "| #%d | %s | %s | %s | %s |\n", c.ID, esc(c.Action), esc(valueOrDash(c.Target)), esc(c.Status), esc(c.Note))
 		}
 	}
 	fmt.Fprintf(&b, "\n## Findings relacionados\n\nTotal de findings na task: **%d**\n", findings)
 	return b.String()
 }
-
 func valueOrDash(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return "—"
@@ -548,7 +708,8 @@ func valueOrDash(s string) string {
 	return s
 }
 
-func markdownCell(s string) string {
-	s = strings.ReplaceAll(s, "|", "\\|")
-	return strings.ReplaceAll(s, "\n", " ")
+func mdEscape(s string) string {
+	r := strings.NewReplacer("\\", "\\\\", "|", "\\|", "<", "&lt;", ">", "&gt;", "&", "&amp;",
+		"`", "\\`", "*", "\\*", "_", "\\_", "[", "\\[", "]", "\\]", "(", "\\(", ")", "\\)", "#", "\\#")
+	return r.Replace(strings.ReplaceAll(strings.ReplaceAll(s, "\r", " "), "\n", " "))
 }

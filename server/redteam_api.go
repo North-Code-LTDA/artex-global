@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -65,22 +66,25 @@ func (s *Server) redteamView(ctx context.Context, pg *db.DB, taskID int64) (map[
 	}, nil
 }
 
-func (s *Server) redteamAttackCatalog(w http.ResponseWriter, r *http.Request) {
-	tacticPhase := map[string]string{}
-	for _, t := range redteam.Tactics {
-		// expose canonical mapping via helper behavior: derive from catalog/lookup
-		for _, e := range redteam.Catalog {
-			if e.Tactic == t {
-				tacticPhase[t] = e.Phase
-				break
-			}
-		}
+func (s *Server) redteamEditablePlan(w http.ResponseWriter, pg *db.DB, taskID int64) (*db.RedTeamPlan, bool) {
+	plan, err := pg.EnsureRedTeamPlan(taskID)
+	if err != nil {
+		writeCampaignDBErr(w, err)
+		return nil, false
 	}
+	if plan.Status == "completed" {
+		writeErr(w, 409, "completed redteam engagement is immutable")
+		return nil, false
+	}
+	return plan, true
+}
+
+func (s *Server) redteamAttackCatalog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{
 		"phases": redteam.Phases, "statuses": redteam.Statuses,
 		"technique_statuses": redteam.TechStatuses, "graph_kinds": redteam.GraphKinds,
 		"cleanup_statuses": redteam.CleanupStatuses, "tactics": redteam.Tactics,
-		"tactic_phase": tacticPhase, "catalog": redteam.Catalog,
+		"tactic_phase": redteam.TacticPhaseMap(), "catalog": redteam.Catalog,
 	})
 }
 
@@ -103,13 +107,28 @@ func (s *Server) putRedTeamPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Phase         *string           `json:"phase"`
-		Status        *string           `json:"status"`
-		Objectives    *[]string         `json:"objectives"`
-		RoE           *db.RedTeamRoE    `json:"roe"`
-		OpSec         *db.RedTeamOpSec  `json:"opsec"`
-		Budget        *db.RedTeamBudget `json:"budget"`
-		Deconfliction *string           `json:"deconfliction"`
+		Phase         *string   `json:"phase"`
+		Status        *string   `json:"status"`
+		Objectives    *[]string `json:"objectives"`
+		Deconfliction *string   `json:"deconfliction"`
+		RoE           *struct {
+			NoTouch     *[]string `json:"no_touch"`
+			WindowStart *string   `json:"window_start"`
+			WindowEnd   *string   `json:"window_end"`
+			Timezone    *string   `json:"timezone"`
+			Notes       *string   `json:"notes"`
+		} `json:"roe"`
+		OpSec *struct {
+			Level             *string `json:"level"`
+			EvidenceRedaction *bool   `json:"evidence_redaction"`
+			CleanupRequired   *bool   `json:"cleanup_required"`
+			Notes             *string `json:"notes"`
+		} `json:"opsec"`
+		Budget *struct {
+			MaxActions    *int `json:"max_actions"`
+			MaxTechniques *int `json:"max_techniques"`
+			MaxFindings   *int `json:"max_findings"`
+		} `json:"budget"`
 	}
 	if err := newJSONDecoder(io.LimitReader(r.Body, 128<<10), &req); err != nil {
 		writeErr(w, 400, "invalid redteam plan: "+err.Error())
@@ -120,7 +139,12 @@ func (s *Server) putRedTeamPlan(w http.ResponseWriter, r *http.Request) {
 		writeCampaignDBErr(w, err)
 		return
 	}
+	if plan.Status == "completed" {
+		writeErr(w, 409, "completed redteam engagement is immutable")
+		return
+	}
 	oldPhase := plan.Phase
+	oldCleanupRequired := plan.OpSec.CleanupRequired
 	if req.Phase != nil {
 		plan.Phase = strings.ToLower(strings.TrimSpace(*req.Phase))
 	}
@@ -130,20 +154,50 @@ func (s *Server) putRedTeamPlan(w http.ResponseWriter, r *http.Request) {
 	if req.Objectives != nil {
 		plan.Objectives = append([]string(nil), (*req.Objectives)...)
 	}
+	if req.Deconfliction != nil {
+		plan.Deconfliction = strings.TrimSpace(*req.Deconfliction)
+	}
 	if req.RoE != nil {
-		plan.RoE = *req.RoE
+		if req.RoE.NoTouch != nil {
+			plan.RoE.NoTouch = append([]string(nil), (*req.RoE.NoTouch)...)
+		}
+		if req.RoE.WindowStart != nil {
+			plan.RoE.WindowStart = strings.TrimSpace(*req.RoE.WindowStart)
+		}
+		if req.RoE.WindowEnd != nil {
+			plan.RoE.WindowEnd = strings.TrimSpace(*req.RoE.WindowEnd)
+		}
+		if req.RoE.Timezone != nil {
+			plan.RoE.Timezone = strings.TrimSpace(*req.RoE.Timezone)
+		}
+		if req.RoE.Notes != nil {
+			plan.RoE.Notes = *req.RoE.Notes
+		}
 	}
 	if req.OpSec != nil {
-		plan.OpSec = *req.OpSec
-		if req.OpSec.Level != "" {
-			plan.OpSec.Level = strings.ToLower(strings.TrimSpace(req.OpSec.Level))
+		if req.OpSec.Level != nil {
+			plan.OpSec.Level = strings.ToLower(strings.TrimSpace(*req.OpSec.Level))
+		}
+		if req.OpSec.EvidenceRedaction != nil {
+			plan.OpSec.EvidenceRedaction = *req.OpSec.EvidenceRedaction
+		}
+		if req.OpSec.CleanupRequired != nil {
+			plan.OpSec.CleanupRequired = *req.OpSec.CleanupRequired
+		}
+		if req.OpSec.Notes != nil {
+			plan.OpSec.Notes = *req.OpSec.Notes
 		}
 	}
 	if req.Budget != nil {
-		plan.Budget = *req.Budget
-	}
-	if req.Deconfliction != nil {
-		plan.Deconfliction = strings.TrimSpace(*req.Deconfliction)
+		if req.Budget.MaxActions != nil {
+			plan.Budget.MaxActions = *req.Budget.MaxActions
+		}
+		if req.Budget.MaxTechniques != nil {
+			plan.Budget.MaxTechniques = *req.Budget.MaxTechniques
+		}
+		if req.Budget.MaxFindings != nil {
+			plan.Budget.MaxFindings = *req.Budget.MaxFindings
+		}
 	}
 	if err := redteam.ValidatePlan(plan); err != nil {
 		writeErr(w, 400, err.Error())
@@ -169,6 +223,19 @@ func (s *Server) putRedTeamPlan(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeCampaignDBErr(w, err)
 		return
+	}
+	if oldCleanupRequired && !plan.OpSec.CleanupRequired && (len(techs) > 0 || len(cleanup) > 0) {
+		writeErr(w, 409, "cleanup_required cannot be disabled after operations or cleanup items exist")
+		return
+	}
+	for _, t := range techs {
+		if strings.TrimSpace(t.Target) == "" {
+			continue
+		}
+		if matched, rule := redteam.MatchNoTouch(plan.RoE.NoTouch, t.Target); matched {
+			writeErr(w, 409, fmt.Sprintf("existing technique #%d target matches no_touch rule %q", t.ID, rule))
+			return
+		}
 	}
 	usage := redteam.ComputeUsage(plan, techs, cleanup, 0, findings)
 	if err := redteam.BudgetExceeded(plan, usage); err != nil {
@@ -196,7 +263,6 @@ func (s *Server) putRedTeamPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, view)
 }
-
 func (s *Server) createRedTeamTechnique(w http.ResponseWriter, r *http.Request) {
 	pg, _, id, ok := s.redteamTask(w, r)
 	if !ok {
@@ -291,9 +357,8 @@ func (s *Server) patchRedTeamTechnique(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid technique update: "+err.Error())
 		return
 	}
-	plan, err := pg.EnsureRedTeamPlan(id)
-	if err != nil {
-		writeCampaignDBErr(w, err)
+	plan, okEdit := s.redteamEditablePlan(w, pg, id)
+	if !okEdit {
 		return
 	}
 	rawID, rawTactic, rawPhase, rawStatus, rawTarget, rawNotes := cur.TechniqueID, cur.Tactic, cur.Phase, cur.Status, cur.Target, cur.Notes
@@ -365,6 +430,9 @@ func (s *Server) deleteRedTeamTechnique(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	if _, okEdit := s.redteamEditablePlan(w, pg, id); !okEdit {
+		return
+	}
 	tid, ok := parsePositivePathID(w, r, "tid")
 	if !ok {
 		return
@@ -379,6 +447,9 @@ func (s *Server) deleteRedTeamTechnique(w http.ResponseWriter, r *http.Request) 
 func (s *Server) createRedTeamNode(w http.ResponseWriter, r *http.Request) {
 	pg, _, id, ok := s.redteamTask(w, r)
 	if !ok {
+		return
+	}
+	if _, okEdit := s.redteamEditablePlan(w, pg, id); !okEdit {
 		return
 	}
 	var req struct {
@@ -422,6 +493,9 @@ func (s *Server) createRedTeamNode(w http.ResponseWriter, r *http.Request) {
 func (s *Server) patchRedTeamNode(w http.ResponseWriter, r *http.Request) {
 	pg, _, id, ok := s.redteamTask(w, r)
 	if !ok {
+		return
+	}
+	if _, okEdit := s.redteamEditablePlan(w, pg, id); !okEdit {
 		return
 	}
 	nid, ok := parsePositivePathID(w, r, "nid")
@@ -517,6 +591,9 @@ func (s *Server) deleteRedTeamNode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if _, okEdit := s.redteamEditablePlan(w, pg, id); !okEdit {
+		return
+	}
 	nid, ok := parsePositivePathID(w, r, "nid")
 	if !ok {
 		return
@@ -531,6 +608,9 @@ func (s *Server) deleteRedTeamNode(w http.ResponseWriter, r *http.Request) {
 func (s *Server) createRedTeamCleanup(w http.ResponseWriter, r *http.Request) {
 	pg, _, id, ok := s.redteamTask(w, r)
 	if !ok {
+		return
+	}
+	if _, okEdit := s.redteamEditablePlan(w, pg, id); !okEdit {
 		return
 	}
 	var req struct {
@@ -562,6 +642,9 @@ func (s *Server) createRedTeamCleanup(w http.ResponseWriter, r *http.Request) {
 func (s *Server) patchRedTeamCleanup(w http.ResponseWriter, r *http.Request) {
 	pg, _, id, ok := s.redteamTask(w, r)
 	if !ok {
+		return
+	}
+	if _, okEdit := s.redteamEditablePlan(w, pg, id); !okEdit {
 		return
 	}
 	cid, ok := parsePositivePathID(w, r, "cid")
@@ -614,6 +697,9 @@ func (s *Server) patchRedTeamCleanup(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteRedTeamCleanup(w http.ResponseWriter, r *http.Request) {
 	pg, _, id, ok := s.redteamTask(w, r)
 	if !ok {
+		return
+	}
+	if _, okEdit := s.redteamEditablePlan(w, pg, id); !okEdit {
 		return
 	}
 	cid, ok := parsePositivePathID(w, r, "cid")
