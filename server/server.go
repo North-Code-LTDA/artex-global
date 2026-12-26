@@ -1102,6 +1102,22 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/records/tasks", s.pgLLMTasks)
 	mux.HandleFunc("GET /api/llm/records/by-model", s.pgTokenByModel) // 按模型聚合本任务 token 用量
 	mux.HandleFunc("GET /api/llm/records/{id}", s.pgGetLLMRecord)
+	// P6: scoped API tokens (admin JWT only) and config/eval endpoints.
+	mux.HandleFunc("GET /api/api-tokens", s.listAPITokens)
+	mux.HandleFunc("POST /api/api-tokens", s.createAPIToken)
+	mux.HandleFunc("DELETE /api/api-tokens/{id}", s.revokeAPIToken)
+	mux.HandleFunc("GET /api/api-tokens/{id}/audit", s.listAPITokenAudit)
+	mux.HandleFunc("GET /api/config/export", s.exportConfigAsCode)
+	mux.HandleFunc("POST /api/config/import", s.importConfigAsCode)
+	mux.HandleFunc("GET /api/campaigns/{id}/findings", s.campaignFindings)
+	mux.HandleFunc("GET /api/campaigns/{id}/tasks", s.campaignTasks)
+	mux.HandleFunc("GET /api/programs/{id}/findings", s.programFindings)
+	mux.HandleFunc("POST /api/mcp-server", s.mcpServer)
+	mux.HandleFunc("GET /api/eval/suites", s.listEvalSuites)
+	mux.HandleFunc("GET /api/eval/runs", s.listEvalRuns)
+	mux.HandleFunc("GET /api/eval/runs/{id}", s.getEvalRun)
+	mux.HandleFunc("POST /api/eval/runs", s.createEvalRun)
+
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	// 漏洞 IM 推送。渠道是「多实例 + 各自过滤规则」的资源，因此独立成一组

@@ -2163,3 +2163,54 @@ export interface TaskCampaignState {
   created_at?: string;
   updated_at?: string;
 }
+
+// ---- P6 bridge: scoped API tokens, config-as-code, local evaluation ----
+export interface APIToken {
+  id: number;
+  name: string;
+  prefix: string;
+  scopes: string[];
+  expires_at: string;
+  revoked_at?: string | null;
+  last_used_at?: string | null;
+  created_at: string;
+  revoked: boolean;
+  expired: boolean;
+}
+
+export interface EvalSuite {
+  slug: string;
+  name: string;
+  description: string;
+  local_only: boolean;
+  cases: { id: string; title: string; keywords: string[]; hint_path?: string }[];
+}
+
+export interface EvalMetrics {
+  expected_cases: number;
+  matched_cases: number;
+  missed_cases: number;
+  findings_total: number;
+  findings_matched: number;
+  false_positives: number;
+  verified_findings: number;
+  precision: number;
+  recall: number;
+  f1: number;
+  submissions_total: number;
+  feedback_provided: number;
+  accepted_or_paid: number;
+  total_payout: number;
+  submission_accept_rate: number;
+}
+
+export interface EvalRun {
+  id: number;
+  suite: string;
+  campaign_id: number;
+  target_url: string;
+  status: string;
+  metrics: EvalMetrics;
+  details?: Record<string, unknown>;
+  created_at: string;
+}

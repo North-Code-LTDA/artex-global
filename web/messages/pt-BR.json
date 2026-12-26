@@ -268,11 +268,11 @@
       "title": "Relatório de teste de penetração (Markdown)",
       "copy": "Copiar",
       "loading": "Gerando…",
-      "loadError": "Could not load the report. Please try again.",
+      "loadError": "Não foi possível carregar o relatório. Tente novamente.",
       "retry": "Tentar novamente",
-      "empty": "No report available",
-      "copySuccess": "Markdown copied",
-      "copyError": "Copy failed. Select the text manually and copy it",
+      "empty": "Nenhum relatório disponível",
+      "copySuccess": "Markdown copiado",
+      "copyError": "Falha ao copiar. Selecione o texto manualmente e copie",
       "platform": "Plataforma do relatório",
       "templateTitle": "Relatório de vulnerabilidades (template)",
       "generate": "Gerar",
@@ -288,7 +288,7 @@
       "sortTime": "Hora da descoberta",
       "orderAsc": "Crescente",
       "orderDesc": "Decrescente",
-      "sortAria": "Discovery time is currently {order}; click to change sort direction",
+      "sortAria": "Ordenação por hora da descoberta: {order}; clique para inverter a direção",
       "unclassified": "Sem categoria",
       "sourceReadonly": "Origem #{id} · somente leitura",
       "trafficEvidence": "{count} evidências de tráfego",
@@ -304,19 +304,19 @@
       "retry": "Tentar novamente",
       "selectTitle": "Selecione uma vulnerabilidade",
       "selectDesc": "Veja o histórico de retestes desta tarefa ou inicie um novo reteste.",
-      "selectAria": "Select finding: {name}",
+      "selectAria": "Selecionar vulnerabilidade: {name}",
       "emptyTitle": "Nenhuma vulnerabilidade para retestar",
       "emptyDesc": "Quando vulnerabilidades forem descobertas nesta tarefa, você pode iniciar um reteste aqui.",
-      "prevPage": "Previous findings page",
-      "nextPage": "Next findings page",
-      "pageIndicator": "Page {page} / {total}",
+      "prevPage": "Página anterior de vulnerabilidades",
+      "nextPage": "Próxima página de vulnerabilidades",
+      "pageIndicator": "Página {page} / {total}",
       "findingDetail": "Detalhes da vulnerabilidade"
     },
     "tabs": {
       "sessions": "Sessões",
       "overview": "Visão geral",
       "graph": "Caminho de exploração",
-      "broadcast": "Broadcast",
+      "broadcast": "Transmissão",
       "findings": "Vulnerabilidades",
       "retests": "Retestes",
       "assets": "Ativos de teste",
@@ -339,360 +339,360 @@
       "failed": "Falha no controle: {message}"
     },
     "archive": {
-      "queued": "Task added to the archive queue",
-      "failed": "Archive failed: {message}",
-      "disabledQueued": "Queued tasks must be paused first",
-      "disabledRunning": "Running tasks must be paused first",
-      "disabledInherited": "Unarchived task #{id} directly inherits this task; archive the dependent task first",
-      "triggerAria": "Archive task",
-      "dialogTitle": "Archive task #{id}?",
-      "dialogDesc": "The task graph, related records, dedicated assets and traffic, task files, and LLM logs will be compressed to cold storage. Once archiving completes, you can restore it from the “Archived” page in the task list.",
+      "queued": "Tarefa adicionada à fila de arquivamento",
+      "failed": "Falha ao arquivar: {message}",
+      "disabledQueued": "Tarefas enfileiradas precisam ser pausadas primeiro",
+      "disabledRunning": "Tarefas em execução precisam ser pausadas primeiro",
+      "disabledInherited": "A tarefa não arquivada #{id} herda diretamente desta tarefa; arquive primeiro a tarefa dependente",
+      "triggerAria": "Arquivar tarefa",
+      "dialogTitle": "Arquivar tarefa #{id}?",
+      "dialogDesc": "O grafo da tarefa, os registros relacionados, os ativos e o tráfego dedicados, os arquivos da tarefa e os logs de LLM serão compactados no armazenamento frio. Após o arquivamento, você pode restaurar a tarefa na página “Arquivadas” da lista de tarefas.",
       "cancel": "Cancelar",
-      "confirm": "Archive"
+      "confirm": "Arquivar"
     },
     "llm": {
-      "controlAria": "View or switch task LLM configuration",
-      "exhausted": "All configurations in the chain are exhausted",
-      "profileRef": "Config #{id}",
-      "followDefault": "Follow default configuration",
-      "backupCount": "{count} backups",
-      "editorDescription": "Changes to the order or current configuration take effect from the next LLM call.",
-      "editorDescriptionTerminal": "The task has already ended, so changes affect only subsequent main agent conversations.",
+      "controlAria": "Ver ou alternar a configuração de LLM da tarefa",
+      "exhausted": "Todas as configurações da cadeia estão esgotadas",
+      "profileRef": "Configuração #{id}",
+      "followDefault": "Seguir configuração padrão",
+      "backupCount": "{count} reservas",
+      "editorDescription": "Alterações na ordem ou na configuração atual entram em vigor a partir da próxima chamada ao LLM.",
+      "editorDescriptionTerminal": "A tarefa já foi encerrada, então as alterações afetam apenas as conversas subsequentes do agente principal.",
       "save": "Salvar",
-      "saveReset": "Save and reset",
-      "saving": "Saving",
-      "chainTitle": "Task LLM configuration chain",
-      "exhaustedTitle": "All configuration chain quota exhausted",
-      "exhaustedDesc": "All selected configurations were judged to be out of quota. Saving the configuration chain resets the failure state.",
+      "saveReset": "Salvar e redefinir",
+      "saving": "Salvando",
+      "chainTitle": "Cadeia de configuração de LLM da tarefa",
+      "exhaustedTitle": "Cota de todas as configurações da cadeia esgotada",
+      "exhaustedDesc": "Todas as configurações selecionadas foram consideradas sem cota. Salvar a cadeia de configurações redefine o estado de falha.",
       "close": "Fechar",
-      "updated": "LLM configuration updated",
-      "updatedWithReopened": "LLM configuration updated and {count} intents blocked by quota overrun recovered",
-      "updateFailed": "Update failed: {message}"
+      "updated": "Configuração de LLM atualizada",
+      "updatedWithReopened": "Configuração de LLM atualizada e {count} intenções bloqueadas por excesso de cota recuperadas",
+      "updateFailed": "Falha ao atualizar: {message}"
     },
     "coverageGraph": {
       "kind": {
-        "company": "Company",
-        "root_domain": "Root domain",
-        "subdomain": "Subdomain",
+        "company": "Empresa",
+        "root_domain": "Domínio raiz",
+        "subdomain": "Subdomínio",
         "ip": "IP",
-        "service": "Service",
+        "service": "Serviço",
         "app": "App",
         "endpoint": "Endpoint"
       },
       "graph": {
-        "moreCount": "{count} more {kind}",
-        "scopeIn": "In scope",
-        "tested": "Tested",
+        "moreCount": "Mais {count} {kind}",
+        "scopeIn": "No escopo",
+        "tested": "Testado",
         "loading": "Carregando…",
-        "empty": "No in-scope assets (define the task scope first)",
+        "empty": "Nenhum ativo no escopo (defina o escopo da tarefa primeiro)",
         "refresh": "Atualizar",
-        "legendTested": "Tested (highlighted)",
-        "legendUntested": "Untested",
-        "legendOutOfScope": "Out of scope",
-        "hint": "Force-directed layout. Drag nodes and scroll to zoom. Gray “⋯” marks collapsed nodes; click to expand further."
+        "legendTested": "Testado (destacado)",
+        "legendUntested": "Não testado",
+        "legendOutOfScope": "Fora do escopo",
+        "hint": "Layout com força direcionada. Arraste os nós e role para ampliar. O “⋯” cinza indica nós recolhidos; clique para expandir mais."
       },
       "sheet": {
-        "attributes": "Attributes",
+        "attributes": "Atributos",
         "attrType": "Tipo",
-        "attrTestState": "Test state",
-        "tested": "Tested",
-        "untested": "Untested",
-        "outOfScope": "Out of scope (linked node)",
-        "attrDomain": "Domain",
-        "attrRootDomain": "Root domain",
-        "attrPort": "Port",
-        "attrTitle": "Title",
-        "attrStatusCode": "Status code",
+        "attrTestState": "Estado do teste",
+        "tested": "Testado",
+        "untested": "Não testado",
+        "outOfScope": "Fora do escopo (nó vinculado)",
+        "attrDomain": "Domínio",
+        "attrRootDomain": "Domínio raiz",
+        "attrPort": "Porta",
+        "attrTitle": "Título",
+        "attrStatusCode": "Código de status",
         "attrApp": "App",
-        "attrAssetId": "Asset ID",
-        "refIntents": "Related intents",
-        "refFacts": "Related facts",
-        "refFindings": "Related findings",
-        "rawData": "Raw data",
-        "refSource": "Source #{id} · read-only",
-        "foldTitle": "Hidden {kind} ({count})",
-        "foldHint": "Tested items are shown first. Click “Show more” to load the next batch into the graph.",
-        "showMore": "Show more (+{step})"
+        "attrAssetId": "ID do ativo",
+        "refIntents": "Intenções relacionadas",
+        "refFacts": "Fatos relacionados",
+        "refFindings": "Vulnerabilidades relacionadas",
+        "rawData": "Dados brutos",
+        "refSource": "Origem #{id} · somente leitura",
+        "foldTitle": "Itens ocultos: {kind} ({count})",
+        "foldHint": "Os itens testados são exibidos primeiro. Clique em “Mostrar mais” para carregar o próximo lote no grafo.",
+        "showMore": "Mostrar mais (+{step})"
       }
     },
     "assetsTab": {
-      "title": "Test assets",
-      "totalAll": "{count} assets linked to the current task",
-      "add": "Add test asset",
-      "empty": "No test assets in this category",
-      "loadError": "Failed to load task assets: {message}",
+      "title": "Ativos de teste",
+      "totalAll": "{count} ativos vinculados à tarefa atual",
+      "add": "Adicionar ativo de teste",
+      "empty": "Nenhum ativo de teste nesta categoria",
+      "loadError": "Falha ao carregar ativos da tarefa: {message}",
       "kind": {
-        "root_domain": "Root domain",
+        "root_domain": "Domínio raiz",
         "ip": "IP",
-        "subdomain": "Subdomain",
+        "subdomain": "Subdomínio",
         "app": "App",
-        "service": "Service",
+        "service": "Serviço",
         "endpoint": "Endpoint"
       },
       "col": {
-        "domain": "Domain",
-        "icp": "ICP registration",
-        "source": "Source",
-        "action": "Action",
-        "cSegment": "C segment",
-        "boundDomains": "Linked domains",
-        "openPorts": "Open ports",
-        "rootDomain": "Root domain",
-        "recordType": "Record type",
-        "recordValue": "Record value",
+        "domain": "Domínio",
+        "icp": "Registro ICP",
+        "source": "Origem",
+        "action": "Ação",
+        "cSegment": "Segmento C",
+        "boundDomains": "Domínios vinculados",
+        "openPorts": "Portas abertas",
+        "rootDomain": "Domínio raiz",
+        "recordType": "Tipo de registro",
+        "recordValue": "Valor do registro",
         "app": "App",
-        "address": "Address",
-        "category": "Category",
-        "title": "Title",
-        "fingerprint": "Fingerprint",
-        "addressService": "Address / service",
-        "statusCode": "Status code",
-        "responseLength": "Response length",
-        "auth": "Auth",
-        "method": "Method",
-        "fullAddress": "Full address",
-        "params": "Parameters"
+        "address": "Endereço",
+        "category": "Categoria",
+        "title": "Título",
+        "fingerprint": "Impressão digital",
+        "addressService": "Endereço / serviço",
+        "statusCode": "Código de status",
+        "responseLength": "Tamanho da resposta",
+        "auth": "Autenticação",
+        "method": "Método",
+        "fullAddress": "Endereço completo",
+        "params": "Parâmetros"
       },
       "source": {
         "label": {
-          "agent": "Agent discovery",
-          "anchor": "Blackboard anchor",
-          "api": "Asset API",
-          "company": "Company association",
-          "legacy": "Legacy association",
-          "manual": "Manual add",
-          "system": "System association",
-          "task": "Task initialization"
+          "agent": "Descoberta pelo agente",
+          "anchor": "Âncora do quadro negro",
+          "api": "API de ativos",
+          "company": "Associação à empresa",
+          "legacy": "Associação legada",
+          "manual": "Adição manual",
+          "system": "Associação do sistema",
+          "task": "Inicialização da tarefa"
         },
-        "node": "Source node #{id}",
-        "legacySummary": "Migrated from a legacy task asset link, so no detailed source description is available"
+        "node": "Nó de origem #{id}",
+        "legacySummary": "Migrado de um vínculo legado de ativo de tarefa, portanto não há descrição detalhada da origem disponível"
       },
       "remove": {
-        "aria": "Remove asset {label} from task",
-        "title": "Remove from task",
-        "confirmTitle": "Remove from the current task?",
-        "confirmBody": "Removes “{label}” from the current task's test assets.",
-        "keep": "Global assets, linked traffic, and past blackboard anchors are preserved.",
+        "aria": "Remover ativo {label} da tarefa",
+        "title": "Remover da tarefa",
+        "confirmTitle": "Remover da tarefa atual?",
+        "confirmBody": "Remove “{label}” dos ativos de teste da tarefa atual.",
+        "keep": "Ativos globais, tráfego vinculado e âncoras passadas do quadro negro são preservados.",
         "cancel": "Cancelar",
-        "removing": "Removing",
-        "confirm": "Confirm removal",
-        "success": "Removed {label} from the current task",
-        "error": "Removal failed: {message}"
+        "removing": "Removendo",
+        "confirm": "Confirmar remoção",
+        "success": "{label} removido da tarefa atual",
+        "error": "Falha ao remover: {message}"
       },
       "addSheet": {
-        "title": "Add test asset",
-        "description": "Enter the test scope directly. Domains and IPs create or reuse global assets; CIDR, ICP, and keywords serve as agent scope context.",
-        "editorLabel": "Test assets and scope",
-        "editorDescription": "Enter one per line; domains, IPs, CIDRs, ICP registrations, and keywords are detected automatically.",
+        "title": "Adicionar ativo de teste",
+        "description": "Informe o escopo de teste diretamente. Domínios e IPs criam ou reutilizam ativos globais; CIDR, ICP e palavras-chave servem como contexto de escopo do agente.",
+        "editorLabel": "Ativos de teste e escopo",
+        "editorDescription": "Informe um por linha; domínios, IPs, CIDRs, registros ICP e palavras-chave são detectados automaticamente.",
         "cancel": "Cancelar",
-        "submitN": "Register {count}",
-        "submit": "Register",
-        "success": "Registered {requested} scope entries, linked {assetSummary} domain/IP assets",
-        "error": "Add failed: {message}"
+        "submitN": "Cadastrar {count}",
+        "submit": "Cadastrar",
+        "success": "{requested} entradas de escopo cadastradas, {assetSummary} ativos de domínio/IP vinculados",
+        "error": "Falha ao adicionar: {message}"
       }
     },
     "broadcastTab": {
       "kind": {
-        "begin": "Start point",
-        "task": "Root task",
-        "goal": "Goal",
-        "intent": "Intent",
-        "fact": "Fact",
-        "finding": "Finding",
-        "hint": "Hint",
-        "digest": "Digest"
+        "begin": "Ponto de partida",
+        "task": "Tarefa raiz",
+        "goal": "Objetivo",
+        "intent": "Intenção",
+        "fact": "Fato",
+        "finding": "Vulnerabilidade",
+        "hint": "Dica",
+        "digest": "Resumo"
       },
       "rel": {
-        "spawns": "Spawns",
-        "derived_from": "Intent chain",
-        "yields": "Yields",
-        "proves": "Proves",
-        "covers": "Covers"
+        "spawns": "Gera",
+        "derived_from": "Cadeia de intenções",
+        "yields": "Produz",
+        "proves": "Comprova",
+        "covers": "Cobre"
       },
       "state": {
         "fact": {
-          "origin": "Origin",
-          "confirmed": "Confirmed",
-          "dismissed": "Disproven"
+          "origin": "Origem",
+          "confirmed": "Confirmado",
+          "dismissed": "Refutado"
         },
         "finding": {
-          "confirmed": "Confirmed",
-          "dismissed": "Dismissed"
+          "confirmed": "Confirmado",
+          "dismissed": "Descartado"
         },
         "hint": {
-          "active": "Pending adoption",
-          "consumed": "Adopted"
+          "active": "Aguardando adoção",
+          "consumed": "Adotado"
         },
         "digest": {
-          "active": "Active",
-          "superseded": "Superseded"
+          "active": "Ativo",
+          "superseded": "Substituído"
         }
       },
       "assetType": {
         "app": "App",
         "endpoint": "Endpoint",
         "ip": "IP",
-        "root_domain": "Root domain",
-        "service": "Service",
-        "subdomain": "Subdomain"
+        "root_domain": "Domínio raiz",
+        "service": "Serviço",
+        "subdomain": "Subdomínio"
       },
       "relTime": {
-        "now": "Just now",
-        "minutes": "{count} min ago",
-        "hours": "{count} hr ago",
-        "days": "{count} days ago"
+        "now": "Agora mesmo",
+        "minutes": "há {count} min",
+        "hours": "há {count} h",
+        "days": "há {count} dias"
       },
-      "node": "Node",
-      "nodeRef": "Node #{id}",
-      "fieldType": "Type {label}",
-      "fieldSource": "Source {origin}",
-      "noSummary": "(no summary)",
-      "noPayload": "(no payload)",
-      "assets": "Related assets · {count}",
-      "deleteReason": "Deletion reason",
-      "upstream": "Upstream · origin of this node",
-      "downstream": "Downstream · derived from this node",
-      "fresh": "New",
-      "unknownDay": "Unknown date",
-      "emptyFiltered": "No broadcasts match the filter.",
-      "emptyNoNodes": "This task hasn't generated any exploration nodes yet.",
-      "pending": "{count} new broadcasts · jump to latest",
+      "node": "Nó",
+      "nodeRef": "Nó #{id}",
+      "fieldType": "Tipo {label}",
+      "fieldSource": "Origem {origin}",
+      "noSummary": "(sem resumo)",
+      "noPayload": "(sem payload)",
+      "assets": "Ativos relacionados · {count}",
+      "deleteReason": "Motivo da exclusão",
+      "upstream": "A montante · origem deste nó",
+      "downstream": "A jusante · derivado deste nó",
+      "fresh": "Novo",
+      "unknownDay": "Data desconhecida",
+      "emptyFiltered": "Nenhuma transmissão corresponde ao filtro.",
+      "emptyNoNodes": "Esta tarefa ainda não gerou nenhum nó de exploração.",
+      "pending": "{count} novas transmissões · ir para a mais recente",
       "toolbar": {
-        "searchPlaceholder": "Search content / source / node id",
-        "searchAria": "Search broadcasts",
+        "searchPlaceholder": "Pesquisar conteúdo / origem / id do nó",
+        "searchAria": "Pesquisar transmissões",
         "clear": "Limpar",
-        "orderDescAria": "Currently newest first; click to switch to oldest first",
-        "orderAscAria": "Currently oldest first; click to switch to newest first",
-        "newest": "Newest",
-        "oldest": "Oldest",
-        "pauseAria": "Pause auto-refresh",
-        "resumeAria": "Resume auto-refresh",
-        "live": "Auto-refresh",
-        "paused": "Paused"
+        "orderDescAria": "Atualmente do mais recente ao mais antigo; clique para alternar para do mais antigo ao mais recente",
+        "orderAscAria": "Atualmente do mais antigo ao mais recente; clique para alternar para do mais recente ao mais antigo",
+        "newest": "Mais recente",
+        "oldest": "Mais antigo",
+        "pauseAria": "Pausar atualização automática",
+        "resumeAria": "Retomar atualização automática",
+        "live": "Atualização automática",
+        "paused": "Pausado"
       }
     },
     "overviewTab": {
-      "add": "Add",
-      "addFailed": "Add failed",
-      "saveFailed": "Save failed",
+      "add": "Adicionar",
+      "addFailed": "Falha ao adicionar",
+      "saveFailed": "Falha ao salvar",
       "desc": {
-        "title": "Task description and goals",
+        "title": "Descrição e objetivos da tarefa",
         "descLabel": "Descrição",
-        "goalLabel": "Goal"
+        "goalLabel": "Objetivo"
       },
       "goals": {
-        "title": "Goal management",
-        "hint": "(Final verifiable goals, {count} total · adding or editing notifies the planner and resumes the task)",
-        "addPlaceholder": "Add a goal, e.g. “Gain privilege-bypass access to an admin account”",
-        "vulnPlaceholder": "Finding type (optional)",
-        "empty": "No goals. Once added, the planner uses them to assign exploration intents and judge whether they're met."
+        "title": "Gerenciamento de objetivos",
+        "hint": "(Objetivos finais verificáveis, {count} no total · adicionar ou editar notifica o planejador e retoma a tarefa)",
+        "addPlaceholder": "Adicione um objetivo, ex.: “Obter acesso com escalação de privilégios a uma conta de administrador”",
+        "vulnPlaceholder": "Tipo de vulnerabilidade (opcional)",
+        "empty": "Nenhum objetivo. Depois de adicionados, o planejador os usa para atribuir intenções de exploração e avaliar se foram atendidos."
       },
       "constraints": {
-        "title": "Action constraints",
-        "hint": "(Sets the exploration boundaries for planner/worker. {count} total · changes apply from the next planning cycle)",
-        "deny": "Deny",
-        "allow": "Allow",
-        "addPlaceholder": "One action constraint, e.g. “Test only the current port and don't scan others”",
-        "empty": "No action constraints. They're extracted automatically from the description and goals at task creation, and you can also add, edit, or delete them here to set which actions to allow or deny."
+        "title": "Restrições de ações",
+        "hint": "(Define os limites de exploração para planejador/worker. {count} no total · alterações valem a partir do próximo ciclo de planejamento)",
+        "deny": "Negar",
+        "allow": "Permitir",
+        "addPlaceholder": "Uma restrição de ação, ex.: “Teste apenas a porta atual e não escaneie outras”",
+        "empty": "Nenhuma restrição de ação. Elas são extraídas automaticamente da descrição e dos objetivos ao criar a tarefa, e você também pode adicionar, editar ou excluir restrições aqui para definir quais ações permitir ou negar."
       },
       "coverage": {
-        "title": "Asset test coverage",
-        "rough": "(Rough estimate, for reference only)",
-        "testedOf": "Tested {tested} / in scope {total}"
+        "title": "Cobertura de testes de ativos",
+        "rough": "(Estimativa aproximada, apenas para referência)",
+        "testedOf": "Testados {tested} / no escopo {total}"
       },
       "tokens": {
-        "title": "LLM token usage",
-        "hint": "(By model{calls, plural, =0 {} other { · # calls total}})",
-        "input": "Input",
-        "output": "Output",
-        "cacheRead": "Cache read",
-        "cacheHitRate": "Cache hit rate",
-        "colModel": "Model",
-        "colCalls": "Calls",
-        "colHitRate": "Hit rate",
-        "empty": "No LLM usage (the task hasn't made any calls yet, or records are still being written)."
+        "title": "Uso de tokens LLM",
+        "hint": "(Por modelo{calls, plural, =0 {} other { · # chamadas no total}})",
+        "input": "Entrada",
+        "output": "Saída",
+        "cacheRead": "Leitura de cache",
+        "cacheHitRate": "Taxa de acerto do cache",
+        "colModel": "Modelo",
+        "colCalls": "Chamadas",
+        "colHitRate": "Taxa de acerto",
+        "empty": "Nenhum uso de LLM (a tarefa ainda não fez chamadas ou os registros ainda estão sendo gravados)."
       },
       "scope": {
-        "title": "Test scope",
-        "hint": "(Coverage denominator + authorized boundary, {count} total)",
+        "title": "Escopo de teste",
+        "hint": "(Denominador da cobertura + fronteira autorizada, {count} no total)",
         "kind": {
-          "company": "Company",
-          "root_domain": "Root domain",
-          "subdomain": "Subdomain",
+          "company": "Empresa",
+          "root_domain": "Domínio raiz",
+          "subdomain": "Subdomínio",
           "ip": "IP",
-          "cidr": "Range",
+          "cidr": "Faixa",
           "icp": "ICP",
-          "keyword": "Keyword"
+          "keyword": "Palavra-chave"
         },
         "source": {
-          "auto": "Auto",
-          "agent": "Agent",
+          "auto": "Automático",
+          "agent": "Agente",
           "manual": "Manual"
         },
         "placeholder": {
-          "company": "Company name or id",
-          "ipCidr": "e.g. 10.0.0.1 or 10.0.0.0/24",
-          "icp": "e.g. ICP registration number",
-          "keyword": "e.g. company name keyword",
-          "domain": "e.g. example.com"
+          "company": "Nome ou ID da empresa",
+          "ipCidr": "ex.: 10.0.0.1 ou 10.0.0.0/24",
+          "icp": "ex.: número de registro ICP",
+          "keyword": "ex.: palavra-chave do nome da empresa",
+          "domain": "ex.: example.com"
         },
-        "companyFallback": "Company #{id}",
-        "inherited": "Inherited",
-        "empty": "No test scope. Once added, it can serve as the denominator for asset coverage."
+        "companyFallback": "Empresa #{id}",
+        "inherited": "Herdado",
+        "empty": "Nenhum escopo de teste. Depois de adicionado, ele pode servir como denominador da cobertura de ativos."
       },
       "heartbeat": {
         "title": "Heartbeat",
-        "engineState": "Engine state",
-        "runningWorker": "Running Worker",
-        "lastActivity": "Last activity",
-        "goals": "Goals {met}/{total}",
-        "completedAt": "Completed at"
+        "engineState": "Estado do mecanismo",
+        "runningWorker": "Worker em execução",
+        "lastActivity": "Última atividade",
+        "goals": "Objetivos {met}/{total}",
+        "completedAt": "Concluída em"
       },
       "running": {
-        "title": "Active intents",
-        "empty": "No active intents"
+        "title": "Intenções ativas",
+        "empty": "Nenhuma intenção ativa"
       },
       "attention": {
-        "title": "Needs attention",
-        "confirmedVuln": "Confirmed findings",
-        "executing": "Executing",
-        "frontierPending": "Frontier pending",
-        "blockedIntent": "Blocked intents"
+        "title": "Requer atenção",
+        "confirmedVuln": "Vulnerabilidades confirmadas",
+        "executing": "Em execução",
+        "frontierPending": "Fronteira pendente",
+        "blockedIntent": "Intenções bloqueadas"
       },
       "recent": {
-        "title": "Recent findings",
-        "empty": "No findings"
+        "title": "Vulnerabilidades recentes",
+        "empty": "Nenhuma vulnerabilidade"
       },
       "blocked": {
-        "title": "Blocked / errored intents",
-        "hint": "({count} total · can be rerun)",
-        "rerunAll": "Rerun all",
-        "rerun": "Rerun",
-        "truncated": "Showing the first 20 only. Click “Rerun all” to process the remaining {rest}."
+        "title": "Intenções bloqueadas / com erro",
+        "hint": "({count} no total · podem ser reexecutadas)",
+        "rerunAll": "Reexecutar todas",
+        "rerun": "Reexecutar",
+        "truncated": "Exibindo apenas as 20 primeiras. Clique em “Reexecutar todas” para processar as {rest} restantes."
       },
       "stat": {
-        "pending": "Pending intents",
-        "pendingSub": "Frontier open",
-        "confirmed": "Confirmed findings",
-        "confirmedSub": "Current task",
-        "total": "Total intents",
-        "totalSub": "All intents in the current task"
+        "pending": "Intenções pendentes",
+        "pendingSub": "Fronteira aberta",
+        "confirmed": "Vulnerabilidades confirmadas",
+        "confirmedSub": "Tarefa atual",
+        "total": "Total de intenções",
+        "totalSub": "Todas as intenções da tarefa atual"
       },
       "rule": {
-        "title": "Task-level asset intercept / allow",
-        "hint": "(Applies only to the current task, not globally. Intercept is applied first, then allow · {count} total)",
-        "block": "Intercept",
-        "allow": "Allow",
-        "notePlaceholder": "Note (optional)",
-        "empty": "No task-level rules. A match on “Intercept” blocks testing; “Allow” is a whitelist. If set, the current task tests only assets matching an allow rule (if unset, no whitelist is applied).",
+        "title": "Bloqueio / permissão de ativos por tarefa",
+        "hint": "(Aplica-se apenas à tarefa atual, não globalmente. O bloqueio é aplicado primeiro, depois a permissão · {count} no total)",
+        "block": "Bloquear",
+        "allow": "Permitir",
+        "notePlaceholder": "Observação (opcional)",
+        "empty": "Nenhuma regra no nível da tarefa. Corresponder a “Bloquear” impede o teste; “Permitir” é uma lista branca. Se definida, a tarefa atual testa apenas ativos que correspondam a uma regra de permissão (se não definida, nenhuma lista branca é aplicada).",
         "kind": {
-          "exact_domain": "Domain (exact match)",
-          "exact_ip": "IP (exact match)",
-          "exact_url": "URL (exact match)",
-          "fuzzy_domain": "Domain (partial match)",
-          "fuzzy_ip": "IP (partial match)",
-          "fuzzy_url": "URL (partial match)",
-          "cidr": "CIDR range"
+          "exact_domain": "Domínio (correspondência exata)",
+          "exact_ip": "IP (correspondência exata)",
+          "exact_url": "URL (correspondência exata)",
+          "fuzzy_domain": "Domínio (correspondência parcial)",
+          "fuzzy_ip": "IP (correspondência parcial)",
+          "fuzzy_url": "URL (correspondência parcial)",
+          "cidr": "Faixa CIDR"
         }
       }
     }
@@ -799,345 +799,345 @@
   },
   "approval": {
     "title": {
-      "task": "Interception Approval",
-      "history": "Approval History"
+      "task": "Aprovação de interceptação",
+      "history": "Histórico de aprovações"
     },
     "refresh": "Atualizar",
-    "intro": "Expand a record to see the tool request, the approval verdict, and the context and execution result at that time.",
-    "pendingBadge": "{count} pending approval",
-    "loadError": "Failed to load",
-    "recordLoadError": "Failed to load records: {error}. Click Refresh to try again.",
-    "pendingLoadError": "Failed to load the pending approval list: {error}. Click Refresh to try again.",
+    "intro": "Expanda um registro para ver a solicitação da ferramenta, o veredito da aprovação, o contexto e o resultado da execução naquele momento.",
+    "pendingBadge": "{count} aprovação(ões) pendente(s)",
+    "loadError": "Falha ao carregar",
+    "recordLoadError": "Falha ao carregar registros: {error}. Clique em Atualizar para tentar novamente.",
+    "pendingLoadError": "Falha ao carregar a lista de aprovações pendentes: {error}. Clique em Atualizar para tentar novamente.",
     "filter": {
-      "label": "Approval history filter",
-      "status": "Approval status",
-      "source": "Verdict source",
-      "clear": "Clear filters",
-      "statusAll": "All statuses",
-      "sourceAll": "All sources"
+      "label": "Filtro do histórico de aprovações",
+      "status": "Status da aprovação",
+      "source": "Origem do veredito",
+      "clear": "Limpar filtros",
+      "statusAll": "Todos os status",
+      "sourceAll": "Todas as origens"
     },
     "status": {
-      "pending": "Pending",
-      "allowed": "Allowed",
-      "denied": "Denied",
-      "timeout": "Timed out"
+      "pending": "Pendente",
+      "allowed": "Permitida",
+      "denied": "Negada",
+      "timeout": "Expirada"
     },
     "sourceOption": {
-      "model": "Model verdict",
-      "rule": "Rule verdict",
-      "unknown": "Unknown source"
+      "model": "Veredito do modelo",
+      "rule": "Veredito da regra",
+      "unknown": "Origem desconhecida"
     },
-    "pendingSection": "Awaiting action ({count})",
-    "pendingHint": "Expand, then allow or deny",
-    "pendingTableLabel": "Approvals awaiting action",
-    "filteredResults": "Filtered results",
-    "allRecords": "All records",
-    "emptyFiltered": "No approval records match the filters",
-    "emptyTitle": "No approval records yet",
-    "emptyFilteredDesc": "Change the approval status or verdict source, or clear the filters to view all records.",
-    "emptyDesc": "When a rule or the model makes an approval decision, the record appears here.",
-    "historyTableLabel": "Approval history list",
+    "pendingSection": "Aguardando ação ({count})",
+    "pendingHint": "Expanda e depois permita ou negue",
+    "pendingTableLabel": "Aprovações aguardando ação",
+    "filteredResults": "Resultados filtrados",
+    "allRecords": "Todos os registros",
+    "emptyFiltered": "Nenhum registro de aprovação corresponde aos filtros",
+    "emptyTitle": "Nenhum registro de aprovação ainda",
+    "emptyFilteredDesc": "Altere o status da aprovação ou a origem do veredito, ou limpe os filtros para ver todos os registros.",
+    "emptyDesc": "Quando uma regra ou o modelo toma uma decisão de aprovação, o registro aparece aqui.",
+    "historyTableLabel": "Lista do histórico de aprovações",
     "table": {
-      "expandDetail": "Expand details",
-      "tool": "Tool",
-      "source": "Source",
-      "matchRule": "Matched rule",
-      "params": "Parameters",
+      "expandDetail": "Expandir detalhes",
+      "tool": "Ferramenta",
+      "source": "Origem",
+      "matchRule": "Regra correspondente",
+      "params": "Parâmetros",
       "status": "Status"
     },
     "row": {
-      "toggleAria": "Approval #{id} {action}"
+      "toggleAria": "Aprovação #{id} {action}"
     },
-    "collapse": "Collapse",
-    "expand": "Expand",
-    "detailAria": "Approval details #{id}",
-    "conversationRef": "Conversation #{id}",
-    "taskRef": "Task {id}",
-    "ruleRef": "Rule #{id}",
-    "locateSourceAria": "Go to the source of approval #{id}: {label}",
-    "locateFailed": "Can't navigate to that execution",
-    "modelDecision": "Model verdict",
-    "ruleMissing": "The rule was not recorded or has been deleted",
-    "noReason": "No reason was recorded",
-    "copied": "Copied",
-    "copyFailed": "Copy failed. Select the content manually to copy it",
-    "copyAria": "Copy {label}",
-    "notRecorded": "Not recorded",
-    "truncatedNote": "The content was truncated. The above is the saved portion.",
-    "allow": "Allow",
-    "deny": "Deny",
-    "allowedExecution": "Execution allowed",
-    "deniedExecution": "Execution denied",
-    "detailLoadFailed": "Failed to load details",
-    "detailLoadFailedWith": "Failed to load details: {error}",
-    "retryDetail": "Retry details",
-    "noDetailSnapshot": "This record didn't save an approval detail snapshot, so the context, the model's initial verdict, and the execution output from that time can't be restored.",
-    "collapseContext": "Collapse context",
-    "viewContextAndResult": "View context and execution result",
-    "digestOnlyNote": "This record stores only the review input fingerprint, not the raw input, so the context sent to the model at the time can't be restored. This doesn't mean there was no context during review; newly created model verdicts preserve an input snapshot.",
-    "noModelInputNote": "No model review input was saved for this record. A rule may have decided directly, an error may have occurred before the model was called, or the record may have been created by an older version.",
-    "viewAuditFragmentNotSent": "View conversation audit fragment (not sent to the model)",
-    "viewAuditFragment": "View conversation audit fragment",
-    "auditCurrentTurn": "Current turn input of the conversation (audit fragment)",
-    "visibleContext": "Viewable conversation context",
-    "savedContextNote": "A portion of the conversation record saved at {time}. For what the model actually used, refer to the model review input.",
-    "contextTruncated": "Only recent context is kept, and some content was truncated.",
-    "errorTag": "Error",
-    "noRelatedContext": "No linkable context was recorded",
-    "executionOutput": "Execution output",
-    "toolNotExecuted": "The tool was not executed.",
-    "noOutputYet": "No execution output yet",
-    "ambiguousCorrelation": "Concurrent calls with the same parameters mean the tool call can't be uniquely correlated. This record doesn't show an inferred execution result.",
-    "noUniqueToolId": "No tool call ID that allows a unique correlation was recorded.",
-    "toolCallId": "Tool call ID",
-    "inputDigest": "Parameter digest SHA-256",
-    "configDigest": "Review config fingerprint SHA-256",
-    "modelInputDigest": "Model review input SHA-256",
-    "resultRecordedAt": "Result recorded at",
-    "toolRequest": "{agent} · Tool request",
-    "agentFallback": "Agent",
-    "viewCommand": "View command content",
-    "commandContent": "Command content",
-    "executionResult": "Execution result",
+    "collapse": "Recolher",
+    "expand": "Expandir",
+    "detailAria": "Detalhes da aprovação #{id}",
+    "conversationRef": "Conversa #{id}",
+    "taskRef": "Tarefa {id}",
+    "ruleRef": "Regra #{id}",
+    "locateSourceAria": "Ir para a origem da aprovação #{id}: {label}",
+    "locateFailed": "Não é possível navegar até essa execução",
+    "modelDecision": "Veredito do modelo",
+    "ruleMissing": "A regra não foi registrada ou foi excluída",
+    "noReason": "Nenhum motivo foi registrado",
+    "copied": "Copiado",
+    "copyFailed": "Falha ao copiar. Selecione o conteúdo manualmente para copiá-lo",
+    "copyAria": "Copiar {label}",
+    "notRecorded": "Não registrado",
+    "truncatedNote": "O conteúdo foi truncado. O texto acima é a parte salva.",
+    "allow": "Permitir",
+    "deny": "Negar",
+    "allowedExecution": "Execução permitida",
+    "deniedExecution": "Execução negada",
+    "detailLoadFailed": "Falha ao carregar detalhes",
+    "detailLoadFailedWith": "Falha ao carregar detalhes: {error}",
+    "retryDetail": "Tentar carregar detalhes novamente",
+    "noDetailSnapshot": "Este registro não salvou um instantâneo de detalhes da aprovação, então o contexto, o veredito inicial do modelo e a saída da execução daquele momento não podem ser restaurados.",
+    "collapseContext": "Recolher contexto",
+    "viewContextAndResult": "Ver contexto e resultado da execução",
+    "digestOnlyNote": "Este registro armazena apenas a impressão digital da entrada de revisão, não a entrada bruta, então o contexto enviado ao modelo naquele momento não pode ser restaurado. Isso não significa que não havia contexto durante a revisão; vereditos do modelo criados recentemente preservam um instantâneo da entrada.",
+    "noModelInputNote": "Nenhuma entrada de revisão do modelo foi salva para este registro. Uma regra pode ter decidido diretamente, um erro pode ter ocorrido antes de o modelo ser chamado ou o registro pode ter sido criado por uma versão mais antiga.",
+    "viewAuditFragmentNotSent": "Ver fragmento de auditoria da conversa (não enviado ao modelo)",
+    "viewAuditFragment": "Ver fragmento de auditoria da conversa",
+    "auditCurrentTurn": "Entrada do turno atual da conversa (fragmento de auditoria)",
+    "visibleContext": "Contexto visível da conversa",
+    "savedContextNote": "Uma parte do registro da conversa salva em {time}. Para saber o que o modelo realmente usou, consulte a entrada de revisão do modelo.",
+    "contextTruncated": "Apenas o contexto recente é mantido, e parte do conteúdo foi truncada.",
+    "errorTag": "Erro",
+    "noRelatedContext": "Nenhum contexto vinculável foi registrado",
+    "executionOutput": "Saída da execução",
+    "toolNotExecuted": "A ferramenta não foi executada.",
+    "noOutputYet": "Ainda não há saída de execução",
+    "ambiguousCorrelation": "Chamadas simultâneas com os mesmos parâmetros impedem correlacionar a chamada da ferramenta de forma única. Este registro não mostra um resultado de execução inferido.",
+    "noUniqueToolId": "Nenhum ID de chamada de ferramenta que permita uma correlação única foi registrado.",
+    "toolCallId": "ID da chamada de ferramenta",
+    "inputDigest": "Hash SHA-256 dos parâmetros",
+    "configDigest": "Impressão digital da configuração de revisão SHA-256",
+    "modelInputDigest": "Hash SHA-256 da entrada de revisão do modelo",
+    "resultRecordedAt": "Resultado registrado em",
+    "toolRequest": "{agent} · Solicitação de ferramenta",
+    "agentFallback": "Agente",
+    "viewCommand": "Ver conteúdo do comando",
+    "commandContent": "Conteúdo do comando",
+    "executionResult": "Resultado da execução",
     "loading": "Carregando…",
-    "reviewStatus": "Review status",
-    "approvalVerdict": "Approval verdict",
-    "noApprovalReason": "No approval reason was recorded",
-    "finalAction": "Final action",
-    "sourceLabel": "Source",
-    "requestedAt": "Requested at",
-    "decidedAt": "Decided at",
-    "ruleSnapshot": "Rule snapshot",
-    "approvalModelProfile": "Approval model profile",
-    "modelInitial": "Model initial verdict",
-    "ruleInitial": "Rule initial verdict",
-    "modelFallback": "Model error fallback",
+    "reviewStatus": "Status da revisão",
+    "approvalVerdict": "Veredito da aprovação",
+    "noApprovalReason": "Nenhum motivo de aprovação foi registrado",
+    "finalAction": "Ação final",
+    "sourceLabel": "Origem",
+    "requestedAt": "Solicitado em",
+    "decidedAt": "Decidido em",
+    "ruleSnapshot": "Instantâneo da regra",
+    "approvalModelProfile": "Perfil de modelo de aprovação",
+    "modelInitial": "Veredito inicial do modelo",
+    "ruleInitial": "Veredito inicial da regra",
+    "modelFallback": "Fallback em caso de erro do modelo",
     "action": {
-      "allow": "Allow",
-      "ask": "Ask",
-      "deny": "Deny"
+      "allow": "Permitir",
+      "ask": "Perguntar",
+      "deny": "Negar"
     },
     "execution": {
-      "not_started": "Not started yet",
-      "not_executed": "Not executed",
-      "awaiting_result": "Allowed, awaiting execution result",
-      "succeeded": "Execution succeeded",
-      "failed": "Execution failed",
-      "unknown": "Execution result unknown",
-      "notCorrelated": "Couldn't correlate execution result"
+      "not_started": "Ainda não iniciada",
+      "not_executed": "Não executada",
+      "awaiting_result": "Permitida, aguardando resultado da execução",
+      "succeeded": "Execução bem-sucedida",
+      "failed": "Falha na execução",
+      "unknown": "Resultado da execução desconhecido",
+      "notCorrelated": "Não foi possível correlacionar o resultado da execução"
     },
     "context": {
-      "user": "User message",
-      "assistant": "Agent message",
-      "text": "Agent message",
-      "tool_use": "Tool request",
-      "tool_result": "Tool output"
+      "user": "Mensagem do usuário",
+      "assistant": "Mensagem do agente",
+      "text": "Mensagem do agente",
+      "tool_use": "Solicitação de ferramenta",
+      "tool_result": "Saída da ferramenta"
     },
     "review": {
-      "context": "Model review context",
-      "snapshotNote": "Below is a snapshot of the input actually sent to the review model this time. The background is only for understanding the current action; the basis for the verdict is the review policy.",
-      "legacyInput": "This record uses legacy input and preserves exactly what was sent at the time.",
-      "currentCall": "Current call awaiting review",
-      "bgUser": "Background · User message",
-      "bgWorkerLegacy": "Background · Worker intent summary (legacy)",
-      "bgUserNote": "Taken from the current user message.",
-      "bgWorkerNote": "The Worker intent summary that older versions sent. The new version's Worker review no longer sends this.",
-      "noBg": "There are no background messages for this review.",
-      "turnInputLegacy": "Current turn input (legacy)",
-      "taskDescLegacy": "Task description (legacy)",
-      "taskGoalLegacy": "Task goal (legacy)",
-      "taskConstraintsLegacy": "Task constraints (legacy)",
-      "workerIntentLegacy": "Worker intent (legacy)",
-      "workingDir": "Working directory",
-      "noHistory": "No past calls or execution results were sent for this review.",
-      "historyTitleLegacy": "Past calls provided to the model at the time (legacy)",
-      "histSucceeded": "Succeeded",
-      "histFailed": "Failed (some side effects may have occurred)",
-      "histArgs": "Past call parameters",
-      "histResult": "Past execution result",
-      "noPairable": "There are no pairable past tool execution records this time.",
-      "histTruncated": "Only a limited range of past records is kept, and some content was truncated.",
-      "viewFullJson": "View full model review input JSON",
-      "modelInput": "Model review input"
+      "context": "Contexto de revisão do modelo",
+      "snapshotNote": "Abaixo está um instantâneo da entrada realmente enviada ao modelo de revisão desta vez. O contexto de fundo serve apenas para entender a ação atual; a base para o veredito é a política de revisão.",
+      "legacyInput": "Este registro usa entrada legada e preserva exatamente o que foi enviado naquela época.",
+      "currentCall": "Chamada atual aguardando revisão",
+      "bgUser": "Contexto · Mensagem do usuário",
+      "bgWorkerLegacy": "Contexto · Resumo da intenção do Worker (legado)",
+      "bgUserNote": "Extraído da mensagem atual do usuário.",
+      "bgWorkerNote": "O resumo da intenção do Worker que versões mais antigas enviavam. A revisão do Worker na nova versão não envia mais isso.",
+      "noBg": "Não há mensagens de contexto para esta revisão.",
+      "turnInputLegacy": "Entrada do turno atual (legado)",
+      "taskDescLegacy": "Descrição da tarefa (legado)",
+      "taskGoalLegacy": "Objetivo da tarefa (legado)",
+      "taskConstraintsLegacy": "Restrições da tarefa (legado)",
+      "workerIntentLegacy": "Intenção do Worker (legado)",
+      "workingDir": "Diretório de trabalho",
+      "noHistory": "Nenhuma chamada passada ou resultado de execução foi enviado para esta revisão.",
+      "historyTitleLegacy": "Chamadas passadas fornecidas ao modelo naquela época (legado)",
+      "histSucceeded": "Sucesso",
+      "histFailed": "Falhou (alguns efeitos colaterais podem ter ocorrido)",
+      "histArgs": "Parâmetros de chamadas passadas",
+      "histResult": "Resultado de execução passada",
+      "noPairable": "Não há registros passados de execução de ferramenta que possam ser emparelhados desta vez.",
+      "histTruncated": "Apenas um intervalo limitado de registros passados é mantido, e parte do conteúdo foi truncada.",
+      "viewFullJson": "Ver JSON completo da entrada de revisão do modelo",
+      "modelInput": "Entrada de revisão do modelo"
     }
   },
   "agentEditor": {
     "tab": {
-      "prompt": "Settings & prompt",
-      "wrapup": "Wrap-up prompt",
-      "triggers": "Triggers"
+      "prompt": "Configurações e prompt",
+      "wrapup": "Prompt de encerramento",
+      "triggers": "Gatilhos"
     },
-    "notFound": "Agent not found: {key}",
+    "notFound": "Agente não encontrado: {key}",
     "llm": {
-      "label": "Default model (LLM config)",
-      "follow": "Follow task / global active config",
-      "defaultSuffix": " · default",
-      "hint": "Binds a fixed LLM config to this agent (applies only after you click \"Save settings\"). Priority: agent binding > task/session setting > global active."
+      "label": "Modelo padrão (configuração de LLM)",
+      "follow": "Seguir configuração ativa da tarefa / global",
+      "defaultSuffix": " · padrão",
+      "hint": "Vincula uma configuração fixa de LLM a este agente (aplica-se somente após clicar em “Salvar configurações”). Prioridade: vínculo do agente > configuração da tarefa/sessão > ativa global."
     },
     "config": {
-      "maxTurns": "Max turns (0 = unlimited)",
-      "runSeconds": "Run time (seconds, 0 = unlimited)",
-      "save": "Save settings"
+      "maxTurns": "Máximo de turnos (0 = ilimitado)",
+      "runSeconds": "Tempo de execução (segundos, 0 = ilimitado)",
+      "save": "Salvar configurações"
     },
     "webSearch": {
-      "label": "Web search",
-      "onHint": "When enabled for this agent (applies after you click Save above), it can use web_search to search the internet",
-      "offHint": "You must first enable web search and configure the backend in \"System settings\" before you can enable it here"
+      "label": "Pesquisa na Web",
+      "onHint": "Quando habilitada para este agente (aplica-se após clicar em Salvar acima), ele pode usar web_search para pesquisar na internet",
+      "offHint": "Primeiro você precisa habilitar a pesquisa na Web e configurar o backend em “Configurações do sistema” antes de habilitá-la aqui"
     },
     "shell": {
-      "label": "Interactive shell",
-      "hint": "When enabled for this agent (applies after you click Save above), it can drive interactive programs like msfconsole/ssh/REPL via persistent PTY session tools (shell_open/send/read/close/list)"
+      "label": "Shell interativo",
+      "hint": "Quando habilitado para este agente (aplica-se após clicar em Salvar acima), ele pode controlar programas interativos como msfconsole/ssh/REPL por meio de ferramentas persistentes de sessão PTY (shell_open/send/read/close/list)"
     },
     "prompt": {
-      "varsLabel": "Variables (click to insert a placeholder, which is replaced with runtime data at render time)",
-      "example": "Example: {example}",
-      "noVars": "(no variables)",
-      "placeholder": "Leave blank to use the built-in default prompt",
-      "previewBtn": "Preview render",
-      "saveVersion": "Save as new version",
-      "resetDefault": "Restore default",
-      "modeLabel": "Prompt mode",
+      "varsLabel": "Variáveis (clique para inserir um marcador, que é substituído por dados de execução no momento da renderização)",
+      "example": "Exemplo: {example}",
+      "noVars": "(sem variáveis)",
+      "placeholder": "Deixe em branco para usar o prompt padrão integrado",
+      "previewBtn": "Prévia da renderização",
+      "saveVersion": "Salvar como nova versão",
+      "resetDefault": "Restaurar padrão",
+      "modeLabel": "Modo do prompt",
       "modePentest": "Pentest",
       "modeBounty": "Bug Bounty"
     },
     "preview": {
-      "title": "Preview render",
+      "title": "Prévia da renderização",
       "descPrefix": "Todos",
-      "descSuffix": "were replaced by the backend with example values.",
-      "renderError": "Render error: {error}",
-      "failed": "Preview failed: {error}"
+      "descSuffix": "foram substituídos pelo backend por valores de exemplo.",
+      "renderError": "Erro de renderização: {error}",
+      "failed": "Falha na prévia: {error}"
     },
     "version": {
-      "historyLabel": "Version history",
-      "current": "Current",
-      "none": "(no saved versions yet; using the built-in default)",
-      "noNote": "(no note)",
-      "empty": "(empty)",
-      "compareCurrent": "Compare with current version",
-      "loadToEditor": "Load into editor"
+      "historyLabel": "Histórico de versões",
+      "current": "Atual",
+      "none": "(nenhuma versão salva ainda; usando o padrão integrado)",
+      "noNote": "(sem nota)",
+      "empty": "(vazio)",
+      "compareCurrent": "Comparar com a versão atual",
+      "loadToEditor": "Carregar no editor"
     },
     "diff": {
-      "title": "Version comparison: v{from} → v{to} (current)",
-      "removed": "- Removed",
-      "added": "+ Added"
+      "title": "Comparação de versões: v{from} → v{to} (atual)",
+      "removed": "- Removido",
+      "added": "+ Adicionado"
     },
     "wrapup": {
-      "desc": "When this agent ends due to <b>timeout</b> or <b>running out of steps</b>, the system injects this \"wrap-up prompt\" and runs one final round. It first re-records anything identified but not yet saved, then outputs a one-sentence summary (to avoid leaving things unfinished). Leave blank to use the built-in default.",
-      "bodyLabel": "Wrap-up prompt body",
-      "custom": "Custom",
-      "useDefault": "Use built-in default",
-      "placeholder": "Leave blank to use the built-in default wrap-up prompt",
-      "turnsLabel": "Wrap-up rounds (how many rounds the wrap-up phase runs on its own at most; 0 = built-in default of {default} rounds)",
+      "desc": "Quando este agente termina por <b>timeout</b> ou <b>esgotamento de passos</b>, o sistema injeta este “prompt de encerramento” e executa uma rodada final. Primeiro ele registra novamente o que foi identificado mas ainda não salvo e, em seguida, gera um resumo de uma frase (para evitar deixar pendências). Deixe em branco para usar o padrão integrado.",
+      "bodyLabel": "Corpo do prompt de encerramento",
+      "custom": "Personalizado",
+      "useDefault": "Usar padrão integrado",
+      "placeholder": "Deixe em branco para usar o prompt de encerramento padrão integrado",
+      "turnsLabel": "Rodadas de encerramento (quantas rodadas a fase de encerramento executa sozinha no máximo; 0 = padrão integrado de {default} rodadas)",
       "save": "Salvar",
-      "resetDefault": "Restore default",
-      "defaultLabel": "Built-in default (read-only, for reference)"
+      "resetDefault": "Restaurar padrão",
+      "defaultLabel": "Padrão integrado (somente leitura, para referência)"
     },
     "taskTimeout": {
-      "desc": "<b>Task timeout wrap-up</b> (a <b>separate set</b> from the per-run wrap-up above): injected when the <b>entire task</b> reaches its timeout limit and is about to end. Its intent is often the opposite of per-run. For example, in per-run a planner says \"don't stop, keep planning,\" but on task timeout it says \"stop on time and make a final judgment.\" Leave blank to use the built-in default.",
-      "bodyLabel": "Task timeout wrap-up prompt body",
-      "placeholder": "Leave blank to use the built-in default task timeout wrap-up prompt",
-      "turnsLabel": "Wrap-up rounds (0 = built-in default of {default} rounds)"
+      "desc": "<b>Encerramento por timeout da tarefa</b> (um <b>conjunto separado</b> do encerramento por execução acima): injetado quando a <b>tarefa inteira</b> atinge o limite de tempo e está prestes a terminar. Sua intenção costuma ser o oposto do encerramento por execução. Por exemplo, por execução o planejador diz “não pare, continue planejando”, mas no timeout da tarefa ele diz “pare no prazo e faça um julgamento final”. Deixe em branco para usar o padrão integrado.",
+      "bodyLabel": "Corpo do prompt de encerramento por timeout da tarefa",
+      "placeholder": "Deixe em branco para usar o prompt de encerramento por timeout da tarefa padrão integrado",
+      "turnsLabel": "Rodadas de encerramento (0 = padrão integrado de {default} rodadas)"
     },
     "toast": {
-      "savedVersion": "Saved as version v{version}",
-      "saveFailed": "Save failed: {error}",
-      "resetToDefaultVersion": "Restored to built-in default (v{version})",
-      "resetToDefault": "Restored to built-in default",
-      "resetFailed": "Restore failed: {error}",
-      "wrapupSaved": "Wrap-up settings saved (applies from the next run)",
-      "wrapupCleared": "Cleared; using the built-in default",
-      "taskTimeoutWrapupSaved": "Task timeout wrap-up settings saved (applies from the next run)",
-      "configSaved": "Run settings saved (applied immediately)",
-      "mcpVisOn": "Enabled display of MCP \"{name}\"",
-      "mcpVisOff": "Disabled display of MCP \"{name}\"",
-      "skillVisOn": "Enabled display of Skill \"{name}\"",
-      "skillVisOff": "Disabled display of Skill \"{name}\"",
-      "toolBound": "Bound tool \"{key}\"",
-      "toolUnbound": "Unbound tool \"{key}\"",
-      "toolBindFailed": "Failed to save tool binding: {error}",
-      "loadedToEditor": "Loaded v{version} into the editor. Review it, then click \"Save as new version\""
+      "savedVersion": "Salvo como versão v{version}",
+      "saveFailed": "Falha ao salvar: {error}",
+      "resetToDefaultVersion": "Restaurado para o padrão integrado (v{version})",
+      "resetToDefault": "Restaurado para o padrão integrado",
+      "resetFailed": "Falha ao restaurar: {error}",
+      "wrapupSaved": "Configurações de encerramento salvas (aplicam-se a partir da próxima execução)",
+      "wrapupCleared": "Limpo; usando o padrão integrado",
+      "taskTimeoutWrapupSaved": "Configurações de encerramento por timeout da tarefa salvas (aplicam-se a partir da próxima execução)",
+      "configSaved": "Configurações de execução salvas (aplicadas imediatamente)",
+      "mcpVisOn": "Exibição do MCP “{name}” habilitada",
+      "mcpVisOff": "Exibição do MCP “{name}” desabilitada",
+      "skillVisOn": "Exibição da Skill “{name}” habilitada",
+      "skillVisOff": "Exibição da Skill “{name}” desabilitada",
+      "toolBound": "Ferramenta “{key}” vinculada",
+      "toolUnbound": "Ferramenta “{key}” desvinculada",
+      "toolBindFailed": "Falha ao salvar vínculo da ferramenta: {error}",
+      "loadedToEditor": "v{version} carregada no editor. Revise e clique em “Salvar como nova versão”"
     },
     "mcp": {
-      "desc": "Select the MCP servers to show for this agent.",
-      "none": "(no MCP)"
+      "desc": "Selecione os servidores MCP a exibir para este agente.",
+      "none": "(nenhum MCP)"
     },
     "skill": {
-      "desc": "Select the Skills to show for this agent.",
-      "none": "(no Skills)"
+      "desc": "Selecione as Skills a exibir para este agente.",
+      "none": "(nenhuma Skill)"
     },
     "tools": {
-      "desc": "Select the built-in tools to bind to this agent.",
+      "desc": "Selecione as ferramentas integradas para vincular a este agente.",
       "trafficBadge": "Tráfego",
       "disabledBadge": "Desabilitado",
-      "needCapture": "Traffic capture must be enabled",
-      "none": "(no tools)"
+      "needCapture": "A captura de tráfego precisa estar habilitada",
+      "none": "(nenhuma ferramenta)"
     },
     "triggers": {
-      "desc": "Triggers run this custom agent automatically. Each time one fires, it <b>creates and runs a new session</b> (visible on the \"Conversations\" page). You can select multiple trigger conditions, and the system automatically appends \"the reason it fired this time + the related task/vulnerability/goal\" after the base message you wrote.",
-      "policyLabel": "Post-trigger handling policy (determines how triggers are queued, merged, and run)",
-      "runMode": "Run mode",
-      "serial": "Serial (queued, one at a time)",
-      "parallel": "Parallel (concurrent sessions each)",
-      "mergeMode": "Merge mode",
-      "mergeByTask": "Merge by task",
-      "mergeAll": "Merge all into one",
-      "mergeNone": "No merging",
-      "maxParallel": "Max concurrent runs (0 = unlimited)",
-      "policyParallel": "Parallel: each trigger immediately opens its own session and runs concurrently, with no merging. Triggers beyond the max concurrent runs wait in the queue for a free slot.",
-      "policyByTask": "Serial, merge by task: the same agent runs only one at a time, and event triggers for the same task are merged into one session in the queue.",
-      "policyAll": "Serial, merge all: the same agent runs only one at a time, and when the queue is dequeued, all currently waiting triggers are merged into one session.",
-      "policyNone": "Serial, no merging: the same agent runs only one at a time, and each trigger opens its own session.",
-      "editTitle": "Edit trigger #{id} (after editing, click \"Save changes\")",
-      "addTitle": "Add trigger (you can write a separate user message for each condition)",
-      "onInterval": "Scheduled trigger",
-      "every": "Every",
-      "seconds": "seconds",
-      "intervalPlaceholder": "Message to send the agent on a scheduled trigger, e.g., check all tasks",
-      "onFinding": "Trigger on vulnerability found",
-      "findingPlaceholder": "Message to send the agent when a vulnerability is found (the system attaches the task and vulnerability details)",
-      "onGoalMet": "Trigger on goal met",
-      "goalPlaceholder": "Message to send the agent when a goal is met (the system attaches the task and the goal reached)",
-      "onTaskTimeout": "Trigger on task timeout",
-      "taskTimeoutPlaceholder": "Message to send the agent on task timeout (the system attaches the task number and goal)",
-      "onToolCall": "Trigger on tool call",
-      "toolSelectHint": "Select the tools to watch (at least one). During task execution, a trigger fires each time these tools <b>finish a call</b>. {count} selected.",
-      "toolListEmpty": "(the tool list is empty)",
-      "toolCallPlaceholder": "Message to send the agent when a tool is called (the system attaches the task info, tool input arguments, and return value)",
-      "onTaskCreate": "Trigger on task creation",
-      "taskCreatePlaceholder": "Message to send the agent when a task is created (the system attaches the task number and goal)",
-      "saveEdit": "Save changes",
-      "add": "Add trigger",
-      "cancelEdit": "Cancel editing",
-      "existing": "Existing triggers",
-      "existingNone": "(none)",
+      "desc": "Os gatilhos executam este agente personalizado automaticamente. Cada vez que um é disparado, ele <b>cria e executa uma nova sessão</b> (visível na página “Conversas”). Você pode selecionar várias condições de gatilho, e o sistema acrescenta automaticamente “o motivo do disparo desta vez + a tarefa/vulnerabilidade/objetivo relacionado” após a mensagem base que você escreveu.",
+      "policyLabel": "Política de tratamento pós-gatilho (define como os gatilhos são enfileirados, mesclados e executados)",
+      "runMode": "Modo de execução",
+      "serial": "Serial (enfileirados, um por vez)",
+      "parallel": "Paralelo (cada um em sessão concorrente)",
+      "mergeMode": "Modo de mesclagem",
+      "mergeByTask": "Mesclar por tarefa",
+      "mergeAll": "Mesclar tudo em um",
+      "mergeNone": "Sem mesclagem",
+      "maxParallel": "Máximo de execuções concorrentes (0 = ilimitado)",
+      "policyParallel": "Paralelo: cada gatilho abre imediatamente sua própria sessão e executa em paralelo, sem mesclagem. Gatilhos além do máximo de execuções concorrentes aguardam na fila por uma vaga.",
+      "policyByTask": "Serial, mesclar por tarefa: o mesmo agente executa apenas um por vez, e gatilhos de evento da mesma tarefa são mesclados em uma única sessão na fila.",
+      "policyAll": "Serial, mesclar tudo: o mesmo agente executa apenas um por vez e, quando a fila é processada, todos os gatilhos atualmente em espera são mesclados em uma única sessão.",
+      "policyNone": "Serial, sem mesclagem: o mesmo agente executa apenas um por vez, e cada gatilho abre sua própria sessão.",
+      "editTitle": "Editar gatilho #{id} (após editar, clique em “Salvar alterações”)",
+      "addTitle": "Adicionar gatilho (você pode escrever uma mensagem do usuário separada para cada condição)",
+      "onInterval": "Gatilho agendado",
+      "every": "A cada",
+      "seconds": "segundos",
+      "intervalPlaceholder": "Mensagem para enviar ao agente em um gatilho agendado, ex.: verificar todas as tarefas",
+      "onFinding": "Gatilho ao encontrar vulnerabilidade",
+      "findingPlaceholder": "Mensagem para enviar ao agente quando uma vulnerabilidade for encontrada (o sistema anexa a tarefa e os detalhes da vulnerabilidade)",
+      "onGoalMet": "Gatilho ao atingir objetivo",
+      "goalPlaceholder": "Mensagem para enviar ao agente quando um objetivo for atingido (o sistema anexa a tarefa e o objetivo alcançado)",
+      "onTaskTimeout": "Gatilho no timeout da tarefa",
+      "taskTimeoutPlaceholder": "Mensagem para enviar ao agente no timeout da tarefa (o sistema anexa o número da tarefa e o objetivo)",
+      "onToolCall": "Gatilho ao chamar ferramenta",
+      "toolSelectHint": "Selecione as ferramentas a monitorar (pelo menos uma). Durante a execução da tarefa, um gatilho é disparado cada vez que essas ferramentas <b>concluem uma chamada</b>. {count} selecionada(s).",
+      "toolListEmpty": "(a lista de ferramentas está vazia)",
+      "toolCallPlaceholder": "Mensagem para enviar ao agente quando uma ferramenta for chamada (o sistema anexa as informações da tarefa, os argumentos de entrada da ferramenta e o valor de retorno)",
+      "onTaskCreate": "Gatilho ao criar tarefa",
+      "taskCreatePlaceholder": "Mensagem para enviar ao agente quando uma tarefa for criada (o sistema anexa o número da tarefa e o objetivo)",
+      "saveEdit": "Salvar alterações",
+      "add": "Adicionar gatilho",
+      "cancelEdit": "Cancelar edição",
+      "existing": "Gatilhos existentes",
+      "existingNone": "(nenhum)",
       "edit": "Editar",
       "delete": "Excluir",
-      "errNoCondition": "Select at least one trigger condition",
-      "errNoTool": "For a tool-call trigger, select at least one tool",
-      "savedEdit": "Changes saved",
-      "added": "Trigger added",
-      "saveEditFailed": "Save failed: {error}",
-      "addFailed": "Add failed: {error}",
-      "savePolicyFailed": "Failed to save policy: {error}",
-      "deleteFailed": "Delete failed: {error}",
+      "errNoCondition": "Selecione pelo menos uma condição de gatilho",
+      "errNoTool": "Para um gatilho de chamada de ferramenta, selecione pelo menos uma ferramenta",
+      "savedEdit": "Alterações salvas",
+      "added": "Gatilho adicionado",
+      "saveEditFailed": "Falha ao salvar: {error}",
+      "addFailed": "Falha ao adicionar: {error}",
+      "savePolicyFailed": "Falha ao salvar política: {error}",
+      "deleteFailed": "Falha ao excluir: {error}",
       "cond": {
-        "everyN": "Every {sec}s",
-        "finding": "Vulnerability found",
-        "goalMet": "Goal met",
-        "taskTimeout": "Task timeout",
-        "toolCall": "Tool call ({count})",
-        "taskCreate": "Task created",
-        "none": "(no condition)"
+        "everyN": "A cada {sec}s",
+        "finding": "Vulnerabilidade encontrada",
+        "goalMet": "Objetivo atingido",
+        "taskTimeout": "Timeout da tarefa",
+        "toolCall": "Chamada de ferramenta ({count})",
+        "taskCreate": "Tarefa criada",
+        "none": "(sem condição)"
       },
       "detail": {
-        "interval": "Scheduled: {msg}",
-        "finding": "Vulnerability: {msg}",
-        "goal": "Goal: {msg}",
+        "interval": "Agendado: {msg}",
+        "finding": "Vulnerabilidade: {msg}",
+        "goal": "Objetivo: {msg}",
         "timeout": "Timeout: {msg}",
-        "taskCreate": "Task created: {msg}",
-        "tools": "Tools: {tools}",
-        "toolsNone": "(none selected)",
-        "message": "Message: {msg}"
+        "taskCreate": "Tarefa criada: {msg}",
+        "tools": "Ferramentas: {tools}",
+        "toolsNone": "(nenhuma selecionada)",
+        "message": "Mensagem: {msg}"
       }
     }
   },
@@ -3513,480 +3513,480 @@
   },
   "llmPage": {
     "page": {
-      "subtitle": "Format / model / rate-limit settings shared by all agents. Click a card to edit; the star marks the active profile.",
-      "poolConfig": "Rotation settings",
+      "subtitle": "Configurações de formato / modelo / limite de taxa compartilhadas por todos os agentes. Clique em um cartão para editar; a estrela indica o perfil ativo.",
+      "poolConfig": "Configurações de rotação",
       "enabled": "Ligado",
-      "new": "New",
+      "new": "Novo",
       "tab": {
-        "profiles": "Model profiles",
-        "retry": "Retry & backoff"
+        "profiles": "Perfis de modelo",
+        "retry": "Repetição e backoff"
       },
-      "empty": "No model profiles yet. Add your first one with \"New\" at the top right.",
+      "empty": "Nenhum perfil de modelo ainda. Adicione o primeiro em “Novo” no canto superior direito.",
       "toast": {
-        "activated": "Activated: {name}",
-        "activateFailed": "Activation failed: {msg}",
-        "cannotDeleteActive": "You can't delete the active profile",
-        "deleted": "Deleted: {name}",
-        "deleteFailed": "Delete failed: {msg}"
+        "activated": "Ativado: {name}",
+        "activateFailed": "Falha ao ativar: {msg}",
+        "cannotDeleteActive": "Você não pode excluir o perfil ativo",
+        "deleted": "Excluído: {name}",
+        "deleteFailed": "Falha ao excluir: {msg}"
       }
     },
     "card": {
       "proxy": "Proxy {proxy}",
-      "thinking": "Thinking {effort}",
+      "thinking": "Raciocínio {effort}",
       "thinkingOff": "Desligado",
-      "excluded": "Excluded from rotation",
-      "priority": "Priority {priority}",
-      "active": "Active",
-      "activate": "Set active",
-      "deleteAria": "Delete profile"
+      "excluded": "Excluído da rotação",
+      "priority": "Prioridade {priority}",
+      "active": "Ativo",
+      "activate": "Definir como ativo",
+      "deleteAria": "Excluir perfil"
     },
     "health": {
       "noKey": {
-        "label": "No key",
-        "hint": "API Key is empty, so calls can't be made"
+        "label": "Sem chave",
+        "hint": "A chave de API está vazia, então não é possível fazer chamadas"
       },
-      "tripped": "Circuit tripped",
-      "trippedCooldown": "Circuit tripped · {cooldown}",
-      "degraded": "Degraded · {fails} failures",
-      "ok": "Healthy"
+      "tripped": "Circuito aberto",
+      "trippedCooldown": "Circuito aberto · {cooldown}",
+      "degraded": "Degradado · {fails} falhas",
+      "ok": "Saudável"
     },
     "pool": {
-      "title": "LLM rotation · failover",
-      "desc": "When on, agents that <b>don't specify a model</b> automatically switch to the next profile whenever the current one is unusable (insufficient balance / expired key / rate limit / service error).",
+      "title": "Rotação de LLM · failover",
+      "desc": "Quando ligado, agentes que <b>não especificam um modelo</b> alternam automaticamente para o próximo perfil sempre que o atual estiver indisponível (saldo insuficiente / chave expirada / limite de taxa / erro de serviço).",
       "enable": {
-        "label": "Enable rotation",
-        "hint": "Off by default. When off, only the active profile is ever used, and a failure just fails.",
-        "aria": "LLM rotation toggle"
+        "label": "Habilitar rotação",
+        "hint": "Desligado por padrão. Quando desligado, apenas o perfil ativo é usado e uma falha simplesmente falha.",
+        "aria": "Alternar rotação de LLM"
       },
       "bindFallback": {
-        "label": "Fall back even when a pinned model fails",
-        "hint": "Off by default: when an agent or task pins a specific profile, only that profile is used and a failure just fails (no silent switch to another model). When on, a pinned profile that fails falls back to the rotation chain below.",
-        "aria": "Pinned-profile failure fallback toggle"
+        "label": "Recorrer a outro perfil mesmo quando um modelo fixado falhar",
+        "hint": "Desligado por padrão: quando um agente ou tarefa fixa um perfil específico, apenas esse perfil é usado e uma falha simplesmente falha (sem troca silenciosa para outro modelo). Quando ligado, um perfil fixado que falha recorre à cadeia de rotação abaixo.",
+        "aria": "Alternar fallback de falha do perfil fixado"
       },
       "order": {
-        "label": "Rotation order",
-        "tooFew": "Only {n} profile(s) are currently usable, so rotation won't work. You need API Keys filled in and at least 2 profiles taking part in the rotation."
+        "label": "Ordem de rotação",
+        "tooFew": "Apenas {n} perfil(is) está(ão) utilizável(is) no momento, portanto a rotação não funcionará. Preencha as chaves de API e tenha pelo menos 2 perfis participando da rotação."
       },
-      "recoverAll": "Recover all",
+      "recoverAll": "Recuperar todos",
       "badge": {
-        "active": "Active",
-        "excluded": "Excluded"
+        "active": "Ativo",
+        "excluded": "Excluído"
       },
-      "cooldown": "Cooldown {cooldown}",
-      "consecutiveFails": "{fails} consecutive failures",
+      "cooldown": "Espera {cooldown}",
+      "consecutiveFails": "{fails} falhas consecutivas",
       "recoverNow": {
-        "aria": "Recover now",
-        "title": "Recover now: clears the circuit breaker and retries this profile on the next call"
+        "aria": "Recuperar agora",
+        "title": "Recuperar agora: limpa o disjuntor e tenta este perfil novamente na próxima chamada"
       },
-      "priority": "Priority {priority}",
-      "empty": "No profiles",
-      "note": "The active profile is always first; the rest follow in order of priority (set on each profile). When a profile fails it enters a cooldown (60s → 5min → 30min), is skipped during the cooldown, and is automatically brought back once it recovers. Profiles that can't fit the current request in their context window are skipped. Agents and tasks that pin a model don't take part in the rotation by default.",
+      "priority": "Prioridade {priority}",
+      "empty": "Nenhum perfil",
+      "note": "O perfil ativo vem sempre primeiro; os demais seguem por ordem de prioridade (definida em cada perfil). Quando um perfil falha, entra em espera (60s → 5min → 30min), é ignorado durante a espera e volta automaticamente após se recuperar. Perfis cuja janela de contexto não comporta a requisição atual são ignorados. Agentes e tarefas que fixam um modelo não participam da rotação por padrão.",
       "toast": {
-        "enabled": "LLM rotation turned on",
-        "disabled": "LLM rotation turned off",
-        "fallbackUpdated": "Fallback setting updated",
-        "setFailed": "Update failed: {msg}",
-        "recoveredOne": "Profile recovered",
-        "recoveredAll": "All profiles recovered",
-        "recoverFailed": "Recovery failed: {msg}"
+        "enabled": "Rotação de LLM ligada",
+        "disabled": "Rotação de LLM desligada",
+        "fallbackUpdated": "Configuração de fallback atualizada",
+        "setFailed": "Falha ao atualizar: {msg}",
+        "recoveredOne": "Perfil recuperado",
+        "recoveredAll": "Todos os perfis recuperados",
+        "recoverFailed": "Falha ao recuperar: {msg}"
       }
     },
     "profile": {
-      "titleNew": "New model profile",
-      "titleEdit": "Edit: {name}",
-      "activeBadge": "Active",
-      "descNew": "A new profile isn't activated automatically. Use it by clicking \"Set active\" on its card.",
-      "descEdit": "Make your changes, then click Save. Saving the active profile applies it to all agents immediately.",
+      "titleNew": "Novo perfil de modelo",
+      "titleEdit": "Editar: {name}",
+      "activeBadge": "Ativo",
+      "descNew": "Um novo perfil não é ativado automaticamente. Use-o clicando em “Definir como ativo” no cartão dele.",
+      "descEdit": "Faça suas alterações e clique em Salvar. Salvar o perfil ativo o aplica imediatamente a todos os agentes.",
       "name": {
         "label": "Nome",
-        "placeholder": "e.g. OpenAI production"
+        "placeholder": "ex.: OpenAI produção"
       },
       "format": {
-        "label": "Format",
-        "placeholder": "Select a format"
+        "label": "Formato",
+        "placeholder": "Selecione um formato"
       },
       "model": {
-        "label": "Model",
-        "loadTitle": "Load available models from the API"
+        "label": "Modelo",
+        "loadTitle": "Carregar modelos disponíveis da API"
       },
       "baseUrl": {
-        "label": "Base URL (optional)"
+        "label": "URL base (opcional)"
       },
       "proxy": {
-        "label": "Proxy (optional)",
-        "hint": "Only LLM outbound requests go through this proxy. Supports http/https/socks5 and may include a username and password (e.g. socks5://user:pass@host:port; URL-encode the password if it contains special characters). Leave empty to use no proxy (direct connection)."
+        "label": "Proxy (opcional)",
+        "hint": "Somente as requisições de saída do LLM passam por este proxy. Suporta http/https/socks5 e pode incluir usuário e senha (ex.: socks5://user:pass@host:port; codifique a senha em URL se contiver caracteres especiais). Deixe vazio para não usar proxy (conexão direta)."
       },
       "sessionHeader": {
-        "label": "Custom session header (optional)",
-        "placeholder": "e.g. x-session-id (not sent if empty)",
-        "hint": "Fill in a header name and this HTTP header is sent on every request, with its value automatically set to the <b>current session's session id</b> (conv-12 for chat sessions, exp3-worker-i87 for workers, etc.). It's for gateways that use a session-id header for prompt caching / sticky routing. The same session stays stable across turns, and different sessions differ from one another. Not sent if empty."
+        "label": "Cabeçalho de sessão personalizado (opcional)",
+        "placeholder": "ex.: x-session-id (não enviado se vazio)",
+        "hint": "Informe um nome de cabeçalho e este cabeçalho HTTP será enviado em todas as requisições, com o valor definido automaticamente como o <b>ID da sessão atual</b> (conv-12 para sessões de chat, exp3-worker-i87 para workers etc.). Serve para gateways que usam um cabeçalho de ID de sessão para cache de prompt / roteamento fixo. A mesma sessão permanece estável entre turnos e sessões diferentes diferem entre si. Não é enviado se estiver vazio."
       },
       "apiKey": {
-        "placeholderSet": "Set ({hint}); leave empty to keep it"
+        "placeholderSet": "Definida ({hint}); deixe vazio para mantê-la"
       },
-      "rps": "Rate limit per second",
-      "rpm": "Rate limit per minute",
-      "cw": "Context window (K)",
-      "rateHint": "Rate limit 0 = unlimited, shared by all agents. The context window is in K (thousands of tokens): 0 = default 200K, max 1000 (i.e. 1M). Set it too high and compaction won't be triggered.",
+      "rps": "Limite de taxa por segundo",
+      "rpm": "Limite de taxa por minuto",
+      "cw": "Janela de contexto (K)",
+      "rateHint": "Limite de taxa 0 = ilimitado, compartilhado por todos os agentes. A janela de contexto é em K (milhares de tokens): 0 = padrão 200K, máximo 1000 (ou seja, 1M). Se definir alta demais, a compactação não será acionada.",
       "priority": {
-        "label": "Rotation priority",
-        "hint": "Higher numbers are picked first. The active profile is always first regardless of this value. Profiles with the same priority take turns going first, naturally sharing the quota."
+        "label": "Prioridade de rotação",
+        "hint": "Números maiores são escolhidos primeiro. O perfil ativo é sempre o primeiro, independentemente deste valor. Perfis com a mesma prioridade se revezam na primeira posição, compartilhando a cota naturalmente."
       },
       "exclude": {
-        "label": "Exclude from rotation",
-        "hint": "When on, this profile is never used as a failover target (it can still be used when an agent or task pins it explicitly). Good for an expensive profile you want \"reserved for a specific agent, so it isn't consumed when others fail.\"",
-        "aria": "Exclude from rotation"
+        "label": "Excluir da rotação",
+        "hint": "Quando ligado, este perfil nunca é usado como destino de failover (ainda pode ser usado quando um agente ou tarefa o fixa explicitamente). Bom para um perfil caro que você quer “reservar para um agente específico, para que não seja consumido quando outros falharem”.",
+        "aria": "Excluir da rotação"
       },
       "streaming": {
-        "label": "Streaming output · streaming",
-        "hint": "When on (default), it runs over streaming SSE so you can watch real-time progress and live token counts during a run. When off, it runs truly non-streaming (stream:false, returning the full response at once), which can work around broken SSE implementations on some gateways (empty frames / frames missing the thinking field) but loses real-time progress during a run.",
-        "aria": "Streaming output"
+        "label": "Saída em streaming · streaming",
+        "hint": "Quando ligado (padrão), executa via streaming SSE para você acompanhar o progresso em tempo real e a contagem de tokens ao vivo durante uma execução. Quando desligado, executa realmente sem streaming (stream:false, retornando a resposta completa de uma vez), o que pode contornar implementações SSE quebradas em alguns gateways (quadros vazios / quadros sem o campo thinking), mas perde o progresso em tempo real durante a execução.",
+        "aria": "Saída em streaming"
       },
       "maxTokens": {
-        "label": "Output cap · max tokens",
-        "hint": "The maximum number of tokens to generate in a single response, sent with every request. 0 (default) = don't send this field and follow the server default. This differs from the \"Context window\" above, which is the model's total capacity and is used only to compute the compaction threshold locally. Set it too small and a reasoning model gets cut off during the thinking stage and can't answer a single character."
+        "label": "Limite de saída · máx. tokens",
+        "hint": "O número máximo de tokens a gerar em uma única resposta, enviado em todas as requisições. 0 (padrão) = não enviar este campo e seguir o padrão do servidor. Isso difere da “Janela de contexto” acima, que é a capacidade total do modelo e é usada apenas para calcular localmente o limiar de compactação. Defina um valor pequeno demais e um modelo de raciocínio será cortado na etapa de pensamento e não conseguirá responder nem um caractere."
       },
       "maxTokensField": {
-        "label": "Cap field name",
+        "label": "Nome do campo de limite",
         "opt": {
-          "default": "max_tokens (default)"
+          "default": "max_tokens (padrão)"
         }
       },
       "maxTokensFieldHint": {
-        "openai": "Which key to send the cap under. max_tokens is the default and most compatible gateways recognize only this. OpenAI's official reasoning models (the o-series / GPT-5), on the other hand, recognize only max_completion_tokens and throw an unsupported_parameter error the moment they receive max_tokens.",
-        "anthropic": "Selectable only in the openai format. Anthropic's field name is fixed to max_tokens.",
-        "openai-responses": "Selectable only in the openai format. The Responses API's field name is fixed to max_output_tokens."
+        "openai": "Qual chave usar para enviar o limite. max_tokens é o padrão e a maioria dos gateways compatíveis reconhece apenas ela. Já os modelos de raciocínio oficiais da OpenAI (série o / GPT-5) reconhecem apenas max_completion_tokens e lançam um erro unsupported_parameter no momento em que recebem max_tokens.",
+        "anthropic": "Selecionável apenas no formato openai. O nome do campo da Anthropic é fixo em max_tokens.",
+        "openai-responses": "Selecionável apenas no formato openai. O nome do campo da API Responses é fixo em max_output_tokens."
       },
       "thinkingType": {
-        "label": "Thinking switch · thinking.type",
-        "hint": "Controls whether the thinking field is sent. Don't send = omit this field (compatible with models that don't support it, such as MiniMax); Off = send disabled; On = send enabled. Independent of the effort below.",
+        "label": "Chave de raciocínio · thinking.type",
+        "hint": "Controla se o campo thinking é enviado. Não enviar = omitir este campo (compatível com modelos que não o suportam, como MiniMax); Desligado = enviar desabilitado; Ligado = enviar habilitado. Independente do esforço abaixo.",
         "opt": {
-          "none": "Don't send (default)",
+          "none": "Não enviar (padrão)",
           "disabled": "Desligado",
           "enabled": "Ligado"
         }
       },
       "effort": {
-        "label": "Reasoning effort · reasoning_effort",
-        "hint": "An independent effort level (OpenAI reasoning_effort / Anthropic output_config.effort). Some interfaces have no thinking field and turn on reasoning through effort alone, so you can set effort on its own without sending the thinking switch.",
+        "label": "Esforço de raciocínio · reasoning_effort",
+        "hint": "Um nível de esforço independente (reasoning_effort da OpenAI / output_config.effort da Anthropic). Algumas interfaces não têm campo thinking e ativam o raciocínio apenas pelo esforço, então você pode definir o esforço sozinho sem enviar a chave de raciocínio.",
         "opt": {
-          "none": "Don't send (default)"
+          "none": "Não enviar (padrão)"
         }
       },
-      "testing": "Testing…",
-      "testConnection": "Test connection",
+      "testing": "Testando…",
+      "testConnection": "Testar conexão",
       "create": "Criar",
       "save": "Salvar",
       "toast": {
-        "modelsLoaded": "Loaded {n} models",
-        "loadModelsFailed": "Failed to load models: {error}",
-        "noModels": "No models returned",
-        "loadModelsError": "Error loading models: {msg}",
-        "testOk": "Connected · {latency}ms · {model}",
-        "testReply": "Reply: {reply}",
-        "testFailed": "Connection failed: {error}",
-        "unknown": "Unknown",
-        "testError": "Test error: {msg}",
-        "nameModelRequired": "Enter a name and a model",
-        "created": "Created: {name} (use it by clicking \"Set active\" on its card)",
-        "savedActive": "Saved. The active profile applies immediately, no restart needed",
-        "saved": "Saved",
-        "saveFailed": "Save failed: {msg}"
+        "modelsLoaded": "{n} modelos carregados",
+        "loadModelsFailed": "Falha ao carregar modelos: {error}",
+        "noModels": "Nenhum modelo retornado",
+        "loadModelsError": "Erro ao carregar modelos: {msg}",
+        "testOk": "Conectado · {latency}ms · {model}",
+        "testReply": "Resposta: {reply}",
+        "testFailed": "Falha na conexão: {error}",
+        "unknown": "Desconhecido",
+        "testError": "Erro no teste: {msg}",
+        "nameModelRequired": "Informe um nome e um modelo",
+        "created": "Criado: {name} (use-o clicando em “Definir como ativo” no cartão dele)",
+        "savedActive": "Salvo. O perfil ativo é aplicado imediatamente, sem necessidade de reiniciar",
+        "saved": "Salvo",
+        "saveFailed": "Falha ao salvar: {msg}"
       }
     },
     "retryLayer": {
       "connect": {
-        "title": "Connection retry",
-        "where": "SDK · before a 200 is received",
-        "trigger": "When no connection is made or a 200 hasn't been received yet: network-layer errors such as connection reset / read-write timeout / DNS failure, plus HTTP 408·429·500·502·503·504.",
-        "skips": "Other status codes (400 / 401 / 403 / 404 / 413 / 422, etc.) are definitive rejections that would fail the same way on a resend, so they're passed straight up.",
-        "desc": "Resends the same request as-is. Once a stream has started (a 200 was already received), this layer no longer handles a mid-stream drop.",
-        "attemptsLabel": "Retry count",
-        "defInterval": "0.5s→1s→2s exponential (max 8s)",
-        "offHint": "-1 = never retry; pass the failure straight up"
+        "title": "Repetição de conexão",
+        "where": "SDK · antes de receber um 200",
+        "trigger": "Quando nenhuma conexão é estabelecida ou ainda não foi recebido um 200: erros de camada de rede, como conexão reiniciada / timeout de leitura-escrita / falha de DNS, além de HTTP 408·429·500·502·503·504.",
+        "skips": "Outros códigos de status (400 / 401 / 403 / 404 / 413 / 422 etc.) são rejeições definitivas que falhariam da mesma forma ao reenviar, então são repassados diretamente.",
+        "desc": "Reenvia a mesma requisição como está. Depois que um stream é iniciado (um 200 já foi recebido), esta camada deixa de lidar com quedas no meio do stream.",
+        "attemptsLabel": "Número de repetições",
+        "defInterval": "0.5s→1s→2s exponencial (máx. 8s)",
+        "offHint": "-1 = nunca repetir; repassar a falha diretamente"
       },
       "empty": {
-        "title": "Empty-response retry",
-        "where": "SDK · openai format only",
-        "trigger": "HTTP 200 with a normal finish_reason of stop, but the entire response contains no content block. Gateway empty frames, frames missing the thinking field, and sampling hiccups all show up this way.",
-        "skips": "Excludes cases where content is empty because it was cut off by max_tokens (that must be solved by raising the output cap; a resend just hits the same wall again).",
-        "desc": "It resends the entire prompt, which is costly on long contexts, so it's best not to set the count high.",
-        "attemptsLabel": "Retry count",
-        "defInterval": "0.5s→1s→2s exponential (max 8s)",
-        "offHint": "-1 = emit the empty response as-is"
+        "title": "Repetição de resposta vazia",
+        "where": "SDK · somente formato openai",
+        "trigger": "HTTP 200 com finish_reason normal de stop, mas a resposta inteira não contém nenhum bloco de conteúdo. Quadros vazios do gateway, quadros sem o campo thinking e falhas de amostragem aparecem todos assim.",
+        "skips": "Exclui casos em que o conteúdo está vazio por ter sido cortado por max_tokens (isso deve ser resolvido aumentando o limite de saída; reenviar apenas esbarra no mesmo problema novamente).",
+        "desc": "Reenvia o prompt inteiro, o que é caro em contextos longos, então é melhor não definir um número alto.",
+        "attemptsLabel": "Número de repetições",
+        "defInterval": "0.5s→1s→2s exponencial (máx. 8s)",
+        "offHint": "-1 = emitir a resposta vazia como está"
       },
       "stream": {
-        "title": "Same-provider safe-window retry",
-        "where": "This project · before any output is delivered",
-        "trigger": "A problem that arises after the stream is already established (a 200 was received): a mid-stream disconnect, provider overloaded, or a 429 / 5xx error event inside the stream, while not a single token has yet been delivered to the caller.",
-        "skips": "Doesn't retry quota exhaustion (402 / insufficient_quota, handled by rotation switching profiles), context overflow (413 / context length, handled by compaction), or the definitive rejections 400 / 401 / 403 / 404 / 422.",
-        "desc": "Replays the same request on the same profile. Since no output has been delivered yet, replaying doesn't duplicate model output or tool execution.",
-        "attemptsLabel": "Retry count",
-        "defInterval": "0.5s→1s exponential (max 4s)",
-        "offHint": "-1 = on a stream drop, hand off immediately to the outer intent re-run layer"
+        "title": "Repetição na janela segura do mesmo provedor",
+        "where": "Este projeto · antes de qualquer saída ser entregue",
+        "trigger": "Um problema que surge depois que o stream já está estabelecido (um 200 foi recebido): desconexão no meio do stream, provedor sobrecarregado ou evento de erro 429 / 5xx dentro do stream, enquanto nenhum token foi entregue ao chamador.",
+        "skips": "Não repete esgotamento de cota (402 / insufficient_quota, tratado pela rotação trocando de perfil), estouro de contexto (413 / context length, tratado pela compactação) nem as rejeições definitivas 400 / 401 / 403 / 404 / 422.",
+        "desc": "Reproduz a mesma requisição no mesmo perfil. Como nenhuma saída foi entregue ainda, reproduzir não duplica a saída do modelo nem a execução de ferramentas.",
+        "attemptsLabel": "Número de repetições",
+        "defInterval": "0.5s→1s exponencial (máx. 4s)",
+        "offHint": "-1 = em queda de stream, passar imediatamente para a camada externa de reexecução de intenção"
       },
       "breaker": {
-        "title": "Rotation circuit breaker",
-        "where": "This project · per process, one global instance",
-        "trigger": "Trips when transient failures (429 · 5xx · network errors) pile up consecutively to the threshold. Definitive failures such as insufficient balance (402), expired key (401 / 403), and missing model (404) trip immediately from the first one, ignoring the threshold.",
-        "skips": "A single success resets the count to 0, so a profile that only acts up occasionally won't gradually accumulate its way to tripping.",
-        "desc": "When tripped, it enters a cooldown, and during the cooldown rotation skips this profile. The state is stored in the DB, so it survives a restart.",
-        "attemptsLabel": "Consecutive failures before tripping",
-        "defInterval": "1min→5min→30min steps",
-        "offHint": "-1 = never trip on transient failures (definitive failures still trip)"
+        "title": "Disjuntor de rotação",
+        "where": "Este projeto · por processo, uma instância global",
+        "trigger": "Dispara quando falhas transitórias (429 · 5xx · erros de rede) se acumulam consecutivamente até o limite. Falhas definitivas como saldo insuficiente (402), chave expirada (401 / 403) e modelo ausente (404) disparam imediatamente na primeira, ignorando o limite.",
+        "skips": "Um único sucesso zera a contagem, então um perfil que só apresenta problemas de vez em quando não vai acumular falhas aos poucos até disparar.",
+        "desc": "Quando disparado, entra em espera e, durante a espera, a rotação ignora este perfil. O estado é armazenado no banco de dados, então sobrevive a uma reinicialização.",
+        "attemptsLabel": "Falhas consecutivas antes de disparar",
+        "defInterval": "etapas de 1min→5min→30min",
+        "offHint": "-1 = nunca disparar por falhas transitórias (falhas definitivas ainda disparam)"
       },
       "intent": {
-        "title": "Intent re-run",
-        "where": "This project · per process, one global instance",
-        "trigger": "When the earlier layers couldn't stop it: a worker ends in model_error. Either the inner retries are all exhausted, or the stream dropped after it had already begun delivering output (replay isn't safe then, so the whole thing has to be run again).",
-        "skips": "Quota exhaustion is already handled by rotation switching profiles, so it isn't re-run here. When a task enters pause / stop / wrap-up, it yields immediately and doesn't take up backoff time.",
-        "desc": "Runs the entire intent again from the start. As the outermost layer, a single re-run multiplies the counts of all the inner layers once more.",
-        "attemptsLabel": "Re-run count",
-        "defInterval": "Fixed 3s",
-        "offHint": "-1 = don't re-run; mark the intent as blocked right away"
+        "title": "Reexecução de intenção",
+        "where": "Este projeto · por processo, uma instância global",
+        "trigger": "Quando as camadas anteriores não conseguiram conter: um worker termina em model_error. Ou as repetições internas se esgotaram, ou o stream caiu depois de já ter começado a entregar saída (reproduzir não é seguro nesse caso, então tudo precisa ser executado de novo).",
+        "skips": "O esgotamento de cota já é tratado pela rotação trocando de perfil, então não é reexecutado aqui. Quando uma tarefa entra em pausa / parada / encerramento, ele cede imediatamente e não consome tempo de backoff.",
+        "desc": "Executa a intenção inteira novamente desde o início. Como a camada mais externa, uma única reexecução multiplica mais uma vez as contagens de todas as camadas internas.",
+        "attemptsLabel": "Número de reexecuções",
+        "defInterval": "Fixo 3s",
+        "offHint": "-1 = não reexecutar; marcar a intenção como bloqueada imediatamente"
       }
     },
     "retry": {
-      "defaultN": "Default {n}",
-      "triggerLabel": "Trigger",
-      "skipsLabel": "Skips this layer",
-      "intervalMs": "Interval ms",
-      "defaultBackoff": "Default backoff",
-      "fixed": "Fixed {human}",
-      "emptyLine": "Leave empty to use the default. {hint}.",
+      "defaultN": "Padrão {n}",
+      "triggerLabel": "Disparo",
+      "skipsLabel": "Ignora esta camada",
+      "intervalMs": "Intervalo ms",
+      "defaultBackoff": "Backoff padrão",
+      "fixed": "Fixo {human}",
+      "emptyLine": "Deixe vazio para usar o padrão. {hint}.",
       "override": {
-        "label": "Retry override",
-        "hint": "Applies to this profile only, overriding the global defaults in \"Retry & backoff.\" Leave a field empty to follow the global value. Enter -1 for the count to turn off this layer's retries. Fill in an interval to use a fixed interval instead of exponential backoff. The circuit breaker and intent re-run are per process, so they can be adjusted only on the global page."
+        "label": "Substituição de repetição",
+        "hint": "Aplica-se apenas a este perfil, substituindo os padrões globais em “Repetição e backoff”. Deixe um campo vazio para seguir o valor global. Informe -1 na contagem para desligar as repetições desta camada. Preencha um intervalo para usar um intervalo fixo em vez de backoff exponencial. O disjuntor e a reexecução de intenção são por processo, então só podem ser ajustados na página global."
       },
-      "loading": "Loading retry policy…",
-      "intro": "A single model-call failure passes through five retry layers in order from innermost to outermost: <chain>connection → empty response → same-provider safe window → rotation circuit breaker → intent re-run</chain>. An outer layer's turn comes only after the inner one is used up, so the counts <emph>multiply together</emph>. Max out every layer and a single hiccup can burn dozens of requests. Leaving them all empty is the current default, exactly the behavior when this page didn't exist. The first three layers can be overridden individually on each model profile.",
+      "loading": "Carregando política de repetição…",
+      "intro": "Uma única falha de chamada ao modelo passa por cinco camadas de repetição em ordem, da mais interna à mais externa: <chain>conexão → resposta vazia → janela segura do mesmo provedor → disjuntor de rotação → reexecução de intenção</chain>. A vez de uma camada externa só chega depois que a interna se esgota, então as contagens <emph>se multiplicam</emph>. Esgotar todas as camadas faz com que um único contratempo consuma dezenas de requisições. Deixar todas vazias é o padrão atual, exatamente o comportamento quando esta página não existia. As três primeiras camadas podem ser substituídas individualmente em cada perfil de modelo.",
       "save": "Salvar",
-      "resetAll": "Reset all to defaults",
+      "resetAll": "Redefinir tudo para os padrões",
       "toast": {
-        "loadFailed": "Failed to read retry policy: {msg}",
-        "saved": "Saved. Applies immediately (a call already in progress keeps using the previous values)",
-        "saveFailed": "Save failed: {msg}"
+        "loadFailed": "Falha ao ler política de repetição: {msg}",
+        "saved": "Salvo. Aplica-se imediatamente (uma chamada já em andamento continua usando os valores anteriores)",
+        "saveFailed": "Falha ao salvar: {msg}"
       }
     }
   },
   "notifyPage": {
     "title": "Notificações",
-    "subtitle": "When a vulnerability is found, send notifications to channels like DingTalk, Feishu, and WeCom. Each channel can have its own delivery timing and filter rules.",
-    "globalSwitch": "Master switch",
-    "addChannel": "Add channel",
+    "subtitle": "Quando uma vulnerabilidade é encontrada, envie notificações para canais como DingTalk, Feishu e WeCom. Cada canal pode ter seu próprio momento de entrega e regras de filtro.",
+    "globalSwitch": "Chave geral",
+    "addChannel": "Adicionar canal",
     "disabled": "Desabilitado",
     "aria": {
-      "globalSwitch": "Notifications master switch",
-      "enable": "Enable",
+      "globalSwitch": "Chave geral de notificações",
+      "enable": "Habilitar",
       "delete": "Excluir",
-      "statusChange": "Receive status changes"
+      "statusChange": "Receber mudanças de status"
     },
     "toast": {
-      "loadConfigFailed": "Failed to load notification settings: {msg}",
-      "loadChannelsFailed": "Failed to load channel list: {msg}",
-      "nameRequired": "Enter a channel name",
-      "saved": "Saved",
-      "channelAdded": "Channel added",
-      "saveFailed": "Failed to save: {msg}",
-      "testSent": "Test message sent ({ms} ms). Please check the channel",
-      "testFailed": "Test failed: {msg}",
-      "deleted": "Deleted: {name}",
-      "deleteFailed": "Failed to delete: {msg}",
-      "actionFailed": "Action failed: {msg}",
-      "globalOn": "Notifications turned on",
-      "globalOff": "Notifications turned off"
+      "loadConfigFailed": "Falha ao carregar configurações de notificação: {msg}",
+      "loadChannelsFailed": "Falha ao carregar lista de canais: {msg}",
+      "nameRequired": "Informe um nome para o canal",
+      "saved": "Salvo",
+      "channelAdded": "Canal adicionado",
+      "saveFailed": "Falha ao salvar: {msg}",
+      "testSent": "Mensagem de teste enviada ({ms} ms). Verifique o canal",
+      "testFailed": "Falha no teste: {msg}",
+      "deleted": "Excluído: {name}",
+      "deleteFailed": "Falha ao excluir: {msg}",
+      "actionFailed": "Falha na ação: {msg}",
+      "globalOn": "Notificações ligadas",
+      "globalOff": "Notificações desligadas"
     },
     "stats": {
-      "channels": "Channels",
-      "channelsHint": "Active / total",
-      "sentToday": "Sent today",
-      "pending": "Pending",
-      "failed": "Failed",
-      "backlog": "Longest backlog",
-      "backlogStuck": "Delivery may be stalled"
+      "channels": "Canais",
+      "channelsHint": "Ativos / total",
+      "sentToday": "Enviados hoje",
+      "pending": "Pendentes",
+      "failed": "Falhos",
+      "backlog": "Maior tempo em fila",
+      "backlogStuck": "A entrega pode estar travada"
     },
     "global": {
-      "title": "Global settings",
-      "baseUrl": "Link base URL",
-      "baseUrlHint": "The address the message's \"View details\" button points to. Leave blank to omit the button.",
-      "digest": "Digest interval (minutes)",
-      "digestHint": "Applies only to channels in \"Digest\" mode.",
-      "save": "Save global settings"
+      "title": "Configurações globais",
+      "baseUrl": "URL base do link",
+      "baseUrlHint": "O endereço para onde aponta o botão “Ver detalhes” da mensagem. Deixe em branco para omitir o botão.",
+      "digest": "Intervalo do resumo (minutos)",
+      "digestHint": "Aplica-se apenas a canais no modo “Resumo”.",
+      "save": "Salvar configurações globais"
     },
     "tab": {
-      "channels": "Channels",
-      "deliveries": "Delivery log"
+      "channels": "Canais",
+      "deliveries": "Registro de entregas"
     },
     "mode": {
-      "realtime": "Real-time",
-      "digest": "Digest"
+      "realtime": "Tempo real",
+      "digest": "Resumo"
     },
     "kind": {
       "dingtalk": "DingTalk",
       "feishu": "Feishu",
       "wecom": "WeCom",
-      "webhook": "Generic Webhook",
+      "webhook": "Webhook genérico",
       "telegram": "Telegram",
-      "email": "Email"
+      "email": "E-mail"
     },
     "sheet": {
-      "addTitle": "Add notification channel",
-      "rateLimited": " · Default limit {rate}/min",
-      "rateUnlimited": " · Unlimited",
-      "kindLabel": "Channel type",
-      "kindLocked": "Channel type cannot be changed. Changing the type is equivalent to replacing all credentials, so please create a new channel.",
-      "nameLabel": "Channel name",
-      "namePlaceholder": "Incident response / daily alerts",
-      "noFields": "The input form for this channel is not defined yet (no CHANNEL_FIELDS entry in the frontend). Add the entry and try again.",
-      "modeLabel": "Delivery timing",
-      "modeRealtime": "Real-time · one message per vulnerability",
-      "modeDigest": "Digest · one bundled message per interval",
-      "modeHint": "For something like \"high and above in real-time, the rest as a digest,\" create two channels. Set one to real-time + minimum severity High, and the other to digest + no severity limit.",
-      "rateLabel": "Rate limit (per minute)",
-      "ratePlaceholder": "0 = unlimited",
-      "rateHint": "Leave blank to use the channel default. 0 means unlimited. When the limit is exceeded, messages are delayed rather than dropped.",
-      "enable": "Enable this channel",
+      "addTitle": "Adicionar canal de notificação",
+      "rateLimited": " · Limite padrão {rate}/min",
+      "rateUnlimited": " · Ilimitado",
+      "kindLabel": "Tipo de canal",
+      "kindLocked": "O tipo de canal não pode ser alterado. Mudar o tipo equivale a substituir todas as credenciais, então crie um novo canal.",
+      "nameLabel": "Nome do canal",
+      "namePlaceholder": "Resposta a incidentes / alertas diários",
+      "noFields": "O formulário de entrada para este canal ainda não está definido (não há entrada CHANNEL_FIELDS no frontend). Adicione a entrada e tente novamente.",
+      "modeLabel": "Momento da entrega",
+      "modeRealtime": "Tempo real · uma mensagem por vulnerabilidade",
+      "modeDigest": "Resumo · uma mensagem agrupada por intervalo",
+      "modeHint": "Para algo como “alto e acima em tempo real, o resto em resumo”, crie dois canais. Configure um como tempo real + severidade mínima Alta, e o outro como resumo + sem limite de severidade.",
+      "rateLabel": "Limite de taxa (por minuto)",
+      "ratePlaceholder": "0 = ilimitado",
+      "rateHint": "Deixe em branco para usar o padrão do canal. 0 significa ilimitado. Quando o limite é excedido, as mensagens são atrasadas em vez de descartadas.",
+      "enable": "Habilitar este canal",
       "save": "Salvar",
-      "add": "Add",
-      "sendTest": "Send test message"
+      "add": "Adicionar",
+      "sendTest": "Enviar mensagem de teste"
     },
     "filter": {
-      "title": "Filter rules (leave blank for no filtering)",
-      "minSeverity": "Minimum severity",
-      "includeLabel": "Send only these vulnerability types",
-      "includePlaceholder": "SQL injection\nCommand execution",
-      "includeHint": "One keyword per line. Case-insensitive substring matching. Blank means all types.",
-      "excludeLabel": "Exclude these vulnerability types",
-      "excludePlaceholder": "Information disclosure",
-      "excludeHint": "Exclusion takes priority over inclusion. If both match, the item is excluded.",
-      "taskIds": "Limit by task ID",
-      "assetIds": "Limit by asset ID",
-      "idsHint": "Leave task/asset blank for no limit. If set, the vulnerability must intersect with them.",
-      "onStatusChange": "Also send when a vulnerability's handling status changes (real-time mode only)"
+      "title": "Regras de filtro (deixe em branco para não filtrar)",
+      "minSeverity": "Severidade mínima",
+      "includeLabel": "Enviar apenas estes tipos de vulnerabilidade",
+      "includePlaceholder": "Injeção de SQL\nExecução de comandos",
+      "includeHint": "Uma palavra-chave por linha. Correspondência por substring sem diferenciar maiúsculas/minúsculas. Em branco significa todos os tipos.",
+      "excludeLabel": "Excluir estes tipos de vulnerabilidade",
+      "excludePlaceholder": "Divulgação de informações",
+      "excludeHint": "A exclusão tem prioridade sobre a inclusão. Se ambos corresponderem, o item será excluído.",
+      "taskIds": "Limitar por ID da tarefa",
+      "assetIds": "Limitar por ID do ativo",
+      "idsHint": "Deixe tarefa/ativo em branco para não limitar. Se definido, a vulnerabilidade deve ter interseção com eles.",
+      "onStatusChange": "Enviar também quando o status de tratamento da vulnerabilidade mudar (somente modo tempo real)"
     },
     "severityOpt": {
-      "all": "No limit",
-      "low": "Low and above",
-      "medium": "Medium and above",
-      "high": "High and above",
-      "critical": "Critical only"
+      "all": "Sem limite",
+      "low": "Baixa ou acima",
+      "medium": "Média ou acima",
+      "high": "Alta ou acima",
+      "critical": "Somente críticas"
     },
     "masked": {
-      "savedTail": "Saved (ending {tail}) · enter a new value to overwrite, or leave blank to delete this field",
-      "saved": "Saved · enter a new value to overwrite, or leave blank to delete this field"
+      "savedTail": "Salvo (termina em {tail}) · informe um novo valor para substituir ou deixe em branco para excluir este campo",
+      "saved": "Salvo · informe um novo valor para substituir ou deixe em branco para excluir este campo"
     },
     "summary": {
-      "includeCount": "{n} types included",
-      "excludeCount": "{n} excluded",
-      "taskCount": "{n} tasks",
-      "assetCount": "{n} assets",
-      "statusChange": "Includes status changes",
-      "all": "All vulnerabilities"
+      "includeCount": "{n} tipos incluídos",
+      "excludeCount": "{n} excluídos",
+      "taskCount": "{n} tarefas",
+      "assetCount": "{n} ativos",
+      "statusChange": "Inclui mudanças de status",
+      "all": "Todas as vulnerabilidades"
     },
     "field": {
       "dingtalk": {
         "webhook": {
-          "label": "Webhook URL"
+          "label": "URL do webhook"
         },
         "secret": {
-          "label": "Signing secret",
-          "help": "Enter this when you select \"Signature\" in the bot's security settings. Leave blank if you chose \"Custom keywords\" or did not enable security settings."
+          "label": "Segredo de assinatura",
+          "help": "Preencha isto quando selecionar “Assinatura” nas configurações de segurança do bot. Deixe em branco se escolheu “Palavras-chave personalizadas” ou não habilitou as configurações de segurança."
         }
       },
       "feishu": {
         "webhook": {
-          "label": "Webhook URL"
+          "label": "URL do webhook"
         },
         "secret": {
-          "label": "Signature verification secret",
-          "help": "Enter this when \"Signature verification\" is enabled on the bot; otherwise leave it blank."
+          "label": "Segredo de verificação de assinatura",
+          "help": "Preencha isto quando a “Verificação de assinatura” estiver habilitada no bot; caso contrário, deixe em branco."
         }
       },
       "wecom": {
         "webhook": {
-          "label": "Webhook URL"
+          "label": "URL do webhook"
         }
       },
       "webhook": {
         "url": {
-          "label": "Target URL"
+          "label": "URL de destino"
         },
         "method": {
-          "label": "Request method",
+          "label": "Método da requisição",
           "opt": {
-            "POST": "POST (with request body)",
-            "PUT": "PUT (with request body)",
-            "PATCH": "PATCH (with request body)",
-            "GET": "GET (no request body)"
+            "POST": "POST (com corpo da requisição)",
+            "PUT": "PUT (com corpo da requisição)",
+            "PATCH": "PATCH (com corpo da requisição)",
+            "GET": "GET (sem corpo da requisição)"
           }
         },
         "headers": {
-          "label": "Custom request headers",
-          "help": "One KEY=VALUE per line. Example: Authorization=Bearer xxx"
+          "label": "Cabeçalhos de requisição personalizados",
+          "help": "Um KEY=VALUE por linha. Exemplo: Authorization=Bearer xxx"
         },
         "body_template": {
-          "label": "Request body template",
-          "help": "Leave blank to use the built-in default template. Variables: '{{.Title}} {{.Batch}} {{.Count}} {{.HomeURL}} {{.SentAt}}', plus .Name/.VulnClass/.Severity/.Summary/.Assets/.DetailURL/.StatusLabel under range .Items. When inserting a string, use '{{json .Xxx}}' instead of '{{.Xxx}}'; otherwise quotes in the title will break the JSON."
+          "label": "Modelo de corpo da requisição",
+          "help": "Deixe em branco para usar o modelo padrão integrado. Variáveis: '{{.Title}} {{.Batch}} {{.Count}} {{.HomeURL}} {{.SentAt}}', além de .Name/.VulnClass/.Severity/.Summary/.Assets/.DetailURL/.StatusLabel sob range .Items. Ao inserir uma string, use '{{json .Xxx}}' em vez de '{{.Xxx}}'; caso contrário, as aspas no título quebrarão o JSON."
         }
       },
       "telegram": {
         "bot_token": {
-          "label": "Bot Token"
+          "label": "Token do bot"
         },
         "chat_id": {
-          "label": "Chat ID"
+          "label": "ID do chat"
         },
         "base_url": {
-          "label": "API URL",
-          "help": "Leave blank to use the official URL. Enter this when using your own Bot API reverse proxy."
+          "label": "URL da API",
+          "help": "Deixe em branco para usar a URL oficial. Preencha isto ao usar seu próprio proxy reverso da API de bots."
         }
       },
       "email": {
         "host": {
-          "label": "SMTP server"
+          "label": "Servidor SMTP"
         },
         "port": {
-          "label": "Port",
-          "help": "Port 587 uses STARTTLS. For 465, enable \"Implicit TLS.\""
+          "label": "Porta",
+          "help": "A porta 587 usa STARTTLS. Para 465, habilite “TLS implícito”."
         },
         "username": {
-          "label": "Account"
+          "label": "Conta"
         },
         "password": {
-          "label": "Password / app password"
+          "label": "Senha / senha de aplicativo"
         },
         "from": {
-          "label": "Sender"
+          "label": "Remetente"
         },
         "to": {
-          "label": "Recipients",
-          "help": "Separate multiple addresses with commas."
+          "label": "Destinatários",
+          "help": "Separe vários endereços com vírgulas."
         },
         "tls": {
-          "label": "Implicit TLS",
-          "help": "Enable for port 465 and disable for port 587 (STARTTLS is used automatically)."
+          "label": "TLS implícito",
+          "help": "Habilite para a porta 465 e desabilite para a porta 587 (STARTTLS é usado automaticamente)."
         }
       }
     },
     "delivery": {
-      "loadFailed": "Failed to load delivery log: {msg}",
-      "requeued": "Re-queued",
-      "resendFailed": "Resend failed: {msg}",
-      "allChannels": "All channels",
-      "allStates": "All states",
+      "loadFailed": "Falha ao carregar registro de entregas: {msg}",
+      "requeued": "Reenfileirado",
+      "resendFailed": "Falha ao reenviar: {msg}",
+      "allChannels": "Todos os canais",
+      "allStates": "Todos os estados",
       "refresh": "Atualizar",
-      "totalCount": "{total} total",
+      "totalCount": "{total} no total",
       "colTime": "Hora",
-      "colFinding": "Vulnerability",
-      "colChannel": "Channel",
-      "colState": "State",
-      "colAttempts": "Attempts",
-      "colError": "Error",
+      "colFinding": "Vulnerabilidade",
+      "colChannel": "Canal",
+      "colState": "Estado",
+      "colAttempts": "Tentativas",
+      "colError": "Erro",
       "loading": "Carregando…",
-      "empty": "No delivery records",
-      "noTitle": "(no title)",
-      "statusChanged": "Status changed",
-      "resend": "Resend"
+      "empty": "Nenhum registro de entrega",
+      "noTitle": "(sem título)",
+      "statusChanged": "Status alterado",
+      "resend": "Reenviar"
     },
     "unit": {
       "sec": "{n}s",
@@ -4337,6 +4337,81 @@
       "js": "JavaScript",
       "openapi": "OpenAPI",
       "graphql": "GraphQL"
+    }
+  },
+  "p6Bridge": {
+    "title": "Ponte, tokens de API e avaliação",
+    "desc": "Tokens de API com escopo para OpenCode/automação, export/import de config-as-code (Git) e harness de avaliação local.",
+    "loading": "Carregando…",
+    "tokens": {
+      "title": "Tokens de API com escopo",
+      "desc": "Os tokens usam hash SHA-256, TTL obrigatório e escopos explícitos; o texto claro aparece só uma vez. Use com a API REST, endpoint MCP (/api/mcp-server) ou CLI do host (artexctl).",
+      "name": "Nome",
+      "namePlaceholder": "ex.: opencode-bridge",
+      "ttl": "Validade",
+      "ttl1h": "1 hora",
+      "ttl24h": "24 horas",
+      "ttl7d": "7 dias",
+      "ttl30d": "30 dias",
+      "create": "Criar token",
+      "creating": "Criando…",
+      "created": "Token de API criado",
+      "createFailed": "Falha ao criar token: {error}",
+      "nameRequired": "Informe um nome para o token",
+      "scopes": "Escopos (explícitos, negados por padrão)",
+      "scopesRequired": "Selecione ao menos um escopo",
+      "tokenOnce": "Token de “{name}” (exibido uma única vez)",
+      "tokenOnceLabel": "Novo token de API",
+      "tokenWarning": "Copie agora; ele não será exibido novamente.",
+      "copy": "Copiar",
+      "copied": "Copiado",
+      "copyFailed": "Falha ao copiar",
+      "empty": "Nenhum token de API ainda.",
+      "expires": "Expira em",
+      "lastUsed": "Último uso",
+      "revoked": "Revogado",
+      "expired": "Expirado",
+      "active": "Ativo",
+      "revoke": "Revogar",
+      "revokedToast": "Token revogado",
+      "revokeFailed": "Falha ao revogar: {error}",
+      "loadFailed": "Falha ao carregar tokens de API: {error}"
+    },
+    "config": {
+      "title": "Configuração como código (Git)",
+      "desc": "Exporte/importe prompts, templates de relatório e skills em um único JSON determinístico. Segredos, configurações e dados de campanha não são incluídos.",
+      "export": "Exportar config JSON",
+      "exported": "Bundle de configuração exportado",
+      "exportFailed": "Falha na exportação: {error}",
+      "import": "Importar config JSON",
+      "imported": "Configuração aplicada: {prompts} prompt(s), {skipped} ignorado(s), {templates} template(s) de relatório, {skills} skill(s)",
+      "importFailed": "Falha na importação: {error}",
+      "invalidJson": "O arquivo não é um objeto JSON de configuração válido"
+    },
+    "eval": {
+      "title": "Harness de avaliação local",
+      "desc": "Pontua os findings de uma campanha contra uma suíte de referência local (Juice Shop/DVWA) e resume o feedback das submissões. Somente alvos em loopback; autorização explícita é obrigatória.",
+      "campaignId": "ID da campanha",
+      "invalidCampaign": "Informe um ID de campanha positivo",
+      "suite": "Suíte de referência",
+      "target": "URL do alvo local",
+      "targetPlaceholder": "http://127.0.0.1:3000",
+      "authorize": "Confirmo que este é um alvo local isolado que estou autorizado a testar",
+      "authorizeRequired": "A confirmação de autorização local explícita é obrigatória",
+      "run": "Executar avaliação",
+      "running": "Executando…",
+      "done": "Avaliação concluída",
+      "runFailed": "Falha na avaliação: {error}",
+      "resultTitle": "Execução #{id} · {suite}",
+      "precision": "Precisão",
+      "recall": "Revocação",
+      "f1": "F1",
+      "cases": "Casos cobertos",
+      "findings": "Findings corretos",
+      "submissions": "Submissões",
+      "feedback": "Com feedback",
+      "accepted": "Aceitos/pagos",
+      "payout": "Pagamento total"
     }
   }
 }

@@ -1837,3 +1837,45 @@ CREATE TABLE IF NOT EXISTS submission_audit (
 );
 CREATE INDEX IF NOT EXISTS idx_submission_audit_finding ON submission_audit(finding_id, id DESC);
 CREATE INDEX IF NOT EXISTS idx_submission_audit_submission ON submission_audit(submission_id, id DESC);
+
+-- =====================================================================
+-- P6 — API tokens com escopo/TTL/hash/revogação/auditoria + avaliação local
+-- Additive and idempotent.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS api_tokens (
+    id            BIGSERIAL PRIMARY KEY,
+    name          TEXT NOT NULL,
+    prefix        TEXT NOT NULL DEFAULT '',
+    token_hash    TEXT NOT NULL UNIQUE,
+    scopes        JSONB NOT NULL DEFAULT '[]'::jsonb,
+    expires_at    TIMESTAMPTZ NOT NULL,
+    revoked_at    TIMESTAMPTZ,
+    last_used_at  TIMESTAMPTZ,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_api_tokens_active ON api_tokens(revoked_at, expires_at);
+CREATE INDEX IF NOT EXISTS idx_api_tokens_created ON api_tokens(created_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS api_token_audit (
+    id          BIGSERIAL PRIMARY KEY,
+    token_id    BIGINT REFERENCES api_tokens(id) ON DELETE SET NULL,
+    action      TEXT NOT NULL,
+    method      TEXT NOT NULL DEFAULT '',
+    path        TEXT NOT NULL DEFAULT '',
+    status      INT NOT NULL DEFAULT 0,
+    detail      TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_api_token_audit_token ON api_token_audit(token_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS eval_runs (
+    id           BIGSERIAL PRIMARY KEY,
+    suite        TEXT NOT NULL,
+    campaign_id  BIGINT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    target_url   TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL DEFAULT 'completed',
+    metrics      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    details      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_eval_runs_campaign ON eval_runs(campaign_id, id DESC);

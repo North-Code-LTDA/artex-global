@@ -58,6 +58,9 @@ DROP TABLE IF EXISTS submission_audit;
 ALTER TABLE findings DROP COLUMN IF EXISTS report_final;
 ALTER TABLE findings DROP COLUMN IF EXISTS verified_at;
 ALTER TABLE findings DROP COLUMN IF EXISTS verification_status;
+DROP TABLE IF EXISTS eval_runs;
+DROP TABLE IF EXISTS api_token_audit;
+DROP TABLE IF EXISTS api_tokens;
 DROP TABLE IF EXISTS submissions;
 DROP TABLE IF EXISTS program_memory;
 ALTER TABLE findings DROP COLUMN IF EXISTS possible_duplicate_of_id;
@@ -147,6 +150,9 @@ ALTER TABLE agent_prompts ADD CONSTRAINT agent_prompts_agent_id_version_key UNIQ
 		"recon_imports",
 		"recon_targets",
 		"recon_import_items",
+		"api_tokens",
+		"api_token_audit",
+		"eval_runs",
 	} {
 		var reg sql.NullString
 		if err := tx.QueryRow(`SELECT to_regclass($1)::text`, table).Scan(&reg); err != nil {

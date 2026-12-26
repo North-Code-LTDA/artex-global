@@ -13,6 +13,7 @@ import type {
   AgentDetail,
   AgentTrigger,
   AggregateReportResponse,
+  APIToken,
   ArchiveBatchItem,
   Asset,
   AssetInterceptRule,
@@ -34,6 +35,8 @@ import type {
   DeleteTaskOptions,
   DeleteTaskResult,
   Edge,
+  EvalRun,
+  EvalSuite,
   EvidenceAttachment,
   EvidenceBodyPreview,
   EvidenceBundleSummary,
@@ -1629,4 +1632,29 @@ export const api = {
     get<{ submissions: CampaignSubmission[]; total: number }>(`/campaigns/${campaignId}/submissions`).then((r) =>
       arr(r.submissions),
     ),
+  // ---- P6: scoped API tokens, config-as-code export/import, local eval harness ----
+  apiTokens: () =>
+    get<{ tokens: APIToken[]; available_scopes: string[] }>("/api-tokens").then((r) => ({
+      tokens: arr(r.tokens),
+      available_scopes: arr(r.available_scopes),
+    })),
+  createAPIToken: (input: { name: string; scopes: string[]; ttl_seconds?: number }) =>
+    post<{ token: string; api_token: APIToken }>("/api-tokens", input),
+  revokeAPIToken: (id: number) => del<{ api_token: APIToken }>(`/api-tokens/${id}`),
+  exportConfigBundle: () => get<Record<string, unknown>>("/config/export"),
+  importConfigBundle: (bundle: unknown) =>
+    post<{
+      ok: boolean;
+      prompts_applied: number;
+      prompts_skipped: number;
+      report_templates_applied: number;
+      skills_applied: number;
+    }>("/config/import", bundle),
+  evalSuites: () => get<{ suites: EvalSuite[] }>("/eval/suites").then((r) => arr(r.suites)),
+  evalRuns: (campaignId?: number) => {
+    const suffix = campaignId ? `?campaign_id=${campaignId}` : "";
+    return get<{ runs: EvalRun[]; total: number }>(`/eval/runs${suffix}`).then((r) => arr(r.runs));
+  },
+  createEvalRun: (input: { suite: string; campaign_id: number; target_url?: string; authorize_local: boolean }) =>
+    post<EvalRun>("/eval/runs", input),
 };

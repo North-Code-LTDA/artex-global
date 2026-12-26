@@ -473,6 +473,9 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			return
 		}
 		if !s.verifyToken(tok) {
+			if s.handleAPITokenAuth(w, r, h) {
+				return
+			}
 			writeErr(w, 401, authErrTokenInvalid)
 			return
 		}

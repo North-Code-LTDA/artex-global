@@ -63,6 +63,10 @@ describe("pt-BR locale", () => {
       "findings.submissions.title",
       "findings.exportDialog.title",
       "findings.reportEvidence.downloadReport",
+      "p6Bridge.title",
+      "p6Bridge.tokens.title",
+      "p6Bridge.config.title",
+      "p6Bridge.eval.title",
     ];
     for (const path of mainPaths) {
       const enVal = get(en, path);

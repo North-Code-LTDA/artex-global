@@ -17,6 +17,7 @@ import {
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { P6BridgePanel } from "@/components/p6-bridge-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -684,6 +685,8 @@ export default function SystemSettingsPage() {
             </CardContent>
           </Card>
         ) : null}
+
+        <P6BridgePanel />
 
         <Card className="mb-4 break-inside-avoid md:mb-6">
           <CardHeader>
