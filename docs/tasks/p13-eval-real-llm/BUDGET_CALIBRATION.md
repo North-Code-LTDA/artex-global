@@ -63,5 +63,24 @@ multiplicadores de modo: bounty 1.00, pentest 1.15, redteam 1.25.
 - Locales: `en`, `es`, `ja`, `ko`, `pt-BR`, `zh` (`check:i18n` verde).
 
 ## Recalibração (após smoke real)
-Preenchida em `EVAL_RESULTS.md` e na seção de resultados abaixo após a execução do smoke
-(3 tasks completas Juice Shop/DVWA/WebGoat, 1 seed cada) na stack temporária isolada.
+Resultados e leitura de calibração em `EVAL_RESULTS.md`; artefatos brutos em
+`smoke-results.json/.md` e `legacy-results.json/.md` (stack temporária isolada, labs
+locais Juice Shop/DVWA/WebGoat, 1 seed cada; nenhum alvo externo/AUVP).
+
+- **Observado (novo, 3 tasks/480s override):** 37.419.867 tokens, 406 calls,
+  1757.5s; média 12,47M tokens/task (pico 19,28M), ~92,2k tokens/call (input
+  47,1k + cache_read 44,0k + output 1,0k). **Legado:** 30.545.442 tokens, 247
+  calls, 1697.9s (média 10,18M/task, pico 17,70M).
+- **Estimador com telemetria real (prompt = input + cache_read + cache_write):**
+  piso de prompt ~74.467/call (média da stack após smoke+legado; piso output
+  3.072), `tokens_per_call` ~77.539. Com 310 calls estimadas no bounty (96 base +
+  deltas de features + 160 deep-dive), estimativa ~**24,0M tokens/task** no
+  bounty (~28,4M pentest, ~30,8M redteam), acima do pico observado de 19,3M
+  (folga ~1,25x no pico e ~1,9x na média). Preset generoso resultante:
+  task_max ~240M, campaign_max 1B; o teto de calibração operacional permanece
+  100M/task e 1B total (o preset é apenas sugestão de folga, não bloqueia).
+- **Decisão:** manter 1B totais / 100M·3h por task / referência deep-dive 50M·2h;
+  o smoke consumiu 3,74% do total e 12,5% do envelope de 3 tasks; matriz inicial
+  (old+new) somou ~68M tokens de tarefas (~6,8% do total). Se repetições
+  adicionais com múltiplas seeds aproximarem-se de 1B, parar e pedir autorização
+  ao usuário conforme a diretriz. Sem teto USD.

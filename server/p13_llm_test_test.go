@@ -2,10 +2,12 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 )
@@ -25,7 +27,7 @@ func TestP13TestLLMProfileIDUsesStoredConfig(t *testing.T) {
 	}))
 	defer srv.Close()
 	id, err := f.pg.SaveProfile(&db.LLMProfile{
-		Name: "p13-test-profile", Format: "openai", BaseURL: srv.URL, Model: "m1",
+		Name: fmt.Sprintf("p13-test-profile-%d", time.Now().UnixNano()), Format: "openai", BaseURL: srv.URL, Model: "m1",
 		Streaming: false, SessionHeaderKey: "x-opencode-session", APIKey: "secret-test-key",
 	})
 	if err != nil {

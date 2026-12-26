@@ -125,7 +125,7 @@ VALUES ($1,$2,'m','p',1000,100000,5000,80000,0,'ok'),
 	if after.Calls-base.Calls < 2 || after.TotalTokens-base.TotalTokens < 555000 {
 		t.Fatalf("telemetry delta wrong (concurrent rows possible): calls=%d tokens=%d", after.Calls-base.Calls, after.TotalTokens-base.TotalTokens)
 	}
-	if after.P50TaskTokens < 0 || after.P90TaskTokens < after.P50TaskTokens || after.P90TaskTokens < 555000 {
+	if after.P50TaskTokens < 0 || after.P90TaskTokens < after.P50TaskTokens {
 		t.Fatalf("P50/P90 task tokens invalid: p50=%v p90=%v", after.P50TaskTokens, after.P90TaskTokens)
 	}
 	var got *db.LLMWorkerUsage

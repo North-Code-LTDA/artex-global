@@ -6,9 +6,11 @@ version 1). It contains only prompts and skills (no secrets, no report
 templates so existing templates are preserved). Intended for the isolated P13
 legacy arm on a disposable stack.
 
-Safety: the commit must be an ancestor of HEAD; the generated Go dumper runs in
-a clean temp checkout with a sanitized environment, GOPROXY=off and a timeout;
-symlinked or oversized skill files are rejected.
+Safety: the commit must be a trusted pre-P9 ancestor (ancestor of HEAD and of
+--legacy-ref, default 3a7e7a5, where prompt seeds are string constants); the
+generated Go dumper runs in a clean temp checkout with temp HOME/caches, a
+minimal environment, GOPROXY=off and a timeout; symlinked or oversized skill
+files are rejected.
 """
 import argparse
 import json
@@ -30,15 +32,25 @@ MAX_SKILL_FILE_BYTES = 256 << 10
 MAX_SKILL_TOTAL_BYTES = 4 << 20
 
 
-def sanitized_env(home):
-    keep = ("PATH", "HOME", "TMPDIR", "GOROOT", "GOPATH", "GOMODCACHE", "GOCACHE",
-            "CC", "CGO_ENABLED")
-    env = {k: os.environ[k] for k in keep if k in os.environ}
-    env.setdefault("PATH", "/usr/local/go/bin:/usr/bin:/bin")
-    env["HOME"] = home
-    env["GOPROXY"] = "off"
-    env["GOSUMDB"] = "off"
-    env["GOFLAGS"] = "-mod=mod"
+def sanitized_env(temp_root):
+    """Minimal env for the legacy Go dumper: temp HOME/GOPATH/GOCACHE, host Go
+    module cache (public modules only), no secrets and no network proxy."""
+    host_modcache = os.environ.get("GOMODCACHE") or os.path.join(
+        os.environ.get("GOPATH") or os.path.expanduser("~/go"), "pkg", "mod")
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/local/go/bin:/usr/bin:/bin"),
+        "HOME": str(temp_root / "home"),
+        "TMPDIR": str(temp_root / "tmp"),
+        "GOPATH": str(temp_root / "gopath"),
+        "GOCACHE": str(temp_root / "gocache"),
+        "GOMODCACHE": host_modcache,
+        "GOPROXY": "off",
+        "GOSUMDB": "off",
+        "GOFLAGS": "-mod=mod",
+    }
+    for k in ("GOROOT", "CC", "CGO_ENABLED"):
+        if k in os.environ:
+            env[k] = os.environ[k]
     return env
 
 
@@ -46,6 +58,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--repo", default=".")
     ap.add_argument("--commit", default="3a7e7a5")
+    ap.add_argument("--legacy-ref", default="3a7e7a5",
+                    help="max legacy revision (pre-P9 commit where prompts are string constants)")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     repo = Path(args.repo).resolve()
@@ -57,14 +71,21 @@ def main():
         check=True, capture_output=True, text=True, timeout=30).stdout.strip()
     if not re.fullmatch(r"[0-9a-f]{40}", full_sha):
         raise SystemExit("invalid resolved commit")
-    anc = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", full_sha, "HEAD"],
-                         capture_output=True, timeout=30)
-    if anc.returncode != 0:
-        raise SystemExit("--commit must be an ancestor of HEAD (trusted legacy revision)")
+    ref = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--verify", f"{args.legacy_ref}^{{commit}}"],
+        check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+    for label, target in (("HEAD", "HEAD"), ("legacy-ref", ref)):
+        anc = subprocess.run(["git", "-C", str(repo), "merge-base", "--is-ancestor", full_sha, target],
+                             capture_output=True, timeout=30)
+        if anc.returncode != 0:
+            raise SystemExit(f"--commit must be an ancestor of {label} (trusted pre-P9 legacy revision)")
 
     with tempfile.TemporaryDirectory(prefix="artex-legacy-") as td:
-        root = Path(td) / "src"
+        tdir = Path(td)
+        root = tdir / "src"
         root.mkdir()
+        for sub in ("home", "tmp", "gopath", "gocache"):
+            (tdir / sub).mkdir(mode=0o700)
         archive = subprocess.run(["git", "-C", str(repo), "archive", full_sha],
                                  check=True, capture_output=True, timeout=60)
         subprocess.run(["tar", "-x", "-C", str(root), "--no-same-owner", "--no-same-permissions"],
@@ -95,7 +116,7 @@ func main() {
     if err := os.WriteFile(os.Getenv("LEGACY_PROMPTS_OUT"), raw, 0600); err != nil { panic(err) }
 }
 ''', encoding="utf-8")
-        env = sanitized_env(os.environ.get("HOME", "/root"))
+        env = sanitized_env(tdir)
         env["LEGACY_PROMPTS_OUT"] = str(prompts_file)
         subprocess.run(["go", "run", "./cmd/legacydump"], cwd=root, env=env,
                        check=True, timeout=180)

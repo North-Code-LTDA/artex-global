@@ -115,7 +115,10 @@ persiste senha/token/segredo do provider; a senha admin é lida de
 `ARTEX_ADMIN_PASSWORD` (env).
 
 ### Segurança
-- `--artex-url` precisa ser loopback e sem userinfo/query/fragment.
+- `--artex-url` precisa ser loopback e sem userinfo/query/fragment; o harness
+  exige `--confirm-disposable` (muta settings/capabilities e cria Company/Program/
+  Policy/Campaign/tasks; restaura settings/capabilities ao final; nunca usar em
+  produção).
 - `--lab name=url` aceita apenas loopback, RFC1918 (10/8, 172.16/12, 192.168/16)
   e IPv6 ULA (`fc00::/7`); rejeita link-local/metadata (`169.254.0.0/16`,
   `fd00:ec2::254`, `fe80::/10`), públicos e credenciais embutidas.
@@ -137,7 +140,7 @@ python3 scripts/eval/real_llm_eval.py \
   --lab juice=http://172.31.240.11:3000 \
   --lab dvwa=http://172.31.240.12:80 \
   --lab webgoat=http://172.31.240.13:8080/WebGoat/ \
-  --arm new-smoke --task-timeout-seconds 480 \
+  --arm new-smoke --task-timeout-seconds 480 --confirm-disposable \
   --out docs/tasks/p13-eval-real-llm/smoke-results.json \
   --report-md docs/tasks/p13-eval-real-llm/smoke-results.md
 ```
@@ -153,8 +156,10 @@ python3 scripts/eval/build_legacy_config.py --repo . --commit 3a7e7a5 \
   --out /tmp/artex-legacy-config.json
 # na stack descartável: substituir skills por skills do commit legado, importar o
 # bundle via POST /api/config/import (admin), reiniciar/recrear artex e rodar:
-python3 scripts/eval/real_llm_eval.py ... --arm legacy \
+python3 scripts/eval/real_llm_eval.py ... --arm legacy --confirm-disposable \
   --out docs/tasks/p13-eval-real-llm/legacy-results.json \
   --report-md docs/tasks/p13-eval-real-llm/legacy-results.md
 ```
-Resultados consolidados e limitações em `docs/tasks/p13-eval-real-llm/EVAL_RESULTS.md`.
+Resultados consolidados (smoke novo × legado, classificações e limitações) em
+`docs/tasks/p13-eval-real-llm/EVAL_RESULTS.md`, com artefatos brutos
+`smoke-results.*` e `legacy-results.*`.

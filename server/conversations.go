@@ -16,6 +16,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/sidequestion"
 )
 
@@ -896,6 +897,12 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 		if _, err := pg.AppendConvActivity(c.ID, rec); err != nil {
 			log.Printf("[conv %d] append activity failed: %v", c.ID, err)
 		}
+	}
+	// Meter conversation calls with their agent role (verifier/reporter/retester/
+	// chat) and source task id when bound, so llm_usage attribution includes them.
+	ctx = llmrec.WithWorker(ctx, c.AgentKey)
+	if sourceTaskID > 0 {
+		ctx = llmrec.WithTaskID(ctx, strconv.FormatInt(sourceTaskID, 10))
 	}
 	chatCtx := ctx
 	var runCancel context.CancelFunc

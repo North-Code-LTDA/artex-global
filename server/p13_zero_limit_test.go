@@ -11,8 +11,10 @@ func TestP13ZeroLimitAgentDefaultsAndMigration(t *testing.T) {
 	pg := f.pg
 	// Isolate from any operator/test edits left in the shared DB; the migration
 	// behavior below is then exercised explicitly for the verifier defaults.
-	if _, err := pg.Exec(`UPDATE agents SET max_turns=0, run_seconds=0 WHERE key=$1`, db.FindingVerifierAgentKey); err != nil {
-		t.Fatal(err)
+	for _, key := range []string{"goals", "planner", "mainagent", "worker", "auto", db.FindingVerifierAgentKey} {
+		if _, err := pg.Exec(`UPDATE agents SET max_turns=0, run_seconds=0 WHERE key=$1`, key); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, key := range []string{"goals", "planner", "mainagent", "worker", "auto", "verifier"} {
 		a, err := pg.GetAgentByKey(key)

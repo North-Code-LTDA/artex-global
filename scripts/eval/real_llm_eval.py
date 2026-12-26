@@ -155,6 +155,8 @@ class Pg:
 
 def configure_instance(api, args):
     settings = api.get("/api/settings")
+    orig_settings = settings
+    orig_caps = api.get("/api/capabilities")
     patch = {
         "campaign_enabled": True,
         "deep_dive_enabled": True,
@@ -194,7 +196,35 @@ def configure_instance(api, args):
             profiles[mode]["limits"] = dict(limits)
     api.put("/api/capabilities", {"profiles": profiles})
     caps = api.get("/api/capabilities")
-    return settings, caps
+    return orig_settings, orig_caps, caps
+
+
+RESTORE_SETTING_KEYS = (
+    "campaign_enabled", "deep_dive_enabled", "recon_ingest_enabled",
+    "bounty_toolchain_enabled", "bounty_active_tools_enabled",
+    "finding_verification_enabled", "web_search_enabled", "egress_guard_enabled",
+    "egress_kill_switch", "task_concurrency_enabled", "output_language", "workers",
+)
+
+
+def restore_instance(api, orig_settings, orig_caps):
+    """Best-effort restore of the settings/capability overrides changed by the eval."""
+    try:
+        patch = {}
+        for k in RESTORE_SETTING_KEYS:
+            if k in orig_settings:
+                patch[k] = orig_settings[k]
+        if patch:
+            api.put("/api/settings", patch)
+    except ApiError as e:
+        print(f"[eval] warning: settings restore failed: {e}", file=sys.stderr)
+    try:
+        overrides = (orig_caps or {}).get("overrides") or {}
+        api.put("/api/capabilities", {"reset": True})
+        if overrides:
+            api.put("/api/capabilities", {"profiles": overrides})
+    except ApiError as e:
+        print(f"[eval] warning: capabilities restore failed: {e}", file=sys.stderr)
 
 
 def parse_labs(raw_labs):
@@ -539,6 +569,8 @@ def main():
     ap.add_argument("--sequential", action="store_true", default=True, help="run labs sequentially (default)")
     ap.add_argument("--out", default="")
     ap.add_argument("--report-md", default="")
+    ap.add_argument("--confirm-disposable", action="store_true",
+                    help="required acknowledgement that --artex-url is a disposable stack (the harness mutates settings/capabilities and creates company/campaign/tasks)")
     args = ap.parse_args()
 
     parsed = urllib.parse.urlparse(args.artex_url)
@@ -555,6 +587,8 @@ def main():
         if not labs:
             raise SystemExit("--only filtered out all labs")
 
+    if not args.confirm_disposable:
+        raise SystemExit("refusing to mutate a target without --confirm-disposable (disposable stack only; never production)")
     password = os.environ.get(args.password_env, "")
     if not password:
         raise SystemExit(f"missing admin password env {args.password_env}")
@@ -569,7 +603,7 @@ def main():
 
     pg = Pg(args.pg_container, args.pg_user, args.pg_db)
     run_tag = args.campaign_name.strip() or f"{args.arm}-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}"
-    _, caps = configure_instance(api, args)
+    orig_settings, orig_caps, caps = configure_instance(api, args)
     prof_id = active_profile_id(api, args.profile_id)
     profiles = api.get("/api/llm/profiles").get("profiles", [])
     profile = next((p for p in profiles if int(p.get("id", 0)) == prof_id), {})
@@ -580,6 +614,13 @@ def main():
         "format": profile.get("format", ""),
     }
 
+    try:
+        return run_eval(api, pg, args, labs, caps, orig_settings, orig_caps, prof_id, provider, run_tag)
+    finally:
+        restore_instance(api, orig_settings, orig_caps)
+
+
+def run_eval(api, pg, args, labs, caps, orig_settings, orig_caps, prof_id, provider, run_tag):
     company_id, program_id, policy_id = ensure_scope(api, labs, run_tag)
     camp = create_campaign(api, program_id, policy_id, args, run_tag)
     campaign_id = int(camp["id"])

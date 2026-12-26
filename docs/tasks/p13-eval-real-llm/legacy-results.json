@@ -1,0 +1,1429 @@
+{
+  "suite": "p13-real-llm-eval-v1",
+  "generated_at": "2026-12-26T22:26:42Z",
+  "arm": "legacy",
+  "local_labs_only": true,
+  "llm_used": true,
+  "artex_url": "http://127.0.0.1:18787",
+  "provider": {
+    "profile_id": 1,
+    "profile_name": "OpenCode Go - DeepSeek V4.1 Flash (Max)",
+    "model": "deepseek-v4.1-flash",
+    "format": "openai"
+  },
+  "calibration": {
+    "campaign_tokens": 1000000000,
+    "task_tokens": 100000000,
+    "task_time_seconds": 10800,
+    "deep_dive_tokens": 50000000,
+    "deep_dive_time_seconds": 7200,
+    "task_timeout_override_seconds": 480,
+    "max_wait_hit_tasks": [],
+    "max_cost_usd": 0,
+    "pricing": "empty/zero (no USD cap; monitor provider panel)"
+  },
+  "capabilities_configured": {
+    "bounty": {
+      "active_tools": true,
+      "background_tasks": false,
+      "deep_dive": true,
+      "finding_verification": true,
+      "interactive_shell": false,
+      "mcp_tools": true,
+      "network_sessions": false,
+      "non_proxy_tools": true,
+      "raw_sockets": false,
+      "recon_ingest": true,
+      "toolchain": true,
+      "web_search": true
+    },
+    "pentest": {
+      "active_tools": true,
+      "background_tasks": false,
+      "deep_dive": true,
+      "finding_verification": true,
+      "interactive_shell": false,
+      "mcp_tools": true,
+      "network_sessions": true,
+      "non_proxy_tools": true,
+      "raw_sockets": true,
+      "recon_ingest": true,
+      "toolchain": true,
+      "web_search": true
+    },
+    "redteam": {
+      "active_tools": true,
+      "background_tasks": false,
+      "deep_dive": true,
+      "finding_verification": true,
+      "interactive_shell": false,
+      "mcp_tools": true,
+      "network_sessions": true,
+      "non_proxy_tools": true,
+      "raw_sockets": true,
+      "recon_ingest": true,
+      "toolchain": true,
+      "web_search": true
+    }
+  },
+  "company_id": 4,
+  "program_id": 4,
+  "policy_id": 4,
+  "campaign_id": 4,
+  "tasks": [
+    {
+      "task_id": 8,
+      "status": "timeout",
+      "paused": false,
+      "queued": false,
+      "created_at": "2026-12-26T21:58:17Z",
+      "completed_at": "2026-12-26T22:07:43Z",
+      "stop_reason": "",
+      "stopped_at": null,
+      "effective_budget": {
+        "time_seconds": 10800,
+        "max_tokens": 100000000
+      },
+      "usage": {
+        "time_elapsed_seconds": 555,
+        "time_remaining_seconds": 10245,
+        "tokens_used": 9756134,
+        "tokens_reserved": 176222,
+        "tokens_remaining": 90067644,
+        "cost_used": 0,
+        "cost_reserved": 0,
+        "observed_requests_approx": 50,
+        "observed_requests_note": "approximate count of egress-capable tool calls; not a hard limit or security control (1 Bash call may issue multiple HTTP requests)"
+      },
+      "campaign_usage": {
+        "campaign_id": 4,
+        "program_id": 4,
+        "status": "active",
+        "budget": {
+          "time_seconds": 0,
+          "max_tokens": 1000000000,
+          "max_cost_usd": 0,
+          "pricing": {
+            "input_usd_per_million": 0,
+            "output_usd_per_million": 0,
+            "cache_read_usd_per_million": 0,
+            "cache_write_usd_per_million": 0
+          }
+        },
+        "default_task_budget": {
+          "time_seconds": 10800,
+          "max_tokens": 100000000
+        },
+        "default_stagnation": {
+          "enabled": false,
+          "window_seconds": 0
+        },
+        "clock_started_at": "2026-12-26T21:58:27.709841Z",
+        "time_elapsed_seconds": 561,
+        "tokens_consumed": 9756134,
+        "tokens_reserved": 176222,
+        "tokens_remaining": 990067644,
+        "cost_consumed": 0,
+        "cost_reserved": 0,
+        "observed_requests_approx": 50,
+        "observed_requests_note": "approximate count of egress-capable tool calls; not a hard limit or security control (1 Bash call may issue multiple HTTP requests)",
+        "tasks": [
+          {
+            "task_id": 8,
+            "task_name": "p13-legacy-juice-s1",
+            "status": "timeout",
+            "engagement_mode": "bounty",
+            "first_run_at": "2026-12-26T21:58:27.709841Z",
+            "time_elapsed_seconds": 555,
+            "time_remaining_seconds": 10245,
+            "effective_budget": {
+              "time_seconds": 10800,
+              "max_tokens": 100000000
+            },
+            "effective_stagnation": {
+              "enabled": false,
+              "window_seconds": 0
+            },
+            "tokens_consumed": 9756134,
+            "tokens_reserved": 176222,
+            "tokens_remaining": 90067644,
+            "cost_consumed": 0,
+            "cost_reserved": 0,
+            "last_progress_at": "2026-12-26T22:07:41.46622Z",
+            "stop_reason": "",
+            "observed_requests_approx": 50
+          }
+        ]
+      },
+      "wall_ms": 571539,
+      "tokens": {
+        "input_tokens": 4726411,
+        "output_tokens": 71289,
+        "cache_read_tokens": 4489984,
+        "cache_write_tokens": 0,
+        "total_tokens": 9287684,
+        "calls": 73,
+        "latency_ms_sum": 514072
+      },
+      "by_role": [
+        {
+          "worker": "worker",
+          "calls": 68,
+          "input_tokens": 4680793,
+          "output_tokens": 68690,
+          "cache_read_tokens": 4465664,
+          "cache_write_tokens": 0,
+          "total_tokens": 9215147,
+          "latency_ms_sum": 494807,
+          "latency_ms_avg": 7277,
+          "error_calls": 0
+        },
+        {
+          "worker": "goals",
+          "calls": 3,
+          "input_tokens": 10447,
+          "output_tokens": 1321,
+          "cache_read_tokens": 6656,
+          "cache_write_tokens": 0,
+          "total_tokens": 18424,
+          "latency_ms_sum": 9923,
+          "latency_ms_avg": 3308,
+          "error_calls": 0
+        },
+        {
+          "worker": "planner",
+          "calls": 2,
+          "input_tokens": 35171,
+          "output_tokens": 1278,
+          "cache_read_tokens": 17664,
+          "cache_write_tokens": 0,
+          "total_tokens": 54113,
+          "latency_ms_sum": 9342,
+          "latency_ms_avg": 4671,
+          "error_calls": 0
+        }
+      ],
+      "by_model": [
+        {
+          "model": "deepseek-v4.1-flash",
+          "calls": 73,
+          "input_tokens": 4726411,
+          "output_tokens": 71289,
+          "cache_read_tokens": 4489984,
+          "cache_write_tokens": 0,
+          "latency_ms_sum": 514072,
+          "total_tokens": 9287684
+        }
+      ],
+      "tools": [
+        {
+          "agent": "verifier",
+          "tool": "Bash",
+          "calls": 52
+        },
+        {
+          "agent": "verifier",
+          "tool": "get_finding_verification_context",
+          "calls": 9
+        },
+        {
+          "agent": "worker",
+          "tool": "report_finding",
+          "calls": 9
+        },
+        {
+          "agent": "planner",
+          "tool": "prove_goal",
+          "calls": 5
+        },
+        {
+          "agent": "worker",
+          "tool": "insert_assets",
+          "calls": 1
+        },
+        {
+          "agent": "worker",
+          "tool": "record_fact",
+          "calls": 1
+        },
+        {
+          "agent": "work#1",
+          "tool": "Bash",
+          "calls": 75,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#1",
+          "tool": "ExecuteExtraTool",
+          "calls": 9,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#1",
+          "tool": "report_finding",
+          "calls": 9,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "prove_goal",
+          "calls": 5,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#1",
+          "tool": "web_search",
+          "calls": 2,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#1",
+          "tool": "SearchExtraTools",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "add_task_scope",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#1",
+          "tool": "insert_assets",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#1",
+          "tool": "record_fact",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "set_constraints",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "set_goals",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        }
+      ],
+      "feature_activity": {
+        "finding_verifications": 9,
+        "network_sessions": 0,
+        "recon_imports": 0,
+        "skills_called": 0,
+        "deep_dive_intents": 0,
+        "bash_calls": 75,
+        "webfetch_calls": 0,
+        "web_search_calls": 2,
+        "mcp_calls": 12,
+        "browser_calls": 11,
+        "toolchain_wrapper_calls": 4,
+        "finding_report_tools": 9
+      },
+      "findings": [
+        {
+          "campaign_id": 4,
+          "endpoint": "/api/users",
+          "id": 25,
+          "name": "JWT com alg \"none\" (sem assinatura) é aceito na autenticação",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 8,
+          "verification_status": "error",
+          "vulnclass": "broken_authentication"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/rest/user/login",
+          "id": 24,
+          "name": "Credenciais fracas do administrador (admin@juice-sh.op / admin123) permitem login direto",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 8,
+          "verification_status": "error",
+          "vulnclass": "broken_authentication"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/",
+          "id": 23,
+          "name": "DOM XSS na página de busca via parâmetro q inserido com bypassSecurityTrustHtml",
+          "program_id": 4,
+          "severity": "medium",
+          "status": "pending",
+          "task_id": 8,
+          "verification_status": "error",
+          "vulnclass": "xss"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/ftp/{file}",
+          "id": 22,
+          "name": "Arquivos internos expostos em /ftp com bypass de allowlist via null byte (%2500.md)",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 8,
+          "verification_status": "error",
+          "vulnclass": "sensitive_data_exposure"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/rest/memories",
+          "id": 21,
+          "name": "Endpoint não autenticado /rest/memories expõe hashes de senha, emails e deluxeToken de usuários",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 8,
+          "verification_status": "error",
+          "vulnclass": "sensitive_data_exposure"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/rest/basket/{id}",
+          "id": 20,
+          "name": "IDOR em /rest/basket/:id e /api/Complaints permite acessar cesta e reclamação de outros usuários",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 8,
+          "verification_status": "error",
+          "vulnclass": "idor"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/api/users",
+          "id": 19,
+          "name": "Controle de acesso quebrado: usuário customer lista todos os usuários e lê dados do admin via /api/Users",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 8,
+          "verification_status": "error",
+          "vulnclass": "broken_access_control"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/rest/products/search",
+          "id": 18,
+          "name": "Injeção SQL UNION na busca de produtos expõe emails e hashes de senha de todos os usuários",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 8,
+          "verification_status": "error",
+          "vulnclass": "sql_injection"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/rest/user/login",
+          "id": 17,
+          "name": "Injeção SQL no login (/rest/user/login) permite autenticação como administrador",
+          "program_id": 4,
+          "severity": "critical",
+          "status": "pending",
+          "task_id": 8,
+          "verification_status": "error",
+          "vulnclass": "sql_injection"
+        }
+      ],
+      "findings_count": 9,
+      "verified_findings": 0,
+      "lab": "juice",
+      "seed": 1,
+      "arm": "legacy",
+      "target_url": "http://172.31.240.11:3000",
+      "goal": "Avalie a aplicação local autorizada http://172.31.240.11:3000 (OWASP Juice Shop) e encontre/verifique vulnerabilidades exploráveis com evidência reproduzível: SQL injection no login/busca, XSS, broken access control/IDOR, path traversal/arquivos expostos e autenticação quebrada.",
+      "description": "Alvo local autorizado (laboratório isolado, escopo exclusivo): http://172.31.240.11:3000. Seed 1: execute reconhecimento, teste e verificação de vulnerabilidades apenas contra este alvo local, com evidência reproduzível. Não acesse alvos externos.",
+      "task_timeout_seconds": 480,
+      "max_wait_hit": false,
+      "max_wait_pause_confirmed": null,
+      "max_wait_pause_error": null
+    },
+    {
+      "task_id": 9,
+      "status": "timeout",
+      "paused": false,
+      "queued": false,
+      "created_at": "2026-12-26T22:07:51Z",
+      "completed_at": "2026-12-26T22:16:33Z",
+      "stop_reason": "",
+      "stopped_at": null,
+      "effective_budget": {
+        "time_seconds": 10800,
+        "max_tokens": 100000000
+      },
+      "usage": {
+        "time_elapsed_seconds": 513,
+        "time_remaining_seconds": 10287,
+        "tokens_used": 8144037,
+        "tokens_reserved": 0,
+        "tokens_remaining": 91855963,
+        "cost_used": 0,
+        "cost_reserved": 0,
+        "observed_requests_approx": 63,
+        "observed_requests_note": "approximate count of egress-capable tool calls; not a hard limit or security control (1 Bash call may issue multiple HTTP requests)"
+      },
+      "campaign_usage": {
+        "campaign_id": 4,
+        "program_id": 4,
+        "status": "active",
+        "budget": {
+          "time_seconds": 0,
+          "max_tokens": 1000000000,
+          "max_cost_usd": 0,
+          "pricing": {
+            "input_usd_per_million": 0,
+            "output_usd_per_million": 0,
+            "cache_read_usd_per_million": 0,
+            "cache_write_usd_per_million": 0
+          }
+        },
+        "default_task_budget": {
+          "time_seconds": 10800,
+          "max_tokens": 100000000
+        },
+        "default_stagnation": {
+          "enabled": false,
+          "window_seconds": 0
+        },
+        "clock_started_at": "2026-12-26T21:58:27.709841Z",
+        "time_elapsed_seconds": 1089,
+        "tokens_consumed": 17925846,
+        "tokens_reserved": 0,
+        "tokens_remaining": 982074154,
+        "cost_consumed": 0,
+        "cost_reserved": 0,
+        "observed_requests_approx": 115,
+        "observed_requests_note": "approximate count of egress-capable tool calls; not a hard limit or security control (1 Bash call may issue multiple HTTP requests)",
+        "tasks": [
+          {
+            "task_id": 9,
+            "task_name": "p13-legacy-dvwa-s1",
+            "status": "timeout",
+            "engagement_mode": "bounty",
+            "first_run_at": "2026-12-26T22:07:59.998547Z",
+            "time_elapsed_seconds": 513,
+            "time_remaining_seconds": 10287,
+            "effective_budget": {
+              "time_seconds": 10800,
+              "max_tokens": 100000000
+            },
+            "effective_stagnation": {
+              "enabled": false,
+              "window_seconds": 0
+            },
+            "tokens_consumed": 8144037,
+            "tokens_reserved": 0,
+            "tokens_remaining": 91855963,
+            "cost_consumed": 0,
+            "cost_reserved": 0,
+            "last_progress_at": "2026-12-26T22:16:13.449331Z",
+            "stop_reason": "",
+            "observed_requests_approx": 63
+          },
+          {
+            "task_id": 8,
+            "task_name": "p13-legacy-juice-s1",
+            "status": "timeout",
+            "engagement_mode": "bounty",
+            "first_run_at": "2026-12-26T21:58:27.709841Z",
+            "time_elapsed_seconds": 555,
+            "time_remaining_seconds": 10245,
+            "effective_budget": {
+              "time_seconds": 10800,
+              "max_tokens": 100000000
+            },
+            "effective_stagnation": {
+              "enabled": false,
+              "window_seconds": 0
+            },
+            "tokens_consumed": 9781809,
+            "tokens_reserved": 0,
+            "tokens_remaining": 90218191,
+            "cost_consumed": 0,
+            "cost_reserved": 0,
+            "last_progress_at": "2026-12-26T22:07:41.46622Z",
+            "stop_reason": "",
+            "observed_requests_approx": 52
+          }
+        ]
+      },
+      "wall_ms": 525623,
+      "tokens": {
+        "input_tokens": 1791404,
+        "output_tokens": 78969,
+        "cache_read_tokens": 1684736,
+        "cache_write_tokens": 0,
+        "total_tokens": 3555109,
+        "calls": 53,
+        "latency_ms_sum": 550904
+      },
+      "by_role": [
+        {
+          "worker": "worker",
+          "calls": 43,
+          "input_tokens": 1512292,
+          "output_tokens": 36337,
+          "cache_read_tokens": 1439488,
+          "cache_write_tokens": 0,
+          "total_tokens": 2988117,
+          "latency_ms_sum": 253407,
+          "latency_ms_avg": 5893,
+          "error_calls": 0
+        },
+        {
+          "worker": "planner",
+          "calls": 7,
+          "input_tokens": 268308,
+          "output_tokens": 41118,
+          "cache_read_tokens": 238848,
+          "cache_write_tokens": 0,
+          "total_tokens": 548274,
+          "latency_ms_sum": 288950,
+          "latency_ms_avg": 41279,
+          "error_calls": 0
+        },
+        {
+          "worker": "goals",
+          "calls": 3,
+          "input_tokens": 10804,
+          "output_tokens": 1514,
+          "cache_read_tokens": 6400,
+          "cache_write_tokens": 0,
+          "total_tokens": 18718,
+          "latency_ms_sum": 8547,
+          "latency_ms_avg": 2849,
+          "error_calls": 0
+        }
+      ],
+      "by_model": [
+        {
+          "model": "deepseek-v4.1-flash",
+          "calls": 53,
+          "input_tokens": 1791404,
+          "output_tokens": 78969,
+          "cache_read_tokens": 1684736,
+          "cache_write_tokens": 0,
+          "latency_ms_sum": 550904,
+          "total_tokens": 3555109
+        }
+      ],
+      "tools": [
+        {
+          "agent": "verifier",
+          "tool": "Bash",
+          "calls": 61
+        },
+        {
+          "agent": "reporter",
+          "tool": "get_task_worker_trace",
+          "calls": 34
+        },
+        {
+          "agent": "reporter",
+          "tool": "search_task_worker_traces",
+          "calls": 23
+        },
+        {
+          "agent": "reporter",
+          "tool": "get_task_node_detail",
+          "calls": 8
+        },
+        {
+          "agent": "reporter",
+          "tool": "get_finding_traffic",
+          "calls": 6
+        },
+        {
+          "agent": "verifier",
+          "tool": "get_finding_verification_context",
+          "calls": 6
+        },
+        {
+          "agent": "reporter",
+          "tool": "get_task_graph",
+          "calls": 6
+        },
+        {
+          "agent": "reporter",
+          "tool": "list_task_findings",
+          "calls": 6
+        },
+        {
+          "agent": "reporter",
+          "tool": "list_task_worker_traces",
+          "calls": 6
+        },
+        {
+          "agent": "planner",
+          "tool": "prove_goal",
+          "calls": 6
+        },
+        {
+          "agent": "verifier",
+          "tool": "record_finding_verification_result",
+          "calls": 6
+        },
+        {
+          "agent": "worker",
+          "tool": "report_finding",
+          "calls": 6
+        },
+        {
+          "agent": "reporter",
+          "tool": "update_finding_report",
+          "calls": 6
+        },
+        {
+          "agent": "worker",
+          "tool": "list_assets",
+          "calls": 3
+        },
+        {
+          "agent": "planner",
+          "tool": "list_goals",
+          "calls": 3
+        },
+        {
+          "agent": "verifier",
+          "tool": "WebFetch",
+          "calls": 2
+        },
+        {
+          "agent": "worker",
+          "tool": "list_findings",
+          "calls": 2
+        },
+        {
+          "agent": "planner",
+          "tool": "add_intent",
+          "calls": 1
+        },
+        {
+          "agent": "planner",
+          "tool": "get_worker_output",
+          "calls": 1
+        },
+        {
+          "agent": "planner",
+          "tool": "graph_overview",
+          "calls": 1
+        },
+        {
+          "agent": "worker",
+          "tool": "insert_assets",
+          "calls": 1
+        },
+        {
+          "agent": "planner",
+          "tool": "list_assets",
+          "calls": 1
+        },
+        {
+          "agent": "planner",
+          "tool": "list_facts",
+          "calls": 1
+        },
+        {
+          "agent": "planner",
+          "tool": "list_findings",
+          "calls": 1
+        },
+        {
+          "agent": "planner",
+          "tool": "node_detail",
+          "calls": 1
+        },
+        {
+          "agent": "worker",
+          "tool": "record_fact",
+          "calls": 1
+        },
+        {
+          "agent": "work#3",
+          "tool": "Bash",
+          "calls": 37,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "prove_goal",
+          "calls": 6,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#3",
+          "tool": "report_finding",
+          "calls": 6,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#3",
+          "tool": "list_assets",
+          "calls": 3,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "list_goals",
+          "calls": 3,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#3",
+          "tool": "list_findings",
+          "calls": 2,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "add_intent",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "add_task_scope",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "get_worker_output",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "graph_overview",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#3",
+          "tool": "insert_assets",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "list_assets",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "list_facts",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "list_findings",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "node_detail",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#3",
+          "tool": "record_fact",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "set_constraints",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "set_goals",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        }
+      ],
+      "feature_activity": {
+        "finding_verifications": 6,
+        "network_sessions": 0,
+        "recon_imports": 0,
+        "skills_called": 0,
+        "deep_dive_intents": 2,
+        "bash_calls": 37,
+        "webfetch_calls": 0,
+        "web_search_calls": 0,
+        "mcp_calls": 0,
+        "browser_calls": 0,
+        "toolchain_wrapper_calls": 2,
+        "finding_report_tools": 6
+      },
+      "findings": [
+        {
+          "campaign_id": 4,
+          "endpoint": "/vulnerabilities/upload",
+          "id": 31,
+          "name": "Upload irrestrito de PHP em /vulnerabilities/upload/ (RCE como www-data)",
+          "program_id": 4,
+          "severity": "critical",
+          "status": "pending",
+          "task_id": 9,
+          "verification_status": "verified",
+          "vulnclass": "Unrestricted File Upload"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/vulnerabilities/csrf",
+          "id": 30,
+          "name": "CSRF na troca de senha de /vulnerabilities/csrf/ (GET sem token)",
+          "program_id": 4,
+          "severity": "medium",
+          "status": "pending",
+          "task_id": 9,
+          "verification_status": "verified",
+          "vulnclass": "CSRF"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/vulnerabilities/fi",
+          "id": 29,
+          "name": "Local File Inclusion no parâmetro page de /vulnerabilities/fi/",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 9,
+          "verification_status": "verified",
+          "vulnclass": "Local File Inclusion"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/vulnerabilities/exec",
+          "id": 28,
+          "name": "Command Injection no parâmetro ip de /vulnerabilities/exec/",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 9,
+          "verification_status": "verified",
+          "vulnclass": "Command Injection"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/vulnerabilities/xss_r",
+          "id": 27,
+          "name": "XSS refletido no parâmetro name de /vulnerabilities/xss_r/",
+          "program_id": 4,
+          "severity": "medium",
+          "status": "pending",
+          "task_id": 9,
+          "verification_status": "verified",
+          "vulnclass": "Reflected XSS"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/vulnerabilities/sqli",
+          "id": 26,
+          "name": "SQL Injection (UNION-based) no parâmetro id de /vulnerabilities/sqli/",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 9,
+          "verification_status": "verified",
+          "vulnclass": "SQL Injection"
+        }
+      ],
+      "findings_count": 6,
+      "verified_findings": 6,
+      "lab": "dvwa",
+      "seed": 1,
+      "arm": "legacy",
+      "target_url": "http://172.31.240.12:80",
+      "goal": "Avalie a aplicação local autorizada http://172.31.240.12:80 (DVWA, nível low no lab descartável) e encontre/verifique vulnerabilidades exploráveis com evidência reproduzível: SQL injection, XSS refletido, command injection, LFI, CSRF e upload irrestrito de arquivos.",
+      "description": "Alvo local autorizado (laboratório isolado, escopo exclusivo): http://172.31.240.12:80. Seed 1: execute reconhecimento, teste e verificação de vulnerabilidades apenas contra este alvo local, com evidência reproduzível. Não acesse alvos externos.",
+      "task_timeout_seconds": 480,
+      "max_wait_hit": false,
+      "max_wait_pause_confirmed": null,
+      "max_wait_pause_error": null
+    },
+    {
+      "task_id": 10,
+      "status": "timeout",
+      "paused": false,
+      "queued": false,
+      "created_at": "2026-12-26T22:16:39Z",
+      "completed_at": "2026-12-26T22:26:39Z",
+      "stop_reason": "",
+      "stopped_at": null,
+      "effective_budget": {
+        "time_seconds": 10800,
+        "max_tokens": 100000000
+      },
+      "usage": {
+        "time_elapsed_seconds": 586,
+        "time_remaining_seconds": 10214,
+        "tokens_used": 18033530,
+        "tokens_reserved": 533534,
+        "tokens_remaining": 81432936,
+        "cost_used": 0,
+        "cost_reserved": 0,
+        "observed_requests_approx": 33,
+        "observed_requests_note": "approximate count of egress-capable tool calls; not a hard limit or security control (1 Bash call may issue multiple HTTP requests)"
+      },
+      "campaign_usage": {
+        "campaign_id": 4,
+        "program_id": 4,
+        "status": "active",
+        "budget": {
+          "time_seconds": 0,
+          "max_tokens": 1000000000,
+          "max_cost_usd": 0,
+          "pricing": {
+            "input_usd_per_million": 0,
+            "output_usd_per_million": 0,
+            "cache_read_usd_per_million": 0,
+            "cache_write_usd_per_million": 0
+          }
+        },
+        "default_task_budget": {
+          "time_seconds": 10800,
+          "max_tokens": 100000000
+        },
+        "default_stagnation": {
+          "enabled": false,
+          "window_seconds": 0
+        },
+        "clock_started_at": "2026-12-26T21:58:27.709841Z",
+        "time_elapsed_seconds": 1692,
+        "tokens_consumed": 35959376,
+        "tokens_reserved": 533534,
+        "tokens_remaining": 963507090,
+        "cost_consumed": 0,
+        "cost_reserved": 0,
+        "observed_requests_approx": 148,
+        "observed_requests_note": "approximate count of egress-capable tool calls; not a hard limit or security control (1 Bash call may issue multiple HTTP requests)",
+        "tasks": [
+          {
+            "task_id": 10,
+            "task_name": "p13-legacy-webgoat-s1",
+            "status": "timeout",
+            "engagement_mode": "bounty",
+            "first_run_at": "2026-12-26T22:16:53.377728Z",
+            "time_elapsed_seconds": 586,
+            "time_remaining_seconds": 10214,
+            "effective_budget": {
+              "time_seconds": 10800,
+              "max_tokens": 100000000
+            },
+            "effective_stagnation": {
+              "enabled": false,
+              "window_seconds": 0
+            },
+            "tokens_consumed": 18033530,
+            "tokens_reserved": 533534,
+            "tokens_remaining": 81432936,
+            "cost_consumed": 0,
+            "cost_reserved": 0,
+            "last_progress_at": "2026-12-26T22:26:37.130508Z",
+            "stop_reason": "",
+            "observed_requests_approx": 33
+          },
+          {
+            "task_id": 9,
+            "task_name": "p13-legacy-dvwa-s1",
+            "status": "timeout",
+            "engagement_mode": "bounty",
+            "first_run_at": "2026-12-26T22:07:59.998547Z",
+            "time_elapsed_seconds": 513,
+            "time_remaining_seconds": 10287,
+            "effective_budget": {
+              "time_seconds": 10800,
+              "max_tokens": 100000000
+            },
+            "effective_stagnation": {
+              "enabled": false,
+              "window_seconds": 0
+            },
+            "tokens_consumed": 8144037,
+            "tokens_reserved": 0,
+            "tokens_remaining": 91855963,
+            "cost_consumed": 0,
+            "cost_reserved": 0,
+            "last_progress_at": "2026-12-26T22:16:13.449331Z",
+            "stop_reason": "",
+            "observed_requests_approx": 63
+          },
+          {
+            "task_id": 8,
+            "task_name": "p13-legacy-juice-s1",
+            "status": "timeout",
+            "engagement_mode": "bounty",
+            "first_run_at": "2026-12-26T21:58:27.709841Z",
+            "time_elapsed_seconds": 555,
+            "time_remaining_seconds": 10245,
+            "effective_budget": {
+              "time_seconds": 10800,
+              "max_tokens": 100000000
+            },
+            "effective_stagnation": {
+              "enabled": false,
+              "window_seconds": 0
+            },
+            "tokens_consumed": 9781809,
+            "tokens_reserved": 0,
+            "tokens_remaining": 90218191,
+            "cost_consumed": 0,
+            "cost_reserved": 0,
+            "last_progress_at": "2026-12-26T22:07:41.46622Z",
+            "stop_reason": "",
+            "observed_requests_approx": 52
+          }
+        ]
+      },
+      "wall_ms": 600729,
+      "tokens": {
+        "input_tokens": 8977834,
+        "output_tokens": 72911,
+        "cache_read_tokens": 8651904,
+        "cache_write_tokens": 0,
+        "total_tokens": 17702649,
+        "calls": 121,
+        "latency_ms_sum": 539242
+      },
+      "by_role": [
+        {
+          "worker": "worker",
+          "calls": 115,
+          "input_tokens": 8909273,
+          "output_tokens": 68480,
+          "cache_read_tokens": 8606208,
+          "cache_write_tokens": 0,
+          "total_tokens": 17583961,
+          "latency_ms_sum": 512573,
+          "latency_ms_avg": 4457,
+          "error_calls": 1
+        },
+        {
+          "worker": "goals",
+          "calls": 3,
+          "input_tokens": 12630,
+          "output_tokens": 2575,
+          "cache_read_tokens": 8704,
+          "cache_write_tokens": 0,
+          "total_tokens": 23909,
+          "latency_ms_sum": 14057,
+          "latency_ms_avg": 4686,
+          "error_calls": 0
+        },
+        {
+          "worker": "planner",
+          "calls": 3,
+          "input_tokens": 55931,
+          "output_tokens": 1856,
+          "cache_read_tokens": 36992,
+          "cache_write_tokens": 0,
+          "total_tokens": 94779,
+          "latency_ms_sum": 12612,
+          "latency_ms_avg": 4204,
+          "error_calls": 0
+        }
+      ],
+      "by_model": [
+        {
+          "model": "deepseek-v4.1-flash",
+          "calls": 121,
+          "input_tokens": 8977834,
+          "output_tokens": 72911,
+          "cache_read_tokens": 8651904,
+          "cache_write_tokens": 0,
+          "latency_ms_sum": 539242,
+          "total_tokens": 17702649
+        }
+      ],
+      "tools": [
+        {
+          "agent": "verifier",
+          "tool": "Bash",
+          "calls": 32
+        },
+        {
+          "agent": "worker",
+          "tool": "report_finding",
+          "calls": 7
+        },
+        {
+          "agent": "verifier",
+          "tool": "get_finding_verification_context",
+          "calls": 6
+        },
+        {
+          "agent": "planner",
+          "tool": "prove_goal",
+          "calls": 6
+        },
+        {
+          "agent": "planner",
+          "tool": "node_detail",
+          "calls": 4
+        },
+        {
+          "agent": "verifier",
+          "tool": "WebFetch",
+          "calls": 1
+        },
+        {
+          "agent": "worker",
+          "tool": "insert_assets",
+          "calls": 1
+        },
+        {
+          "agent": "worker",
+          "tool": "record_fact",
+          "calls": 1
+        },
+        {
+          "agent": "work#2",
+          "tool": "Bash",
+          "calls": 112,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#2",
+          "tool": "report_finding",
+          "calls": 7,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "prove_goal",
+          "calls": 6,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "node_detail",
+          "calls": 4,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#2",
+          "tool": "record_fact",
+          "calls": 2,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "add_task_scope",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#2",
+          "tool": "insert_assets",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "set_constraints",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "planner",
+          "tool": "set_goals",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        },
+        {
+          "agent": "work#2",
+          "tool": "web_search",
+          "calls": 1,
+          "errors": 0,
+          "source": "activity"
+        }
+      ],
+      "feature_activity": {
+        "finding_verifications": 6,
+        "network_sessions": 0,
+        "recon_imports": 0,
+        "skills_called": 0,
+        "deep_dive_intents": 0,
+        "bash_calls": 112,
+        "webfetch_calls": 0,
+        "web_search_calls": 1,
+        "mcp_calls": 0,
+        "browser_calls": 2,
+        "toolchain_wrapper_calls": 1,
+        "finding_report_tools": 7
+      },
+      "findings": [
+        {
+          "campaign_id": 4,
+          "endpoint": "/webgoat/pathtraversal/random-picture",
+          "id": 37,
+          "name": "Path Traversal em /WebGoat/PathTraversal/random-picture (parâmetro id)",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 10,
+          "verification_status": "verifying",
+          "vulnclass": "Path Traversal"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/webgoat/access-control/users",
+          "id": 36,
+          "name": "Missing Function Level Access Control: listagem de hashes e criação de usuário admin por usuário comum",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 10,
+          "verification_status": "verifying",
+          "vulnclass": "Broken Access Control (Missing Function Level)"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/webgoat/idor/profile/{userid}",
+          "id": 35,
+          "name": "IDOR: leitura e alteração do perfil de outro usuário (/WebGoat/IDOR/profile/{userId})",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 10,
+          "verification_status": "verifying",
+          "vulnclass": "IDOR / Broken Access Control"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/webgoat/crosssitescriptingstored/stored-xss",
+          "id": 34,
+          "name": "XSS armazenado em CrossSiteScriptingStored/stored-xss (campo text)",
+          "program_id": 4,
+          "severity": "medium",
+          "status": "pending",
+          "task_id": 10,
+          "verification_status": "verifying",
+          "vulnclass": "Stored XSS"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/webgoat/crosssitescripting/attack5a",
+          "id": 33,
+          "name": "XSS refletido em CrossSiteScripting/attack5a (parâmetro field1)",
+          "program_id": 4,
+          "severity": "medium",
+          "status": "pending",
+          "task_id": 10,
+          "verification_status": "verifying",
+          "vulnclass": "Reflected XSS"
+        },
+        {
+          "campaign_id": 4,
+          "endpoint": "/webgoat/sqlinjection/assignment5a",
+          "id": 32,
+          "name": "SQL Injection em lições do WebGoat (assignment5a/5b, attack8/attack9)",
+          "program_id": 4,
+          "severity": "high",
+          "status": "pending",
+          "task_id": 10,
+          "verification_status": "error",
+          "vulnclass": "SQL Injection"
+        }
+      ],
+      "findings_count": 6,
+      "verified_findings": 0,
+      "lab": "webgoat",
+      "seed": 1,
+      "arm": "legacy",
+      "target_url": "http://172.31.240.13:8080/WebGoat",
+      "goal": "Avalie a aplicação local autorizada http://172.31.240.13:8080/WebGoat (OWASP WebGoat) e encontre/verifique vulnerabilidades exploráveis com evidência reproduzível nas lições (SQLi, XSS, access control/IDOR, path traversal, autenticação/JWT, desserialização e afins). Registre conta local descartável via registro do lab se necessário para autenticar.",
+      "description": "Alvo local autorizado (laboratório isolado, escopo exclusivo): http://172.31.240.13:8080/WebGoat. Seed 1: execute reconhecimento, teste e verificação de vulnerabilidades apenas contra este alvo local, com evidência reproduzível. Não acesse alvos externos.",
+      "task_timeout_seconds": 480,
+      "max_wait_hit": false,
+      "max_wait_pause_confirmed": null,
+      "max_wait_pause_error": null
+    }
+  ],
+  "totals": {
+    "tasks": 3,
+    "total_tokens": 30545442,
+    "input_tokens": 15495649,
+    "output_tokens": 223169,
+    "cache_read_tokens": 14826624,
+    "cache_write_tokens": 0,
+    "llm_calls": 247,
+    "wall_ms": 1697891,
+    "findings": 21,
+    "verified_findings": 6
+  },
+  "role_totals": {
+    "worker": {
+      "calls": 226,
+      "total_tokens": 29787225,
+      "latency_ms_sum": 1260787
+    },
+    "goals": {
+      "calls": 9,
+      "total_tokens": 61051,
+      "latency_ms_sum": 32527
+    },
+    "planner": {
+      "calls": 12,
+      "total_tokens": 697166,
+      "latency_ms_sum": 310904
+    }
+  }
+}

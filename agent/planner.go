@@ -440,11 +440,9 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	}
 	system, boundary := deferredSystem(sysBody, def)
 	// 有任务 deadline 时把 MaxDuration 夹逼到剩余;否则遵循 agent run_seconds
-	// (0=不限)。让在跑的规划轮在到点/超时时进收尾。
-	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, 0)
-	if p.runTimeout > 0 && (maxDur <= 0 || p.runTimeout < maxDur) {
-		maxDur = p.runTimeout
-	}
+	// (0=不限)。用 clampMaxDuration 计算 clamped：仅当 deadline 真正 binds 时用
+	// task-timeout 收尾词，run_seconds 先到则用 per-run 收尾词。
+	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, p.runTimeout)
 	settle := wrapupSettlement("planner", nil)
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask("planner", nil, clamped)
