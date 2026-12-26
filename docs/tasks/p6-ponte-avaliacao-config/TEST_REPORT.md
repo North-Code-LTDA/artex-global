@@ -44,4 +44,24 @@
   ./cmd/artexctl` todos ok.
 - Frontend: `tsc` OK; `biome check` 0 erros; `vitest` 32/32; `check:i18n` 3577 chaves/6
   locales; `build:static` 32 rotas; `check-web-cjk` 0 Han.
-- QA independente e reviewer: (preencher após veredito).
+## Rodada de correção pós-QA/reviewer (`44d9643`)
+- QA inicial `c7e0c46`: **PASS** (sem bloqueadores; baixos: config export overwrite sem
+  force/não atômico, TTL overflow teórico admin).
+- Reviewer inicial `c7e0c46`: **REQUEST_CHANGES**: ALTO bypass de escopo em
+  `GET /api/exploration/findings/export` (token `read`); MÉDIO PAT via query/cookie;
+  MÉDIO CLI `config export --file`; MÉDIO quotas/limites de skills; BAIXO payout incluir
+  não aceitos; BAIXO docs/i18n.
+- Correções `44d9643`: export legado exige `evidence:read`; PAT só Bearer header; CLI
+  `writeFileAtomic` + `--force`; quotas globais de skills (100/16 MiB) + skip de
+  big/binary/symlink no export; payout só accepted/paid; TTL validado em segundos; teste
+  vitest de placeholders/ICU/tags. Testes novos/atualizados em `server/p6_test.go`,
+  `cmd/artexctl/main_test.go`, `web/src/i18n/pt-br.test.ts`.
+- QA delta do commit `44d9643`: **PASS**.
+- Re-revisão `44d9643`: **REQUEST_CHANGES** em um achado médio introduzido pela quota:
+  o pré-cálculo de `replacedSkills/Bytes` fazia `Lstat`/`WalkDir` em
+  `filepath.Join(skillDir, sk.Name)` antes de validar `sk.Name` (nome como `../../etc`
+  podia percorrer caminho fora de `skillDir` com token `config:write`). Corrigido no
+  commit seguinte: validação de `validSkillName`/duplicidade + verificação
+  `filepath.Rel` de contenção antes de qualquer `Lstat`/uso; quota só é checada quando o
+  bundle contém skills; teste com `../../etc`, `/etc`, `..`, `a/b` → 400. QA/re-revisão
+  final e suíte completa no commit final: (preencher após deploy).

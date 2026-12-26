@@ -367,13 +367,6 @@ func (s *Server) importConfigAsCode(w http.ResponseWriter, r *http.Request) {
 	}
 	existingSkills, existingBytes := skillDirUsage(s.skillDir)
 	replacedSkills, replacedBytes := 0, 0
-	for _, sk := range b.Skills {
-		live := filepath.Join(s.skillDir, sk.Name)
-		if st, err := os.Lstat(live); err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 {
-			replacedSkills++
-			replacedBytes += skillDirEntryUsage(live)
-		}
-	}
 	newSkillBytes := 0
 	for _, sk := range b.Skills {
 		if !validSkillName(sk.Name) || seenSkill[sk.Name] || len(sk.Files) == 0 || len(sk.Files) > configMaxSkillFiles {
@@ -382,6 +375,17 @@ func (s *Server) importConfigAsCode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		seenSkill[sk.Name] = true
+		live := filepath.Join(s.skillDir, sk.Name)
+		relLive, relErr := filepath.Rel(s.skillDir, live)
+		if relErr != nil || relLive == ".." || strings.HasPrefix(relLive, ".."+string(os.PathSeparator)) || filepath.IsAbs(relLive) {
+			cleanupStaged()
+			writeErr(w, 400, "invalid skill entry")
+			return
+		}
+		if st, err := os.Lstat(live); err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 {
+			replacedSkills++
+			replacedBytes += skillDirEntryUsage(live)
+		}
 		if _, ok := sk.Files["SKILL.md"]; !ok {
 			cleanupStaged()
 			writeErr(w, 400, "skill "+sk.Name+" must contain SKILL.md")
@@ -451,12 +455,14 @@ func (s *Server) importConfigAsCode(w http.ResponseWriter, r *http.Request) {
 		}
 		staged = append(staged, stagedSkill{name: sk.Name, root: tmpRoot, dir: dir})
 	}
-	finalSkills := existingSkills - replacedSkills + len(b.Skills)
-	finalBytes := existingBytes - replacedBytes + newSkillBytes
-	if finalSkills > configMaxSkillDirSkills || finalBytes > configMaxSkillDirBytes {
-		cleanupStaged()
-		writeErr(w, 400, "skills directory quota exceeded")
-		return
+	if len(b.Skills) > 0 {
+		finalSkills := existingSkills - replacedSkills + len(b.Skills)
+		finalBytes := existingBytes - replacedBytes + newSkillBytes
+		if finalSkills > configMaxSkillDirSkills || finalBytes > configMaxSkillDirBytes {
+			cleanupStaged()
+			writeErr(w, 400, "skills directory quota exceeded")
+			return
+		}
 	}
 	// Apply DB changes.
 	appliedPrompts := 0

@@ -13,9 +13,12 @@ Status: implementado e com suítes completas verdes; aguardando QA independente/
     revoga (idempotente); `GET /api/api-tokens/{id}/audit` lista eventos (`create`, `use`,
     `denied`, `mcp_denied`, `revoke`). `AuthenticateAPIToken` atualiza `last_used_at`
     atomicamente só para token não revogado e não expirado.
-  - `requireAuth` aceita JWT admin ou token de API; requisições com token passam por mapa
-    default-deny `apiTokenScopeForRequest` (403 sem escopo; endpoints admin/settings/
-    api-tokens nunca expostos a token de API). `handleAPITokenAuth` registra auditoria.
+  - `requireAuth` aceita JWT admin ou token de API; PAT (`artex_pat_`) é aceito **somente**
+    no header `Authorization: Bearer` (nunca query/cookie); requisições com token passam
+    por mapa default-deny `apiTokenScopeForRequest` (403 sem escopo; endpoints admin/
+    settings/api-tokens nunca expostos a token de API; o export legado de findings/
+    evidências `GET /api/exploration/findings/export` exige `evidence:read`). TTL validado
+    em segundos antes da multiplicação; `handleAPITokenAuth` registra auditoria.
 - **API/MCP/CLI:**
   - Novas rotas de leitura `GET /api/campaigns/{id}/findings`, `/api/campaigns/{id}/tasks`
     e `/api/programs/{id}/findings`.
@@ -31,19 +34,23 @@ Status: implementado e com suítes completas verdes; aguardando QA independente/
     Downloads/exportações gravam de forma atômica (0600, limite 64 MiB) sob
     `$ARTEX_BOUNTY_ROOT/<programa>/<campanha>/` (default `/srv/work/bugbounty`), validando
     slugs, rejeitando `..`/symlinks em qualquer componente e recusando overwrite sem
-    `--force`.
+    `--force`. `config export --file` também é atômico (temp 0600+fsync+link/rename),
+    recusa existente sem `--force` e recusa symlink mesmo com `--force`.
 - **Config-as-code:** `GET /api/config/export` (JSON determinístico, sem timestamp)
   contendo `schema_version=1`, prompts ativos por agente/modo, templates de relatório
   customizados e skills (arquivos texto regulares; nunca symlinks/segredos/settings/dados
   de campanha). `POST /api/config/import` com decoder estrito, limites e validações
   (agente/modo/template/placeholders; skill name/`SKILL.md`/rotas relativas/tamanho/UTF-8/
   loader norma), aplica prompts via `SavePromptForMode` (pula idênticos), templates e troca
-  atômica de skills com staging dentro de `skillDir` + rename e rollback.
+  atômica de skills com staging dentro de `skillDir` + rename e rollback. Quotas:
+  bundle até 100 skills/4 MiB e `skillDir` global até 100 skills/16 MiB (validado antes
+  de aplicar); export ignora arquivos >256 KiB/não-UTF8/symlink com log e exige `SKILL.md`.
 - **Avaliação local:** suítes `juice-shop` e `dvwa` (casos/keywords/endpoint), execução
   `POST /api/eval/runs` exige `authorize_local=true`, campanha existente e alvo opcional
   apenas loopback http(s) sem credenciais; calcula/persiste em `eval_runs`: casos cobertos/
   perdidos, findings total/cobertos, falsos positivos, verificados, precision/recall/F1 e
-  feedback de submissões (total, com feedback, aceitos/pagos, payout, taxa de aceite).
+  feedback de submissões (total, com feedback, aceitos/pagos, payout apenas de
+  accepted/paid, taxa de aceite).
   `GET /api/eval/suites`, `/api/eval/runs?campaign_id=`, `/api/eval/runs/{id}`. Harness
   offline: não envia tráfego ao alvo; `target_url` é metadado validado.
 - **pt-BR e UI:** tradução pt-BR completa de `taskDetail`, `agentEditor`, `llmPage`,
@@ -64,9 +71,10 @@ Status: implementado e com suítes completas verdes; aguardando QA independente/
   `./config ./report ./notify ./traffic ./egress ./guard ./intercept ./sandbox
   ./cmd/artexctl` todos **ok**.
 - `go test ./server -run '^TestP6'` PASS e `go test ./cmd/artexctl` PASS.
-- Frontend: `npx tsc --noEmit` OK; `npm run check` 0 erros (142 warnings/733 infos
+- Frontend: `npx tsc --noEmit` OK; `npm run check` 0 erros (warnings/infos
   pré-existentes); `npm run check:i18n` 3577 chaves em 6 locales OK; `vitest` 9 arquivos/
-  32 testes PASS; `npm run build:static` 32 rotas OK; `check-web-cjk.py` 0 Han.
+  33 testes PASS (inclui paridade de placeholders/ICU/tags nos 5 namespaces + p6Bridge);
+  `npm run build:static` 32 rotas OK; `check-web-cjk.py` 0 Han.
 
 ## Limitações / residuais
 - Tokens de API têm escopos funcionais globais (sem vínculo por programa/campanha);

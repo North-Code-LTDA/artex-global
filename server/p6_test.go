@@ -339,6 +339,25 @@ func TestP6ConfigAsCodeExportImportAndSafety(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(fx.s.skillDir, "..", "escape.txt")); !os.IsNotExist(err) {
 		t.Fatalf("traversal file created: %v", err)
 	}
+	// Invalid skill names (traversal/absolute/..) must be rejected before any
+	// Lstat/WalkDir of the live path.
+	for _, badName := range []string{"../../etc", "/etc", "..", "a/b"} {
+		badNameBundle := map[string]any{
+			"schema_version": 1, "prompts": []any{}, "report_templates": map[string]any{},
+			"skills": []any{map[string]any{"name": badName, "files": map[string]any{
+				"SKILL.md": "---\nname: x\ndescription: x\n---\n# x\n",
+			}}},
+		}
+		rawBadName, _ := json.Marshal(badNameBundle)
+		req = httptest.NewRequest("POST", "/api/config/import", bytes.NewReader(rawBadName))
+		req.Header.Set("Authorization", "Bearer "+fx.token)
+		req.Header.Set("Content-Type", "application/json")
+		rec = httptest.NewRecorder()
+		fx.s.Handler().ServeHTTP(rec, req)
+		if rec.Code != 400 {
+			t.Fatalf("bad skill name %q status=%d body=%s", badName, rec.Code, rec.Body.String())
+		}
+	}
 	bad2 := map[string]any{"schema_version": 2, "prompts": []any{}, "report_templates": map[string]any{}, "skills": []any{}}
 	raw, _ = json.Marshal(bad2)
 	req = httptest.NewRequest("POST", "/api/config/import", bytes.NewReader(raw))
