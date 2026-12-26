@@ -17,7 +17,7 @@ import (
 // table per message.
 func TestOutputLanguageCacheFollowsSettings(t *testing.T) {
 	t.Setenv("ARTEX_LANG", "")
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -34,7 +34,7 @@ func TestOutputLanguageCacheFollowsSettings(t *testing.T) {
 	}()
 	_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1`, settingOutputLanguage)
 
-	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
+	s := New(context.Background(), m, testTempDir(t), testTempDir(t), testTempDir(t))
 	hash, herr := s.readPassHash()
 	if herr != nil {
 		t.Fatal(herr)

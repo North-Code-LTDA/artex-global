@@ -15,7 +15,7 @@ import (
 )
 
 func TestCampaignAPICRUDValidationConflictsAndUsage(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -30,7 +30,7 @@ func TestCampaignAPICRUDValidationConflictsAndUsage(t *testing.T) {
 		}
 	}()
 
-	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
+	s := New(context.Background(), m, testTempDir(t), testTempDir(t), testTempDir(t))
 	if err := s.setCampaignEnabled(true); err != nil {
 		t.Fatalf("enable campaign flag: %v", err)
 	}
@@ -295,15 +295,44 @@ func TestCampaignAPICRUDValidationConflictsAndUsage(t *testing.T) {
 	polIDs = append(polIDs, polB1.ID)
 
 	// --- 4. Campaigns CRUD, budget validation, conflicts, usage ---
-	// Campaign without hard cap -> 400.
-	if r := doJSON(http.MethodPost, "/api/campaigns", map[string]any{
+	// Campaign with empty/omitted budget -> 201 (P13 budgets are optional; all-zero = unlimited).
+	r = doJSON(http.MethodPost, "/api/campaigns", map[string]any{
 		"program_id": progA.ID,
 		"policy_id":  polA1.ID,
 		"name":       "NoCap",
+		"status":     "archived",
 		"budget":     map[string]any{},
-	}); r.Code != http.StatusBadRequest {
-		t.Fatalf("campaign without hard cap status=%d, want 400", r.Code)
+	})
+	if r.Code != http.StatusCreated {
+		t.Fatalf("campaign with empty budget status=%d body=%s, want 201", r.Code, r.Body.String())
 	}
+	var campNoCap db.Campaign
+	if err := json.Unmarshal(r.Body.Bytes(), &campNoCap); err != nil {
+		t.Fatal(err)
+	}
+	campIDs = append(campIDs, campNoCap.ID)
+	r = doJSON(http.MethodPost, "/api/campaigns", map[string]any{
+		"program_id": progA.ID,
+		"policy_id":  polA1.ID,
+		"name":       "NoBudgetField",
+		"status":     "archived",
+	})
+	if r.Code != http.StatusCreated {
+		t.Fatalf("campaign without budget field status=%d body=%s, want 201", r.Code, r.Body.String())
+	}
+	var campNoBudget db.Campaign
+	if err := json.Unmarshal(r.Body.Bytes(), &campNoBudget); err != nil {
+		t.Fatal(err)
+	}
+	campIDs = append(campIDs, campNoBudget.ID)
+	// Remove the no-budget campaigns now so the later policy/program delete
+	// assertions only see Campaign A.
+	for _, id := range []int64{campNoCap.ID, campNoBudget.ID} {
+		if err := m.pg.DeleteCampaign(id); err != nil {
+			t.Fatalf("cleanup no-budget campaign %d: %v", id, err)
+		}
+	}
+	campIDs = campIDs[:len(campIDs)-2]
 	// Campaign with max_requests -> 400.
 	if r := doJSON(http.MethodPost, "/api/campaigns", map[string]any{
 		"program_id": progA.ID,

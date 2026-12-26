@@ -169,7 +169,7 @@ func TestP8PentestRedteamRoEPolicyToolchainEnvAndEndToEnd(t *testing.T) {
 	}
 
 	// Fake httpx binary (never hits network; exercises authorize/exec plumbing).
-	binDir := t.TempDir()
+	binDir := testTempDir(t)
 	writeFakeTool(t, binDir, "httpx", `echo "args:$@"; echo "proxy:${HTTP_PROXY:-none}"; echo '{"url":"https://observed.example/x","status_code":200}'`)
 	oldBin := toolchainBinDir
 	toolchainBinDir = binDir
@@ -380,7 +380,7 @@ func TestP8SandboxGrantTTLWithLongTimeoutProfile(t *testing.T) {
 	t.Cleanup(restore)
 	_ = f.pg.SetSetting(settingCapabilityProfiles, `{"bounty":{"limits":{"sandbox_max_timeout_sec":7200}}}`)
 	f.s.applyCapabilityHooks()
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	grants := filepath.Join(dir, "grants")
 	if err := os.MkdirAll(grants, 0o700); err != nil {
 		t.Fatal(err)

@@ -9,7 +9,7 @@ import (
 )
 
 func TestP11ToolTokenLedgerPersistsIssuedAndRevokedAcrossRestart(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	mk := func() *Server {
 		s := &Server{m: &Manager{dir: dir}}
 		s.initToolTokenBroker()
@@ -66,7 +66,7 @@ func TestP11ToolTokenLedgerPersistsIssuedAndRevokedAcrossRestart(t *testing.T) {
 }
 
 func TestP11ToolTokenLedgerCorruptFailsClosed(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	ledger := filepath.Join(dir, "runtime", "token-broker", "tool-tokens.json")
 	if err := os.MkdirAll(filepath.Dir(ledger), 0o700); err != nil {
 		t.Fatal(err)
@@ -90,7 +90,7 @@ func TestP11ToolTokenLedgerCorruptFailsClosed(t *testing.T) {
 }
 
 func TestP11ToolTokenLedgerDegradedOnPersistFailureAndRestart(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	s := &Server{m: &Manager{dir: dir}}
 	s.initToolTokenBroker()
 	ledger := s.toolTokenLedgerPath()

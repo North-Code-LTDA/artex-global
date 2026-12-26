@@ -26,8 +26,6 @@ import (
 
 const (
 	verificationDispatcherInterval = 2 * time.Second
-	verifierMaxTurns               = 8
-	verifierMaxDuration            = 5 * time.Minute
 )
 
 var verifierAllowedTools = []string{
@@ -119,6 +117,29 @@ func (s *Server) findingVerificationTools() []actool.CoreTool {
 	}
 }
 
+// migrateVerifierZeroLimits runs once to lift the legacy seeded verifier caps
+// (8 turns / 300s) for existing installs; operator-edited values are preserved.
+func (s *Server) migrateVerifierZeroLimits(tx *sql.Tx) error {
+	const flag = "p13_verifier_zero_limit_v1"
+	var done string
+	err := tx.QueryRow(`SELECT value FROM settings WHERE key=$1`, flag).Scan(&done)
+	if err == nil && done == "true" {
+		return nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE agents SET max_turns=0, run_seconds=0
+WHERE key=$1 AND max_turns=8 AND run_seconds=300`, db.FindingVerifierAgentKey); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES ($1,'true')
+ON CONFLICT(key) DO UPDATE SET value='true'`, flag); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (s *Server) seedFindingVerifier() error {
 	for _, t := range s.findingVerificationTools() {
 		schema, _ := json.Marshal(t.InputSchema())
@@ -142,11 +163,17 @@ func (s *Server) seedFindingVerifier() error {
 		return err
 	}
 	if done == "true" {
-		return nil
+		// P13 zero-limit migration: remove the old hardcoded verifier 8 turns /
+		// 300s clamp (now the agent's own max_turns/run_seconds config applies,
+		// 0 = unlimited, bounded by campaign/task budget when configured).
+		if err := s.migrateVerifierZeroLimits(tx); err != nil {
+			return err
+		}
+		return tx.Commit()
 	}
 	var id int64
 	err = tx.QueryRow(`INSERT INTO agents(key,name,description,role,builtin,enabled,max_turns,run_seconds,web_search,interactive_shell)
-VALUES ($1,'独立漏洞验证','独立上下文验证候选漏洞：复现 PoC、检查范围/证据/影响/严重度/重复/PII，只记录验证结论。','assistant',false,true,8,300,false,false)
+VALUES ($1,'独立漏洞验证','独立上下文验证候选漏洞：复现 PoC、检查范围/证据/影响/严重度/重复/PII，只记录验证结论。','assistant',false,true,0,0,false,false)
 ON CONFLICT (key) DO NOTHING RETURNING id`, db.FindingVerifierAgentKey).Scan(&id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err

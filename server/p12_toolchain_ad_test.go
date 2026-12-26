@@ -275,7 +275,7 @@ func TestP12NmapAndBloodhoundExecJSONRedactionArtifacts(t *testing.T) {
 	f.s.applyCapabilityHooks()
 
 	oldBin := toolchainBinDir
-	toolchainBinDir = t.TempDir()
+	toolchainBinDir = testTempDir(t)
 	t.Cleanup(func() { toolchainBinDir = oldBin })
 	nmapScript := `#!/bin/sh
 cat <<'XML'
@@ -378,7 +378,7 @@ exit 0
 	if err := os.RemoveAll(filepath.Join(taskDir, "artifacts")); err != nil {
 		t.Fatal(err)
 	}
-	victim := filepath.Join(t.TempDir(), "victim")
+	victim := filepath.Join(testTempDir(t), "victim")
 	if err := os.MkdirAll(victim, 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -62,7 +62,7 @@ func installTestSandboxStub(t *testing.T, s *Server) {
 		proxyURL := "http://task:" + tok + "@" + s.egressProxy.Addr()
 		env := []string{
 			"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-			"HOME=" + t.TempDir(),
+			"HOME=" + testTempDir(t),
 			"HTTP_PROXY=" + proxyURL, "HTTPS_PROXY=" + proxyURL, "ALL_PROXY=" + proxyURL,
 			"http_proxy=" + proxyURL, "https_proxy=" + proxyURL, "all_proxy=" + proxyURL,
 			"NO_PROXY=", "no_proxy=",

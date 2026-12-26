@@ -149,6 +149,9 @@ func apiTokenScopeForRequest(method, path string) (string, bool) {
 		if len(segs) == 2 && (segs[1] == "programs" || segs[1] == "campaigns" || segs[1] == "tasks") {
 			return "read", true
 		}
+		if len(segs) == 3 && segs[1] == "budget" && segs[2] == "estimates" {
+			return "read", true
+		}
 		if len(segs) == 3 && (segs[1] == "programs" || segs[1] == "campaigns" || segs[1] == "tasks" || segs[1] == "policies") {
 			return "read", true
 		}

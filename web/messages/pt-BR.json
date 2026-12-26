@@ -4182,7 +4182,7 @@
     "unnamed": "Sem nome",
     "companyId": "Empresa",
     "exclusionsCount": "{count} exclusões",
-    "budgetSummary": "tempo {time}s · tokens {tokens} · custo ${cost}",
+    "budgetSummary": "tempo {time} · tokens {tokens} · custo {cost}",
     "usageSummary": "tokens usados {tokensUsed} / reservados {tokensReserved}",
     "budgetRequired": "Pelo menos um orçamento rígido da campanha deve ser maior que zero (tempo, tokens ou custo).",
     "memoryButton": "Memória",
@@ -4250,7 +4250,12 @@
       "updateFailed": "Falha ao atualizar: {error}",
       "auditTitle": "Trilha de auditoria",
       "auditEmpty": "Nenhum registro de auditoria ainda."
-    }
+    },
+    "budgetOptionalHint": "Orçamentos são opcionais e configuráveis. Deixe vazio ou 0 para ilimitado; limites rígidos só valem quando você define valores positivos.",
+    "unlimited": "ilimitado",
+    "applyCalibrationPreset": "Aplicar preset de calibração P13",
+    "calibrationPresetApplied": "Preset de calibração P13 aplicado (1B tokens totais, 100M tokens / 3h por tarefa; sem teto USD).",
+    "calibrationPresetUnavailable": "Estimativas de orçamento indisponíveis."
   },
   "reconPage": {
     "title": "Ingestão de reconhecimento",
@@ -4622,6 +4627,23 @@
       "api_token_max_ttl_sec": "TTL máximo do token de API (s)",
       "network_session_max_active": "Máximo de sessões de rede ativas por task",
       "network_session_max_ttl_sec": "TTL máximo de sessão de rede (s)"
+    },
+    "budgetEstimates": {
+      "title": "Estimativas dinâmicas de orçamento (P13)",
+      "hint": "Apenas orientação. Orçamentos continuam opcionais; tetos só são aplicados quando o operador configura valores positivos.",
+      "tokensPerTask": "Tokens estimados/tarefa",
+      "callsPerTask": "Chamadas estimadas/tarefa",
+      "campaignTokens": "Tokens sugeridos da campanha",
+      "taskTokens": "Tokens sugeridos da tarefa",
+      "taskTime": "Tempo sugerido da tarefa (s)",
+      "defaultPolicy": "Padrão",
+      "unlimited": "ilimitado",
+      "byRole": "Por papel",
+      "calibrationTitle": "Guarda de calibração P13 (preset explícito)",
+      "calibrationSummary": "{total} tokens totais · {task} tokens / {time}s por tarefa · deep-dive {deepTokens} tokens / {deepTime}s · sem teto USD",
+      "telemetry": "Telemetria: {calls} chamadas / {tasks} tarefas · média {avg} tokens/chamada",
+      "formula": "Fórmula",
+      "policy": "Política"
     }
   },
   "vault": {

@@ -47,7 +47,7 @@ func wsErrBody(t *testing.T, rec *httptest.ResponseRecorder) string {
 // temp-dir Manager is enough — no DB. This proves the Korean constants actually land
 // in the HTTP response body, not just that the constants are Korean.
 func TestWorkspaceHandlerResponsesLocalized(t *testing.T) {
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
 		t.Fatal(err)
 	}

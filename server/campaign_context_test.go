@@ -13,7 +13,7 @@ import (
 )
 
 func TestServerCampaignContextProviderDBSnapshotCompanyAndIsolation(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -292,7 +292,7 @@ UPDATE task_campaign_state
 	srvCtx, srvCancel := context.WithCancel(context.Background())
 	defer srvCancel()
 	captureProv := &scriptedProvider{}
-	s := New(srvCtx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	s := New(srvCtx, m, testTempDir(t), testTempDir(t), testTempDir(t))
 	// Stop loops started by restoreTaskRuntimes while LLM is still unconfigured
 	// so only our synchronous Plan/Execute calls below hit captureProv.
 	s.engine.StopTask(bountyTask.ID)

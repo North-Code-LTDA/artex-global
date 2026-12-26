@@ -1669,6 +1669,7 @@ export const api = {
     post<EvalRun>("/eval/runs", input),
   // ---- P9: capability profiles panel (P8 backend) ----
   capabilities: () => get<CapabilitiesResponse>("/capabilities"),
+  budgetEstimates: () => get<import("./types").BudgetEstimatesResponse>("/budget/estimates"),
   putCapabilities: (input: { reset?: boolean; profiles?: Record<string, CapabilityProfilePatch> }) =>
     put<CapabilitiesResponse>("/capabilities", input),
   // ---- P12: encrypted scoped vault (metadata/audit only; values never returned) ----

@@ -53,7 +53,7 @@ func TestBountyStagingPureRules(t *testing.T) {
 }
 
 func TestCampaignEvaluatorTaskBusy(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}

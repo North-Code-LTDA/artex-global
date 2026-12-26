@@ -140,6 +140,10 @@ export function CapabilityProfilesPanel() {
   const profile = data?.profiles?.[mode];
   const prereq = data?.prerequisites ?? {};
   const killSwitchOn = !!prereq.egress_kill_switch;
+  const estimates = data?.budget_estimates;
+  const modeEstimate = estimates?.modes?.[mode];
+  const calibration = estimates?.calibration_preset;
+  const fmt = (n: number | undefined) => (n === undefined ? "—" : new Intl.NumberFormat().format(n));
 
   const savePatch = async (patch: CapabilityProfilePatch) => {
     setSaving(true);
@@ -295,6 +299,73 @@ export function CapabilityProfilesPanel() {
               </div>
               <p className="text-muted-foreground text-xs">{t("limitsHint")}</p>
             </div>
+
+            {modeEstimate ? (
+              <div className="flex flex-col gap-2 border-t pt-3">
+                <Label className="text-xs font-medium">{t("budgetEstimates.title")}</Label>
+                <p className="text-muted-foreground text-xs">{t("budgetEstimates.hint")}</p>
+                <div className="grid gap-1.5 text-xs sm:grid-cols-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">{t("budgetEstimates.tokensPerTask")}</span>
+                    <span className="font-mono">{fmt(modeEstimate.estimated_tokens_per_task)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">{t("budgetEstimates.callsPerTask")}</span>
+                    <span className="font-mono">{fmt(modeEstimate.estimated_calls_per_task)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">{t("budgetEstimates.campaignTokens")}</span>
+                    <span className="font-mono">{fmt(modeEstimate.preset.campaign_max_tokens)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">{t("budgetEstimates.taskTokens")}</span>
+                    <span className="font-mono">{fmt(modeEstimate.preset.task_max_tokens)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">{t("budgetEstimates.taskTime")}</span>
+                    <span className="font-mono">{fmt(modeEstimate.preset.task_time_seconds)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">{t("budgetEstimates.defaultPolicy")}</span>
+                    <span className="font-mono">{t("budgetEstimates.unlimited")}</span>
+                  </div>
+                </div>
+                <div className="text-muted-foreground text-xs">
+                  {t("budgetEstimates.byRole")}:{" "}
+                  {Object.entries(modeEstimate.by_role_tokens)
+                    .filter(([, v]) => v > 0)
+                    .map(([k, v]) => `${k} ${fmt(v)}`)
+                    .join(" · ")}
+                </div>
+                {calibration ? (
+                  <div className="rounded-md border border-border/60 bg-muted/20 p-2 text-xs">
+                    <div className="font-medium">{t("budgetEstimates.calibrationTitle")}</div>
+                    <div className="text-muted-foreground mt-1">
+                      {t("budgetEstimates.calibrationSummary", {
+                        total: fmt(calibration.campaign_max_tokens),
+                        task: fmt(calibration.task_max_tokens),
+                        time: fmt(calibration.task_time_seconds),
+                        deepTokens: fmt(calibration.deep_dive_max_tokens ?? 0),
+                        deepTime: fmt(calibration.deep_dive_time_seconds ?? 0),
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+                <div className="text-muted-foreground text-xs">
+                  {t("budgetEstimates.telemetry", {
+                    calls: fmt(estimates?.telemetry?.calls),
+                    tasks: fmt(estimates?.telemetry?.tasks),
+                    avg: fmt(estimates?.telemetry?.avg_tokens_per_call),
+                  })}
+                </div>
+                <div className="text-muted-foreground break-words text-[11px]">
+                  {t("budgetEstimates.formula")}: {estimates?.formula}
+                </div>
+                <div className="text-muted-foreground break-words text-[11px]">
+                  {t("budgetEstimates.policy")}: {estimates?.policy}
+                </div>
+              </div>
+            ) : null}
 
             {Object.keys(data?.overrides ?? {}).length > 0 ? (
               <p className="text-muted-foreground text-xs">{t("overridesActive")}</p>

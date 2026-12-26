@@ -23,7 +23,7 @@ import (
 )
 
 func TestServerEgressProxyPinnedRedirectsAndKillSwitch(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -90,7 +90,7 @@ func TestServerEgressProxyPinnedRedirectsAndKillSwitch(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	s := New(ctx, m, testTempDir(t), testTempDir(t), testTempDir(t))
 	s.egressResolver = fakeEgressResolver{
 		"api.allowed.example":      {net.ParseIP("127.0.0.1")},
 		"excluded.allowed.example": {net.ParseIP("127.0.0.1")},
@@ -186,7 +186,7 @@ func TestServerEgressProxyPinnedRedirectsAndKillSwitch(t *testing.T) {
 }
 
 func TestServerEgressProxyRateNotDoubleCounted(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -241,7 +241,7 @@ func TestServerEgressProxyRateNotDoubleCounted(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	s := New(ctx, m, testTempDir(t), testTempDir(t), testTempDir(t))
 	s.egressResolver = fakeEgressResolver{"api.allowed.example": {net.ParseIP("127.0.0.1")}}
 	tid, _ := strconv.ParseInt(task.ID, 10, 64)
 	// Preflight checks must not consume the rate/concurrency slot for proxied tools.

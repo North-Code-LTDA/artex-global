@@ -172,7 +172,7 @@ func waitUntil(t *testing.T, timeout time.Duration, desc string, cond func() boo
 }
 
 func TestBountyContinuousEngineGoalProvenDoesNotFinishOrCancelWorker(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -256,14 +256,14 @@ func TestBountyContinuousEngineGoalProvenDoesNotFinishOrCancelWorker(t *testing.
 		},
 	}
 
-	pl := agent.NewPlanner(pProv, "fake-model", t.TempDir(), nil, 0, 4)
+	pl := agent.NewPlanner(pProv, "fake-model", testTempDir(t), nil, 0, 4)
 	pl.SetNonStreaming(func() bool { return true })
 	pl.SetEngagementMode(func() string { return task.lifecycleSnapshot().EngagementMode })
 	pl.SetCampaignContext(func(context.Context) string {
 		tid, _ := parseTaskID(task.ID)
 		return buildPlannerCampaignContextForTask(m.pg, tid)
 	})
-	wk := agent.NewWorker(&scriptedProvider{}, "fake-model", t.TempDir(), nil, 0, 2)
+	wk := agent.NewWorker(&scriptedProvider{}, "fake-model", testTempDir(t), nil, 0, 2)
 	wk.SetNonStreaming(func() bool { return true })
 	wk.SetEngagementMode(func() string { return task.lifecycleSnapshot().EngagementMode })
 
@@ -366,7 +366,7 @@ func TestBountyContinuousEngineGoalProvenDoesNotFinishOrCancelWorker(t *testing.
 }
 
 func TestBountyProveGoalAndGoalMetDirectToolBehaviorWithDB(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -422,7 +422,7 @@ func TestBountyProveGoalAndGoalMetDirectToolBehaviorWithDB(t *testing.T) {
 }
 
 func TestPentestRegressionGoalMetDoneAndCancelWorker(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -475,10 +475,10 @@ func TestPentestRegressionGoalMetDoneAndCancelWorker(t *testing.T) {
 		},
 	}
 
-	pl := agent.NewPlanner(pProv, "fake-model", t.TempDir(), nil, 0, 4)
+	pl := agent.NewPlanner(pProv, "fake-model", testTempDir(t), nil, 0, 4)
 	pl.SetNonStreaming(func() bool { return true })
 	pl.SetEngagementMode(func() string { return task.lifecycleSnapshot().EngagementMode })
-	wk := agent.NewWorker(&scriptedProvider{}, "fake-model", t.TempDir(), nil, 0, 2)
+	wk := agent.NewWorker(&scriptedProvider{}, "fake-model", testTempDir(t), nil, 0, 2)
 	wk.SetNonStreaming(func() bool { return true })
 
 	e.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) { return pl, wk })
@@ -507,7 +507,7 @@ func TestPentestRegressionGoalMetDoneAndCancelWorker(t *testing.T) {
 }
 
 func TestPentestRegressionGoallessAutoFinishes(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -529,8 +529,8 @@ func TestPentestRegressionGoallessAutoFinishes(t *testing.T) {
 	})
 
 	pProv := &scriptedProvider{}
-	pl := agent.NewPlanner(pProv, "fake-model", t.TempDir(), nil, 0, 2)
-	wk := agent.NewWorker(&scriptedProvider{}, "fake-model", t.TempDir(), nil, 0, 2)
+	pl := agent.NewPlanner(pProv, "fake-model", testTempDir(t), nil, 0, 2)
+	wk := agent.NewWorker(&scriptedProvider{}, "fake-model", testTempDir(t), nil, 0, 2)
 	e.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) { return pl, wk })
 	e.Run(ctx, task)
 
@@ -543,7 +543,7 @@ func TestPentestRegressionGoallessAutoFinishes(t *testing.T) {
 }
 
 func TestLegacyTimeoutStillTimesOutAndDoesNotConvertBountyToDone(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -600,10 +600,10 @@ func TestLegacyTimeoutStillTimesOutAndDoesNotConvertBountyToDone(t *testing.T) {
 			return textEndTurnEvents("settled")
 		},
 	}
-	bPl := agent.NewPlanner(bProv, "fake-model", t.TempDir(), nil, 0, 3)
+	bPl := agent.NewPlanner(bProv, "fake-model", testTempDir(t), nil, 0, 3)
 	bPl.SetNonStreaming(func() bool { return true })
 	bPl.SetEngagementMode(func() string { return bountyTask.lifecycleSnapshot().EngagementMode })
-	bWk := agent.NewWorker(&scriptedProvider{}, "fake-model", t.TempDir(), nil, 0, 1)
+	bWk := agent.NewWorker(&scriptedProvider{}, "fake-model", testTempDir(t), nil, 0, 1)
 	e.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) { return bPl, bWk })
 
 	e.stampFirstRun(bountyTask)
@@ -631,7 +631,7 @@ func TestLegacyTimeoutStillTimesOutAndDoesNotConvertBountyToDone(t *testing.T) {
 
 	e2 := NewEngine(m)
 	t.Cleanup(func() { e2.StopTask(pentestTask.ID) })
-	pPl := agent.NewPlanner(&scriptedProvider{}, "fake-model", t.TempDir(), nil, 0, 2)
+	pPl := agent.NewPlanner(&scriptedProvider{}, "fake-model", testTempDir(t), nil, 0, 2)
 	pPl.SetNonStreaming(func() bool { return true })
 	pPl.SetEngagementMode(func() string { return pentestTask.lifecycleSnapshot().EngagementMode })
 	e2.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) { return pPl, bWk })
@@ -656,7 +656,7 @@ func TestBountyPriorityFrontierOrderingAndPromptDirective(t *testing.T) {
 		}
 	}
 
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}

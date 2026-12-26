@@ -286,7 +286,7 @@ func TestP12VaultToolchainSecretInjectionAndRedaction(t *testing.T) {
 	}
 	const script = "#!/bin/sh\necho \"arg:$*\"\necho \"env:$ARTEX_SECRET_PASSWORD\"\necho \"file:$(cat \"$ARTEX_SECRET_PASSWORD_FILE\")\" >&2\nexit 0\n"
 	oldBin := toolchainBinDir
-	toolchainBinDir = t.TempDir()
+	toolchainBinDir = testTempDir(t)
 	t.Cleanup(func() { toolchainBinDir = oldBin })
 	if err := os.WriteFile(filepath.Join(toolchainBinDir, "impacket-psexec"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)

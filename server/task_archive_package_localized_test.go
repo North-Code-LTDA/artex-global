@@ -19,7 +19,7 @@ import (
 // stageTaskArchivePackageDelete 는 DB 에 닿지 않는 순수 파일 함수라, DB 없는 이 호스트에서
 // 원본 파일과 삭제 임시 파일(.deleting-N)을 동시에 만들어 실제 모순 분기를 구동할 수 있다.
 func TestTaskArchiveStagedAndOriginalCoexistErrorLocalized(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := testTempDir(t)
 	archivePath := taskArchivePath(dataDir, 21, "42")
 	if err := os.MkdirAll(filepath.Dir(archivePath), archiveDirMode); err != nil {
 		t.Fatal(err)

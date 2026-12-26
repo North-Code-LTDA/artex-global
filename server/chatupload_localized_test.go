@@ -74,7 +74,7 @@ func TestChatUploadHandlerResponsesLocalized(t *testing.T) {
 	})
 
 	t.Run("no-file", func(t *testing.T) {
-		s := &Server{m: &Manager{dir: t.TempDir()}}
+		s := &Server{m: &Manager{dir: testTempDir(t)}}
 		body, ctype := noFileBody()
 		req := httptest.NewRequest(http.MethodPost, "/api/chat/upload?scope=session&id=sess1", body)
 		req.Header.Set("Content-Type", ctype)

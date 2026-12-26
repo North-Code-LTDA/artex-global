@@ -64,7 +64,7 @@ func TestP11RawSocketsExplicitOptInAndScopeAllowlist(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = f.m.DeleteTask(task.ID, DeleteTaskOptions{}) })
 	ptID, _ := parseTaskID(task.ID)
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	grants := filepath.Join(dir, "grants")
 	if err := os.MkdirAll(grants, 0o700); err != nil {
 		t.Fatal(err)

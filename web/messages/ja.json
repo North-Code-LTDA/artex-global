@@ -4182,7 +4182,7 @@
     "unnamed": "無名",
     "companyId": "企業",
     "exclusionsCount": "除外 {count} 件",
-    "budgetSummary": "時間 {time}秒 · トークン {tokens} · 費用 ${cost}",
+    "budgetSummary": "時間 {time} · トークン {tokens} · 費用 {cost}",
     "usageSummary": "使用トークン {tokensUsed} / 予約 {tokensReserved}",
     "budgetRequired": "少なくとも1つのハード予算を0より大きくしてください。",
     "memoryButton": "メモリ",
@@ -4250,7 +4250,12 @@
       "updateFailed": "更新失敗: {error}",
       "auditTitle": "監査記録",
       "auditEmpty": "監査記録はまだありません。"
-    }
+    },
+    "budgetOptionalHint": "予算は任意で設定可能です。空欄または 0 は無制限を意味し、ハード上限は正の値を設定した場合にのみ適用されます。",
+    "unlimited": "無制限",
+    "applyCalibrationPreset": "P13 キャリブレーションプリセットを適用",
+    "calibrationPresetApplied": "P13 キャリブレーションプリセットを適用しました（合計 1B トークン、タスクあたり 100M トークン / 3 時間、USD 上限なし）。",
+    "calibrationPresetUnavailable": "予算見積もりを取得できません。"
   },
   "reconPage": {
     "title": "偵察取り込み",
@@ -4622,6 +4627,23 @@
       "api_token_max_ttl_sec": "API トークン最大 TTL（秒）",
       "network_session_max_active": "タスクあたりの最大アクティブネットワークセッション数",
       "network_session_max_ttl_sec": "ネットワークセッション最大 TTL（秒）"
+    },
+    "budgetEstimates": {
+      "title": "動的予算見積もり (P13)",
+      "hint": "あくまで目安です。予算は任意で、オペレーターが正の値を設定した場合にのみ上限が適用されます。",
+      "tokensPerTask": "推定トークン/タスク",
+      "callsPerTask": "推定呼び出し/タスク",
+      "campaignTokens": "推奨キャンペーントークン",
+      "taskTokens": "推奨タスクトークン",
+      "taskTime": "推奨タスク時間 (秒)",
+      "defaultPolicy": "既定ポリシー",
+      "unlimited": "無制限",
+      "byRole": "役割別",
+      "calibrationTitle": "P13 キャリブレーションガード（明示プリセット）",
+      "calibrationSummary": "合計 {total} トークン · タスクあたり {task} トークン / {time}秒 · ディープダイブ {deepTokens} トークン / {deepTime}秒 · USD 上限なし",
+      "telemetry": "テレメトリ: {calls} 呼び出し / {tasks} タスク · 平均 {avg} トークン/呼び出し",
+      "formula": "数式",
+      "policy": "ポリシー"
     }
   },
   "vault": {

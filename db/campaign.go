@@ -797,9 +797,8 @@ func ValidateCampaignBudget(b Budget) error {
 		!isFiniteNonNeg(b.Pricing.CacheWriteUSDPerMillion) {
 		return validationErr("budget.pricing rates must be finite numbers >= 0")
 	}
-	if b.TimeSeconds <= 0 && b.MaxTokens <= 0 && b.MaxCostUSD <= 0 {
-		return validationErr("campaign budget requires at least one positive hard cap (time_seconds, max_tokens, or max_cost_usd)")
-	}
+	// All-zero limits mean unlimited (budgets are optional; no hardcoded caps).
+	// Positive values are enforced as operator-configured hard caps.
 	if b.MaxCostUSD > 0 {
 		if b.Pricing.InputUSDPerMillion <= 0 &&
 			b.Pricing.OutputUSDPerMillion <= 0 &&

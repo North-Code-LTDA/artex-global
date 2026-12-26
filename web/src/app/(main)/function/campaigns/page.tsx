@@ -24,7 +24,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import type { Campaign, Company, Policy, Program, TaskBudgetCaps } from "@/lib/types";
+import type { BudgetEstimatesResponse, Campaign, Company, Policy, Program, TaskBudgetCaps } from "@/lib/types";
 
 function numOrUndef(v: string): number | undefined {
   const n = Number(v);
@@ -61,8 +61,8 @@ export default function CampaignsPage() {
   const [campPolicy, setCampPolicy] = React.useState("");
   const [campName, setCampName] = React.useState("");
   const [campDesc, setCampDesc] = React.useState("");
-  const [budgetTime, setBudgetTime] = React.useState("3600");
-  const [budgetTokens, setBudgetTokens] = React.useState("1000000");
+  const [budgetTime, setBudgetTime] = React.useState("");
+  const [budgetTokens, setBudgetTokens] = React.useState("");
   const [budgetCost, setBudgetCost] = React.useState("");
   const [priceInput, setPriceInput] = React.useState("");
   const [priceOutput, setPriceOutput] = React.useState("");
@@ -74,13 +74,20 @@ export default function CampaignsPage() {
 
   const [programPolicies, setProgramPolicies] = React.useState<Policy[]>([]);
   const [memoryProgram, setMemoryProgram] = React.useState<number | null>(null);
+  const [estimates, setEstimates] = React.useState<BudgetEstimatesResponse | null>(null);
 
   const reload = React.useCallback(async () => {
     try {
       const s = await api.settings();
       setEnabled(!!s.campaign_enabled);
       if (!s.campaign_enabled) return;
-      const [cs, ps, camps] = await Promise.all([api.companies(), api.programs(), api.campaigns()]);
+      const [cs, ps, camps, est] = await Promise.all([
+        api.companies(),
+        api.programs(),
+        api.campaigns(),
+        api.budgetEstimates().catch(() => null),
+      ]);
+      if (est) setEstimates(est);
       setCompanies(cs);
       setPrograms(ps.programs ?? []);
       setCampaigns(camps.campaigns ?? []);
@@ -214,10 +221,6 @@ export default function CampaignsPage() {
     const time = numOrUndef(budgetTime) ?? 0;
     const tokens = numOrUndef(budgetTokens) ?? 0;
     const cost = numOrUndef(budgetCost) ?? 0;
-    if (time <= 0 && tokens <= 0 && cost <= 0) {
-      toast.error(t("budgetRequired"));
-      return;
-    }
     const pricing = {
       input_usd_per_million: Number(priceInput) || 0,
       output_usd_per_million: Number(priceOutput) || 0,
@@ -248,6 +251,31 @@ export default function CampaignsPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function applyCalibrationPreset() {
+    const p = estimates?.calibration_preset;
+    if (!p) {
+      toast.error(t("calibrationPresetUnavailable"));
+      return;
+    }
+    setBudgetTime("");
+    setBudgetTokens(p.campaign_max_tokens > 0 ? String(p.campaign_max_tokens) : "");
+    setBudgetCost("");
+    setPriceInput("");
+    setPriceOutput("");
+    setTaskTime(p.task_time_seconds > 0 ? String(p.task_time_seconds) : "");
+    setTaskTokens(p.task_max_tokens > 0 ? String(p.task_max_tokens) : "");
+    setTaskCost("");
+    toast.success(t("calibrationPresetApplied"));
+  }
+
+  function formatBudgetSummary(budget?: Campaign["budget"]) {
+    const unlimited = t("unlimited");
+    const time = budget && budget.time_seconds > 0 ? `${budget.time_seconds}s` : unlimited;
+    const tokens = budget && budget.max_tokens > 0 ? String(budget.max_tokens) : unlimited;
+    const cost = budget && budget.max_cost_usd > 0 ? `$${budget.max_cost_usd}` : unlimited;
+    return t("budgetSummary", { time, tokens, cost });
   }
 
   async function toggleProgram(p: Program) {
@@ -507,6 +535,7 @@ export default function CampaignsPage() {
               <Input placeholder={t("name")} value={campName} onChange={(e) => setCampName(e.target.value)} />
             </div>
             <Input placeholder={t("description")} value={campDesc} onChange={(e) => setCampDesc(e.target.value)} />
+            <p className="text-muted-foreground text-xs">{t("budgetOptionalHint")}</p>
             <div className="grid gap-2 md:grid-cols-3">
               <Input placeholder={t("budgetTime")} value={budgetTime} onChange={(e) => setBudgetTime(e.target.value)} />
               <Input
@@ -539,9 +568,19 @@ export default function CampaignsPage() {
                 disabled={!stagEnabled}
               />
             </div>
-            <Button size="sm" onClick={() => void createCampaign()} disabled={busy}>
-              <PlusIcon className="size-4" /> {t("createCampaign")}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => void createCampaign()} disabled={busy}>
+                <PlusIcon className="size-4" /> {t("createCampaign")}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={applyCalibrationPreset}
+                disabled={busy || !estimates?.calibration_preset}
+              >
+                {t("applyCalibrationPreset")}
+              </Button>
+            </div>
             <div className="grid gap-2">
               {campaigns.map((c) => {
                 const u = usage[c.id];
@@ -582,11 +621,7 @@ export default function CampaignsPage() {
                       </div>
                     </div>
                     <div className="text-muted-foreground text-xs">
-                      {t("budgetSummary", {
-                        time: c.budget?.time_seconds ?? 0,
-                        tokens: c.budget?.max_tokens ?? 0,
-                        cost: c.budget?.max_cost_usd ?? 0,
-                      })}
+                      {formatBudgetSummary(c.budget)}
                       {u
                         ? ` · ${t("usageSummary", {
                             tokensUsed: Number((u as { tokens_consumed?: number }).tokens_consumed ?? 0),

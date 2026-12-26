@@ -567,10 +567,7 @@ func (s *Server) createCampaign(w http.ResponseWriter, r *http.Request) {
 	if !decodeCampaignJSON(w, r, &req) {
 		return
 	}
-	if !req.Budget.Set {
-		writeErr(w, http.StatusBadRequest, "budget is required")
-		return
-	}
+	// Budget is optional; omitted/zero means unlimited (no hardcoded caps).
 	in := db.CampaignCreateInput{
 		ProgramID:   req.ProgramID,
 		PolicyID:    req.PolicyID,

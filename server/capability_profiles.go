@@ -580,6 +580,7 @@ func (s *Server) capabilityResponse() map[string]any {
 		"prerequisites":        s.capabilityPrerequisites(),
 		"overrides":            rawOv,
 		"audit":                s.listCapabilityAudit(20),
+		"budget_estimates":     s.budgetEstimatesResponse(context.Background()),
 		"updated_at":           time.Now().UTC(),
 	}
 }

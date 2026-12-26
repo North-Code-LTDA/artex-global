@@ -41,7 +41,7 @@ type p12FakeRunner struct {
 
 func startP12FakeRunner(t *testing.T, grantsDir string) *p12FakeRunner {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "runner.sock")
+	sock := filepath.Join(testTempDir(t), "runner.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func newP12NetworkFixture(t *testing.T) (*p4Fixture, *p12FakeRunner, *db.Task) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = f.m.DeleteTask(strconv.FormatInt(task.ID, 10), DeleteTaskOptions{}) })
-	grantsDir := t.TempDir()
+	grantsDir := testTempDir(t)
 	fr := startP12FakeRunner(t, grantsDir)
 	f.s.sandboxDir = filepath.Dir(fr.sockPath)
 	f.s.sandboxSocket = fr.sockPath
@@ -531,7 +531,7 @@ func TestP12NetworkSessionCleanupRequiresConfirmedCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = f.m.DeleteTask(strconv.FormatInt(task.ID, 10), DeleteTaskOptions{}) })
-	grantsDir := t.TempDir()
+	grantsDir := testTempDir(t)
 	fr := startP12FakeRunner(t, grantsDir)
 	f.s.sandboxDir = filepath.Dir(fr.sockPath)
 	f.s.sandboxSocket = fr.sockPath

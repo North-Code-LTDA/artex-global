@@ -28,7 +28,7 @@ func (f fakeEgressResolver) LookupIPAddr(_ context.Context, host string) ([]net.
 }
 
 func TestServerCheckEgressBountyScopeKillSwitchAndPentestBypass(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -78,7 +78,7 @@ func TestServerCheckEgressBountyScopeKillSwitchAndPentestBypass(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	s := New(ctx, m, testTempDir(t), testTempDir(t), testTempDir(t))
 	s.egressResolver = fakeEgressResolver{
 		"api.allowed.example":      {net.ParseIP("198.51.100.10")},
 		"excluded.allowed.example": {net.ParseIP("198.51.100.11")},

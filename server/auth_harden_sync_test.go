@@ -13,7 +13,7 @@ import (
 // 입구가 열린다. 아래 두 테스트는 커넥션 풀을 닫아 읽기 실패를 만들어 fail-closed(503)를
 // 확인한다.
 func TestAuthStatusFailsClosedWhenDataSourceUnavailable(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -38,7 +38,7 @@ func TestAuthStatusFailsClosedWhenDataSourceUnavailable(t *testing.T) {
 }
 
 func TestAuthInitFailsClosedWhenDataSourceUnavailable(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -76,7 +76,7 @@ func TestAuthInitRejectsTooLongPasswordDB(t *testing.T) {
 // 토큰 검증과 기동 시 첫 실행 처리도 읽기 실패를 "비밀번호 없음"으로 접으면 안 된다. 접으면
 // 빈 해시가 캐시되고(passHashLoaded=true), signingKey("") 가 원시 jwt.key 로 떨어진다.
 func TestVerifyTokenFailsClosedWhenDataSourceUnavailable(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -96,7 +96,7 @@ func TestVerifyTokenFailsClosedWhenDataSourceUnavailable(t *testing.T) {
 }
 
 func TestBootstrapAuthSkipsFirstRunWhenDataSourceUnavailable(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}

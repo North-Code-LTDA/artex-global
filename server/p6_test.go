@@ -232,7 +232,7 @@ func TestP6APITokensScopesTTLHashRevokeAudit(t *testing.T) {
 func TestP6ConfigAsCodeExportImportAndSafety(t *testing.T) {
 	fx := newP5APIFixture(t, true)
 	defer fx.close()
-	fx.s.skillDir = t.TempDir()
+	fx.s.skillDir = testTempDir(t)
 	skillDir := filepath.Join(fx.s.skillDir, "demo-skill")
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {
 		t.Fatal(err)

@@ -151,11 +151,9 @@ type Engine struct {
 	steerMu  sync.Mutex
 	steerBox map[int64][]string
 
-	// deepDiveMu guards the per-task at-most-one active deep-dive intent reservation
-	// (P4A: no unbounded parallel deep dives/subagents). Non-deep-dive work is untouched.
+	// P13 zero-limit: deep-dive intents are ordinary frontier intents and may
+	// run in parallel (bounded by workers/budget, no one-active-per-task cap).
 	deepDiveFeatureFn func(mode string) bool
-	deepDiveMu        sync.Mutex
-	deepDiveActive    map[string]int64
 
 	plannerRound sync.Map // taskID -> int, planner round counter (for UI round separators)
 
@@ -313,9 +311,6 @@ func (e *Engine) StopTask(taskID string) {
 	e.stamped.Delete(taskID)
 	e.inflight.Delete(taskID)
 	e.coordStarted.Delete(taskID)
-	e.deepDiveMu.Lock()
-	delete(e.deepDiveActive, taskID)
-	e.deepDiveMu.Unlock()
 	e.deleteMu.Lock()
 	e.deleting.Delete(taskID)
 	e.deleteMu.Unlock()
@@ -498,8 +493,7 @@ func NewEngine(m *Manager) *Engine {
 	e := &Engine{m: m, debounce: 800 * time.Millisecond, bc: NewBroadcaster(),
 		execCancel: map[string]context.CancelCauseFunc{}, execCtx: map[string]context.Context{},
 		work: map[int64]*workExecution{}, steerBox: map[int64][]string{},
-		deepDiveActive: map[string]int64{},
-		runtimes:       map[string]*taskRuntime{}}
+		runtimes: map[string]*taskRuntime{}}
 	e.campaignEval = NewCampaignEvaluator(m, e)
 	return e
 }
@@ -1468,54 +1462,27 @@ func (e *Engine) deepDiveFlagOnTask(t *Task) bool {
 	return e.deepDiveFlagOn()
 }
 
-// reserveDetachedDeepDive enforces the one-active-deep-dive-per-task limit for
-// intents resumed outside the worker pool (human message path).
+// reserveDetachedDeepDive is retained for the detached/chat resume path. P13
+// zero-limit removed the one-active-deep-dive-per-task cap: deep-dive intents
+// run like any other intent under the task worker pool and budget guard, so no
+// per-task reservation/conflict is installed.
 func (e *Engine) reserveDetachedDeepDive(taskID string, node *db.Node) (bool, error) {
-	enabled := e.deepDiveFlagOn()
-	if e != nil && e.deepDiveFeatureFn != nil && e.m != nil {
-		if t, ok := e.m.Task(taskID); ok {
-			enabled = e.deepDiveFeatureFn(t.lifecycleSnapshot().EngagementMode)
-		}
-	}
-	if node == nil || !enabled || !intentRequestsDeepDive(node) {
-		return false, nil
-	}
-	e.deepDiveMu.Lock()
-	defer e.deepDiveMu.Unlock()
-	if active := e.deepDiveActive[taskID]; active != 0 {
-		return false, fmt.Errorf("%w: deep-dive intent %d is already active for this task", errWorkControlConflict, active)
-	}
-	e.deepDiveActive[taskID] = node.ID
-	return true, nil
+	return false, nil
 }
 
 func (e *Engine) claimNext(t *Task, name string) *db.Node {
-	e.deepDiveMu.Lock()
-	defer e.deepDiveMu.Unlock()
-	deepDiveFlag := e.deepDiveFlagOnTask(t)
 	fr, _ := t.Store.Frontier(20)
 	for _, in := range fr {
-		wantsDeepDive := deepDiveFlag && intentRequestsDeepDive(in)
-		if wantsDeepDive && e.deepDiveActive[t.ID] != 0 {
-			continue // at most one deep-dive hunter per task
-		}
 		if ok, _ := t.Store.ClaimIntent(in.ID, name); ok {
-			if wantsDeepDive {
-				e.deepDiveActive[t.ID] = in.ID
-			}
 			return in
 		}
 	}
 	return nil
 }
 
-func (e *Engine) releaseDeepDiveClaim(taskID string, intentID int64) {
-	e.deepDiveMu.Lock()
-	if e.deepDiveActive[taskID] == intentID {
-		delete(e.deepDiveActive, taskID)
-	}
-	e.deepDiveMu.Unlock()
-}
+// releaseDeepDiveClaim is kept as a no-op for callers/tests after removing the
+// one-active deep-dive cap.
+func (e *Engine) releaseDeepDiveClaim(taskID string, intentID int64) {}
 
 func intentRequestsDeepDive(in *db.Node) bool {
 	if in == nil {

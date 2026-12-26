@@ -750,7 +750,7 @@ func TestP4ToolchainAuthorizeIngestRawBypassAndNoAutoFindings(t *testing.T) {
 	}
 }
 
-func TestP4DeepDiveClaimLimitAndVerifiedFindingPipeline(t *testing.T) {
+func TestP4DeepDiveParallelClaimAndVerifiedFindingPipeline(t *testing.T) {
 	f := newP4Fixture(t)
 	_ = f.pg.SetBool(settingDeepDiveEnabled, true)
 	_ = f.pg.SetBool(db.SettingFindingVerificationEnabled, true)
@@ -772,19 +772,19 @@ func TestP4DeepDiveClaimLimitAndVerifiedFindingPipeline(t *testing.T) {
 	if first == nil || first.ID != dd1 {
 		t.Fatalf("expected first deep-dive claim dd1=%d, got %+v", dd1, first)
 	}
+	// P13 zero-limit: a second deep-dive intent is claimable in parallel (no
+	// one-active-per-task cap); priority still orders the frontier.
 	second := e.claimNext(f.task, "work#2")
-	if second == nil || second.ID != normal {
-		t.Fatalf("second claim should skip active deep dive and take normal intent %d, got %+v", normal, second)
+	if second == nil || second.ID != dd2 {
+		t.Fatalf("second deep-dive claim should be allowed in parallel, got %+v", second)
 	}
-	if third := e.claimNext(f.task, "work#3"); third != nil {
-		t.Fatalf("second deep dive must wait while one is active, got %+v", third)
+	third := e.claimNext(f.task, "work#3")
+	if third == nil || third.ID != normal {
+		t.Fatalf("third claim should take normal intent %d, got %+v", normal, third)
 	}
-	e.releaseDeepDiveClaim(f.task.ID, dd1)
-	fourth := e.claimNext(f.task, "work#1")
-	if fourth == nil || fourth.ID != dd2 {
-		t.Fatalf("deep dive reservation not released: %+v", fourth)
+	if fourth := e.claimNext(f.task, "work#4"); fourth != nil {
+		t.Fatalf("frontier should be drained, got %+v", fourth)
 	}
-	e.releaseDeepDiveClaim(f.task.ID, dd2)
 
 	// A candidate finding from a deep-dive intent still goes through P3
 	// verification (queued, report_final=false), never auto-confirmed.
@@ -816,49 +816,13 @@ func TestP4DeepDiveClaimLimitAndVerifiedFindingPipeline(t *testing.T) {
 	if intentNode == nil || !intentRequestsDeepDive(intentNode) {
 		t.Fatalf("deep-dive intent payload missing marker: %+v", intentNode)
 	}
-	// Detached/chat resume path must also enforce the single-active deep-dive limit.
-	e.deepDiveMu.Lock()
-	e.deepDiveActive[f.task.ID] = dd1
-	e.deepDiveMu.Unlock()
+	// P13 zero-limit: detached resume of a deep-dive intent does not install a
+	// one-active reservation.
 	pausedNode := &db.Node{ID: dd2, Kind: db.KindIntent, Payload: json.RawMessage(`{"summary":"dd two","deep_dive":true}`)}
-	if _, err := e.reserveDetachedDeepDive(f.task.ID, pausedNode); err == nil {
-		t.Fatal("detached resume must be rejected while another deep-dive is active")
+	if reserved, err := e.reserveDetachedDeepDive(f.task.ID, pausedNode); err != nil || reserved {
+		t.Fatalf("deep-dive detached reservation should be a no-op: reserved=%v err=%v", reserved, err)
 	}
-	// Even the same active intent ID must be rejected (two concurrent resumes
-	// must not both believe they acquired the reservation).
-	if _, err := e.reserveDetachedDeepDive(f.task.ID, &db.Node{ID: dd1, Kind: db.KindIntent, Payload: json.RawMessage(`{"summary":"dd one","deep_dive":true}`)}); err == nil {
-		t.Fatal("same-intent double reservation must be rejected")
+	if reserved, err := e.reserveDetachedDeepDive(f.task.ID, &db.Node{ID: dd2, Kind: db.KindIntent, Payload: json.RawMessage(`{"summary":"normal"}`)}); err != nil || reserved {
+		t.Fatalf("non-deep-dive intent must not reserve: reserved=%v err=%v", reserved, err)
 	}
-	e.releaseDeepDiveClaim(f.task.ID, dd1)
-	reserved, err := e.reserveDetachedDeepDive(f.task.ID, pausedNode)
-	if err != nil || !reserved {
-		t.Fatalf("detached resume reservation after release failed: reserved=%v err=%v", reserved, err)
-	}
-	e.releaseDeepDiveClaim(f.task.ID, dd2)
-	if reserved2, err := e.reserveDetachedDeepDive(f.task.ID, &db.Node{ID: dd2, Kind: db.KindIntent, Payload: json.RawMessage(`{"summary":"normal"}`)}); err != nil || reserved2 {
-		t.Fatalf("non-deep-dive intent must not reserve: reserved=%v err=%v", reserved2, err)
-	}
-	// Exercise the actual chat-resume path: with another deep dive active it must
-	// reject before CAS/run and leave the paused intent untouched.
-	pausedID, err := f.task.Store.AddIntent(map[string]any{"summary": "paused dd", "deep_dive": true}, 4, nil, "planner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.pg.Exec(`UPDATE exploration_nodes SET state='paused' WHERE id=$1`, pausedID); err != nil {
-		t.Fatal(err)
-	}
-	e.SetAuthoritativeAgentResolver(func(_ *Task) (*agent.Planner, *agent.Worker) {
-		return nil, agent.NewWorker(nil, "mock", t.TempDir(), nil, 0, 0)
-	})
-	e.deepDiveMu.Lock()
-	e.deepDiveActive[f.task.ID] = dd1
-	e.deepDiveMu.Unlock()
-	err = e.runDetachedIntent(context.Background(), f.task, pausedID, "req-1", "continue", "continue")
-	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "deep-dive") {
-		t.Fatalf("runDetachedIntent should reject while deep-dive active, got %v", err)
-	}
-	if n, _ := f.task.Store.GetNode(pausedID); n == nil || n.State != "paused" {
-		t.Fatalf("rejected detached deep-dive must remain paused, got %+v", n)
-	}
-	e.releaseDeepDiveClaim(f.task.ID, dd1)
 }

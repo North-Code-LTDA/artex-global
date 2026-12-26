@@ -104,7 +104,7 @@ func TestValidateCreateTaskCampaignFieldsFlagOff(t *testing.T) {
 // =====================================================================
 
 func TestCampaignTasksAPICreatePreStartEditStateAndFlagGating(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -120,7 +120,7 @@ func TestCampaignTasksAPICreatePreStartEditStateAndFlagGating(t *testing.T) {
 	}()
 	_, _ = m.pg.Exec(`DELETE FROM settings WHERE key = $1`, settingCampaignEnabled)
 
-	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
+	s := New(context.Background(), m, testTempDir(t), testTempDir(t), testTempDir(t))
 	token, err := signJWT(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)

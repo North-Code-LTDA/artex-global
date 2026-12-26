@@ -234,8 +234,8 @@ func TestP11ToolchainDalfoxArjunExecProxyOutputAndRedaction(t *testing.T) {
 	f := newP4Fixture(t)
 	p11ToolchainEnabled(t, f)
 
-	binDir := t.TempDir()
-	capDir := t.TempDir()
+	binDir := testTempDir(t)
+	capDir := testTempDir(t)
 	// Fake dalfox: record argv/env, echo proxy on stderr and inside JSON stdout
 	// so the test verifies both argv placeholder resolution and token scrubbing.
 	dalfoxScript := strings.ReplaceAll(`

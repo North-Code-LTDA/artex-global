@@ -220,7 +220,7 @@ func (d *DB) seedBuiltins() error {
 		var agentID int64
 		err := d.QueryRow(`
 INSERT INTO agents(key, name, description, role, builtin, enabled, interactive_shell, run_seconds)
-VALUES ($1, $2, NULLIF($3,''), $4, true, true, $5, COALESCE($6, 1200))
+VALUES ($1, $2, NULLIF($3,''), $4, true, true, $5, COALESCE($6, 0))
 ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name, description = EXCLUDED.description
 RETURNING id`, a.key, a.name, a.desc, a.role, a.interactiveShell, a.runSeconds).Scan(&agentID)
 		if err != nil {
@@ -252,6 +252,18 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 			return fmt.Errorf("seed interactive_shell defaults: %w", err)
 		}
 		_ = d.SetSetting("interactive_shell_default_v1", "true")
+	}
+	// P13 zero-limit defaults migration: builtin agents seeded with the old 20m
+	// run_seconds cap (1200) become unlimited (0); verifier 8 turns/300s is
+	// lifted by the server verifier seed migration. Guarded once so explicit
+	// operator edits survive restarts.
+	if v, _, _ := d.GetSetting("p13_zero_limit_defaults_v1"); v != "true" {
+		if _, err := d.Exec(`UPDATE agents SET run_seconds=0
+WHERE key IN ('goals','planner','mainagent','worker','auto','pentest','reporter','retester','verifier')
+  AND run_seconds=1200`); err != nil {
+			return fmt.Errorf("p13 zero-limit defaults: %w", err)
+		}
+		_ = d.SetSetting("p13_zero_limit_defaults_v1", "true")
 	}
 	// Seed the built-in browser (Playwright) MCP once. P11: enabled by default
 	// and routed through the per-run sandbox/pinned proxy; the traffic-capture

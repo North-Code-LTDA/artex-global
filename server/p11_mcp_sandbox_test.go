@@ -168,12 +168,12 @@ func startFakeSessionRunner(t *testing.T, dir, grants string) *fakeSessionRunner
 
 func TestP11MCPSandboxSessionRoutingGuardsAndRevocation(t *testing.T) {
 	f := newP4Fixture(t)
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	grantsDir := filepath.Join(dir, "grants")
 	if err := os.MkdirAll(grantsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	base := t.TempDir()
+	base := testTempDir(t)
 	f.s.sandboxDir = base
 	f.s.sandboxGrantsDir = grantsDir
 	f.s.sandboxSocket = filepath.Join(dir, "runner.sock")
@@ -340,7 +340,7 @@ func TestP11MCPUnconfinedPathsFailClosed(t *testing.T) {
 	// Startup hook is a no-op and must return promptly without spawning MCP.
 	f.s.discoverEmptyMCPsOnStartup()
 	// Task without engagement policy/scope -> fail closed even with sandbox configured.
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	f.s.sandboxDir = dir
 	f.s.sandboxGrantsDir = filepath.Join(dir, "grants")
 	f.s.sandboxSocket = filepath.Join(dir, "runner.sock")

@@ -29,6 +29,7 @@ func TestValidateCampaignBudget(t *testing.T) {
 		{MaxTokens: 100000},
 		{MaxCostUSD: 10.5, Pricing: BudgetPricing{InputUSDPerMillion: 3.0}},
 		{TimeSeconds: 1800, MaxTokens: 500000, MaxCostUSD: 25, Pricing: BudgetPricing{OutputUSDPerMillion: 15.0}},
+		{}, // all-zero = unlimited (P13 optional budgets, no hardcoded caps)
 	}
 	for i, b := range validCases {
 		if err := ValidateCampaignBudget(b); err != nil {
@@ -41,7 +42,6 @@ func TestValidateCampaignBudget(t *testing.T) {
 		name   string
 		budget Budget
 	}{
-		{"no hard cap", Budget{}},
 		{"negative time", Budget{TimeSeconds: -1, MaxTokens: 100}},
 		{"excessive time", Budget{TimeSeconds: MaxCampaignDurationSecs + 1}},
 		{"negative tokens", Budget{TimeSeconds: 60, MaxTokens: -5}},

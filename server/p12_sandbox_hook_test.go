@@ -53,7 +53,7 @@ func TestP12SandboxHookVaultSecretsRedactionAndTaskLoopbackPorts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	grants := filepath.Join(dir, "grants")
 	if err := os.MkdirAll(grants, 0o700); err != nil {
 		t.Fatal(err)
@@ -150,8 +150,8 @@ func TestP12SandboxHookRejectsRevokedVaultSecretBeforeRunner(t *testing.T) {
 	}
 	// Point the client at an unreachable socket: the hook must fail while
 	// resolving the secret and never reach the runner.
-	f.s.sandboxDir = t.TempDir()
-	f.s.sandboxGrantsDir = t.TempDir()
+	f.s.sandboxDir = testTempDir(t)
+	f.s.sandboxGrantsDir = testTempDir(t)
 	f.s.sandboxSocket = filepath.Join(f.s.sandboxDir, "runner.sock")
 	f.s.sandboxClient = sandbox.NewClient(f.s.sandboxSocket)
 	ctx := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: f.taskID, EngagementMode: db.EngagementModeBounty})

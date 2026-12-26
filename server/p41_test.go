@@ -97,7 +97,7 @@ func TestP41SandboxBrokerGrantsRevocationAndFailClosed(t *testing.T) {
 	if err := f.pg.SetBool(settingBountyToolchainEnabled, true); err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := testTempDir(t)
 	grantsDir := filepath.Join(dir, "grants")
 	if err := os.MkdirAll(grantsDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestP41SandboxBrokerGrantsRevocationAndFailClosed(t *testing.T) {
 	if !strings.Contains(capCmd.req.Command, "custom-'ok'") {
 		t.Fatalf("custom command not routed to sandbox runner: %+v", capCmd.req)
 	}
-	scriptDir := t.TempDir()
+	scriptDir := testTempDir(t)
 	scriptTC := &actool.ToolContext{WorkingDir: scriptDir}
 	resScript, err := f.s.runScriptTool(ctx, "probe", json.RawMessage(`{"code":"print('x')","timeout_ms":2000}`), map[string]any{"id": 42}, scriptTC)
 	if err != nil || resScript.IsError || !strings.Contains(resScript.Flatten(), "runner-ok") {
@@ -242,9 +242,9 @@ func TestP41ToolchainExecServerSideValidationAndScrub(t *testing.T) {
 	_ = f.pg.SetBool(settingBountyActiveToolsEnabled, true)
 	t.Setenv("ANTHROPIC_API_KEY", "server-secret-key")
 
-	binDir := t.TempDir()
-	wlDir := t.TempDir()
-	tplDir := t.TempDir()
+	binDir := testTempDir(t)
+	wlDir := testTempDir(t)
+	tplDir := testTempDir(t)
 	if err := os.WriteFile(filepath.Join(wlDir, "common.txt"), []byte("admin\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,7 @@ func TestP41BountyFetchUsesPinnedProxyOnly(t *testing.T) {
 }
 
 func TestP41UploadPermissionsAndSecureWorkRoots(t *testing.T) {
-	dataDir := t.TempDir()
+	dataDir := testTempDir(t)
 	legacyTask := filepath.Join(dataDir, "tasks", "9")
 	legacySession := filepath.Join(dataDir, "sessions", "conv-9")
 	for _, d := range []string{legacyTask, legacySession} {

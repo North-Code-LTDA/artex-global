@@ -120,7 +120,7 @@ func TestPromptModeAPIValidationAndAuthNoDB(t *testing.T) {
 // wiring, mode-scoped listing/saving/resetting/previewing, isolation between
 // pentest and bounty, and JWT enforcement against a real PostgreSQL instance.
 func TestCampaignPromptModeAPIIntegration(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -133,7 +133,7 @@ func TestCampaignPromptModeAPIIntegration(t *testing.T) {
 		agent.PromptModeOverride = prevModeOverride
 	})
 
-	td := t.TempDir()
+	td := testTempDir(t)
 	s := New(context.Background(), m, td, td, td)
 	h := s.Handler()
 	tok, err := signJWT(s.jwtKey)

@@ -4182,7 +4182,7 @@
     "unnamed": "未命名",
     "companyId": "公司",
     "exclusionsCount": "{count} 个排除项",
-    "budgetSummary": "时间 {time}秒 · Token {tokens} · 成本 ${cost}",
+    "budgetSummary": "时间 {time} · Token {tokens} · 成本 {cost}",
     "usageSummary": "已用 Token {tokensUsed} / 预留 {tokensReserved}",
     "budgetRequired": "至少一个活动硬预算必须大于 0。",
     "memoryButton": "记忆",
@@ -4250,7 +4250,12 @@
       "updateFailed": "更新失败：{error}",
       "auditTitle": "审计记录",
       "auditEmpty": "尚无审计记录。"
-    }
+    },
+    "budgetOptionalHint": "预算为可选项且可配置。留空或填 0 表示不限制；只有设置正值时才会应用硬上限。",
+    "unlimited": "不限制",
+    "applyCalibrationPreset": "应用 P13 校准预设",
+    "calibrationPresetApplied": "已应用 P13 校准预设（总计 1B Token，每任务 100M Token / 3 小时；无 USD 上限）。",
+    "calibrationPresetUnavailable": "预算估算暂不可用。"
   },
   "reconPage": {
     "title": "侦察导入",
@@ -4622,6 +4627,23 @@
       "api_token_max_ttl_sec": "API 令牌最大 TTL（秒）",
       "network_session_max_active": "每个任务的最大活动网络会话数",
       "network_session_max_ttl_sec": "网络会话最大 TTL（秒）"
+    },
+    "budgetEstimates": {
+      "title": "动态预算估算 (P13)",
+      "hint": "仅供参考。预算仍为可选；仅当操作员设置正值时才应用硬上限。",
+      "tokensPerTask": "预计 Token/任务",
+      "callsPerTask": "预计调用数/任务",
+      "campaignTokens": "建议活动 Token",
+      "taskTokens": "建议任务 Token",
+      "taskTime": "建议任务时间（秒）",
+      "defaultPolicy": "默认策略",
+      "unlimited": "不限制",
+      "byRole": "按角色",
+      "calibrationTitle": "P13 校准保护（显式预设）",
+      "calibrationSummary": "总计 {total} Token · 每任务 {task} Token / {time}秒 · 深度挖掘 {deepTokens} Token / {deepTime}秒 · 无 USD 上限",
+      "telemetry": "遥测：{calls} 次调用 / {tasks} 个任务 · 平均 {avg} Token/调用",
+      "formula": "公式",
+      "policy": "策略"
     }
   },
   "vault": {

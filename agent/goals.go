@@ -92,9 +92,13 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 // DecomposeGoalsWithProviderForMode runs goal decomposition using the system
 // prompt resolved for engagement mode (pentest|bounty|redteam; empty/unknown
 // defaults to pentest, redteam maps to pentest).
-func DecomposeGoalsWithProviderForMode(ctx context.Context, prov llm.Provider, mode, dataDir, goalText, desc string, as *db.AssetStore, ts *db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
+func DecomposeGoalsWithProviderForMode(ctx context.Context, prov llm.Provider, mode, dataDir, goalText, desc string, as *db.AssetStore, ts *db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity), maxTurnsArg ...int) []GoalSpec {
 	if prov == nil {
 		return nil
+	}
+	maxTurns := 0 // 0 = unlimited; caller may pass the configured goals agent max_turns
+	if len(maxTurnsArg) > 0 && maxTurnsArg[0] > 0 {
+		maxTurns = maxTurnsArg[0]
 	}
 	// 目标拆解是一次性调用：不挂 transcript store，所以 agentcore 不会往 ctx 上挂
 	// session id（它只在有 writer 时才挂，见 agentcore.Prompt）。而按 session-id 头
@@ -142,8 +146,8 @@ func DecomposeGoalsWithProviderForMode(ctx context.Context, prov llm.Provider, m
 		Tools:                  tools,
 		PermissionMode:         acperm.ModeBypass,
 		DisableBackgroundTasks: true,
-		// 3 步(抽约束 → 登记范围 → 拆目标)各需一次工具调用,给足回合避免收尾前漏调 set_goals。
-		MaxTurns:     8,
+		// P13 zero-limit: turn budget comes from the goals agent config (0 = unlimited).
+		MaxTurns:     maxTurns,
 		NonStreaming: nonStreaming, // 该 profile 选非流式时走 Provider.Complete
 		MaxTokens:    maxTokens,    // 0 = 不发上限,由服务端默认值决定
 	}, userMsg, captureEmit)

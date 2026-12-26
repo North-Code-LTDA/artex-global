@@ -4182,7 +4182,7 @@
     "unnamed": "Unnamed",
     "companyId": "Company",
     "exclusionsCount": "{count} exclusions",
-    "budgetSummary": "time {time}s · tokens {tokens} · cost ${cost}",
+    "budgetSummary": "time {time} · tokens {tokens} · cost {cost}",
     "usageSummary": "tokens used {tokensUsed} / reserved {tokensReserved}",
     "budgetRequired": "At least one campaign hard budget must be greater than zero (time, tokens or cost).",
     "memoryButton": "Memory",
@@ -4250,7 +4250,12 @@
       "updateFailed": "Update failed: {error}",
       "auditTitle": "Audit trail",
       "auditEmpty": "No audit entries yet."
-    }
+    },
+    "budgetOptionalHint": "Budgets are optional and configurable. Leave fields empty or 0 for unlimited; hard caps apply only when you set positive values.",
+    "unlimited": "unlimited",
+    "applyCalibrationPreset": "Apply P13 calibration preset",
+    "calibrationPresetApplied": "P13 calibration preset applied (1B total tokens, 100M tokens / 3h per task; no USD cap).",
+    "calibrationPresetUnavailable": "Budget estimates are unavailable."
   },
   "reconPage": {
     "title": "Recon ingestion",
@@ -4622,6 +4627,23 @@
       "api_token_max_ttl_sec": "API token max TTL (s)",
       "network_session_max_active": "Max active network sessions per task",
       "network_session_max_ttl_sec": "Network session max TTL (s)"
+    },
+    "budgetEstimates": {
+      "title": "Dynamic budget estimates (P13)",
+      "hint": "Guidance only. Budgets remain optional; caps apply only when the operator configures positive values.",
+      "tokensPerTask": "Estimated tokens/task",
+      "callsPerTask": "Estimated calls/task",
+      "campaignTokens": "Suggested campaign tokens",
+      "taskTokens": "Suggested task tokens",
+      "taskTime": "Suggested task time (s)",
+      "defaultPolicy": "Default policy",
+      "unlimited": "unlimited",
+      "byRole": "By role",
+      "calibrationTitle": "P13 calibration guard (explicit preset)",
+      "calibrationSummary": "{total} total tokens · {task} tokens / {time}s per task · deep-dive {deepTokens} tokens / {deepTime}s · no USD cap",
+      "telemetry": "Telemetry: {calls} calls / {tasks} tasks · avg {avg} tokens/call",
+      "formula": "Formula",
+      "policy": "Policy"
     }
   },
   "vault": {

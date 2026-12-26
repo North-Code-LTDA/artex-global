@@ -853,12 +853,8 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 			TaskID: *verif.TaskID, ExplorationID: pt.ExplorationID,
 			EngagementMode: db.EngagementModeBounty, SessionID: sessionID,
 		})
-		if maxTurns <= 0 || maxTurns > verifierMaxTurns {
-			maxTurns = verifierMaxTurns
-		}
-		if maxDuration <= 0 || maxDuration > verifierMaxDuration {
-			maxDuration = verifierMaxDuration
-		}
+		// P13 zero-limit: use the verifier agent's configured max_turns /
+		// run_seconds (0 = unlimited); no hardcoded 8-turn/5-minute clamp.
 		view, err := pg.GetTaskCampaignStateView(*verif.TaskID)
 		if err != nil || view == nil || !view.Applicable {
 			verifFinalStatus, verifFinalReason = db.VerificationJobFailed, "verification campaign state unavailable"
@@ -878,7 +874,7 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 					verifFinalStatus, verifFinalReason = db.VerificationJobFailed, "verification time budget exhausted"
 					return
 				}
-				if remDur < maxDuration {
+				if maxDuration <= 0 || remDur < maxDuration {
 					maxDuration = remDur
 				}
 			}
@@ -903,8 +899,10 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 	}
 	chatCtx := ctx
 	var runCancel context.CancelFunc
-	if isVerifier {
+	if isVerifier && maxDuration > 0 {
 		chatCtx, runCancel = context.WithTimeout(ctx, maxDuration)
+	}
+	if isVerifier {
 		verifCtx = chatCtx
 	}
 	// On a manual stop ctx is cancelled; Chat already emits a clean "已手动停止"

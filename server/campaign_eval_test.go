@@ -69,7 +69,7 @@ func setupEvalCampaignFixture(t *testing.T, m *Manager, budget db.Budget, defaul
 }
 
 func TestCampaignEvalSharedTimeStopsAllActiveTasksAndCleansIntents(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -171,10 +171,10 @@ func TestCampaignEvalSharedTimeStopsAllActiveTasksAndCleansIntents(t *testing.T)
 		},
 	}
 
-	pl := agent.NewPlanner(plannerProv, "fake", t.TempDir(), nil, 0, 2)
+	pl := agent.NewPlanner(plannerProv, "fake", testTempDir(t), nil, 0, 2)
 	pl.SetNonStreaming(func() bool { return true })
 	pl.SetEngagementMode(func() string { return db.EngagementModeBounty })
-	wk := agent.NewWorker(blockingWorkerProv, "fake", t.TempDir(), nil, 0, 2)
+	wk := agent.NewWorker(blockingWorkerProv, "fake", testTempDir(t), nil, 0, 2)
 	wk.SetNonStreaming(func() bool { return true })
 	wk.SetEngagementMode(func() string { return db.EngagementModeBounty })
 
@@ -272,7 +272,7 @@ func TestCampaignEvalSharedTimeStopsAllActiveTasksAndCleansIntents(t *testing.T)
 }
 
 func TestCampaignEvalTaskTimeOnlyStopsExpiredTask(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -341,7 +341,7 @@ func TestCampaignEvalTaskTimeOnlyStopsExpiredTask(t *testing.T) {
 }
 
 func TestCampaignEvalTokensAndCostGuardTaskAndCampaignStops(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -493,7 +493,7 @@ func TestCampaignEvalTokensAndCostGuardTaskAndCampaignStops(t *testing.T) {
 }
 
 func TestLegacyTimeoutWinsTieOverBudgetTime(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -532,10 +532,10 @@ func TestLegacyTimeoutWinsTieOverBudgetTime(t *testing.T) {
 		e.StopTask(task.ID)
 	})
 
-	pl := agent.NewPlanner(&scriptedProvider{}, "fake", t.TempDir(), nil, 0, 2)
+	pl := agent.NewPlanner(&scriptedProvider{}, "fake", testTempDir(t), nil, 0, 2)
 	pl.SetNonStreaming(func() bool { return true })
 	pl.SetEngagementMode(func() string { return db.EngagementModeBounty })
-	wk := agent.NewWorker(&scriptedProvider{}, "fake", t.TempDir(), nil, 0, 2)
+	wk := agent.NewWorker(&scriptedProvider{}, "fake", testTempDir(t), nil, 0, 2)
 	e.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) { return pl, wk })
 
 	// Stamp first_run_at so deadline_at == first_run_at + 1s == clock_started_at + 1s (exact tie!).
@@ -560,14 +560,14 @@ func TestLegacyTimeoutWinsTieOverBudgetTime(t *testing.T) {
 }
 
 func TestPauseSuspendsEvalAndResumeStopsImmediatelyIfExpired(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
 
 	ctx, cancel := context.WithCancel(context.Background())
-	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	s := New(ctx, m, testTempDir(t), testTempDir(t), testTempDir(t))
 	t.Cleanup(func() {
 		cancel()
 		s.CampaignEvaluator().Wait()
@@ -630,7 +630,7 @@ func TestPauseSuspendsEvalAndResumeStopsImmediatelyIfExpired(t *testing.T) {
 }
 
 func TestBootRecoveryExpiresStaleReservationsNormalizesIntentsAndDoesNotReviveDone(t *testing.T) {
-	m1, err := NewManager(t.TempDir(), "")
+	m1, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -708,14 +708,14 @@ func TestBootRecoveryExpiresStaleReservationsNormalizesIntentsAndDoesNotReviveDo
 	}
 
 	// Simulate fresh process boot with a brand-new Manager + Server!
-	m2, err := NewManager(t.TempDir(), "")
+	m2, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = m2.Close() })
 
 	ctx, cancel := context.WithCancel(context.Background())
-	s2 := New(ctx, m2, t.TempDir(), t.TempDir(), t.TempDir())
+	s2 := New(ctx, m2, testTempDir(t), testTempDir(t), testTempDir(t))
 	t.Cleanup(func() {
 		cancel()
 		s2.CampaignEvaluator().Wait()
@@ -763,14 +763,14 @@ func TestBootRecoveryExpiresStaleReservationsNormalizesIntentsAndDoesNotReviveDo
 }
 
 func TestTaskLLMRuntimeWrapsBountyOnlyNotPentestOrRedteam(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
 	t.Cleanup(func() { _ = m.Close() })
 
 	ctx, cancel := context.WithCancel(context.Background())
-	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	s := New(ctx, m, testTempDir(t), testTempDir(t), testTempDir(t))
 	t.Cleanup(func() {
 		cancel()
 		s.CampaignEvaluator().Wait()
@@ -862,7 +862,7 @@ func TestTaskLLMRuntimeWrapsBountyOnlyNotPentestOrRedteam(t *testing.T) {
 			}
 		},
 	}
-	ca := agent.NewChatAgent(reporterProv, "fake", t.TempDir(), nil, 0)
+	ca := agent.NewChatAgent(reporterProv, "fake", testTempDir(t), nil, 0)
 	ca.SetNonStreaming(func() bool { return true })
 	s.cfgMu.Lock()
 	s.chatAgent = ca
@@ -914,7 +914,7 @@ func TestTaskLLMRuntimeWrapsBountyOnlyNotPentestOrRedteam(t *testing.T) {
 }
 
 func TestCampaignEvalConcurrentBudgetExhaustionAndStopCASRace(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}

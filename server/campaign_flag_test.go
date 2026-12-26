@@ -47,7 +47,7 @@ func TestCampaignFlagFailClosedWithoutDB(t *testing.T) {
 //   - PUT /api/settings toggles campaign_enabled, persists it, updates the
 //     in-memory cache without disturbing other settings, and reloads on boot.
 func TestCampaignFlagSettingsAndRouteGating(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -65,7 +65,7 @@ func TestCampaignFlagSettingsAndRouteGating(t *testing.T) {
 	}()
 	_, _ = m.pg.Exec(`DELETE FROM settings WHERE key = $1`, settingCampaignEnabled)
 
-	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
+	s := New(context.Background(), m, testTempDir(t), testTempDir(t), testTempDir(t))
 	token, err := signJWT(s.jwtKey)
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +172,7 @@ func TestCampaignFlagSettingsAndRouteGating(t *testing.T) {
 	}
 
 	// A newly booted Server loads campaign_enabled=true from DB.
-	s2 := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
+	s2 := New(context.Background(), m, testTempDir(t), testTempDir(t), testTempDir(t))
 	if !s2.campaignEnabled() {
 		t.Fatal("restarted Server must load persisted campaign_enabled=true")
 	}

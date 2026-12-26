@@ -2333,6 +2333,59 @@ export interface CapabilityProfilePatch {
   limits?: Record<string, number | null>;
 }
 
+export interface BudgetCapPreset {
+  name: string;
+  campaign_max_tokens: number;
+  task_max_tokens: number;
+  task_time_seconds: number;
+  deep_dive_max_tokens?: number;
+  deep_dive_time_seconds?: number;
+  max_cost_usd: number;
+  pricing_required: boolean;
+  pricing_empty_allowed: boolean;
+  note: string;
+}
+
+export interface BudgetModeEstimate {
+  mode: string;
+  enabled_features: Record<string, boolean>;
+  estimated_calls_per_task: number;
+  estimated_tokens_per_task: number;
+  by_role_tokens: Record<string, number>;
+  feature_token_deltas: Record<string, number>;
+  preset: BudgetCapPreset;
+}
+
+export interface BudgetTelemetry {
+  source: string;
+  calls: number;
+  tasks: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  total_tokens: number;
+  avg_tokens_per_call: number;
+  avg_tokens_per_task: number;
+  p50_task_tokens: number;
+  p90_task_tokens: number;
+  by_worker?: Array<Record<string, unknown>>;
+  updated_at?: string;
+  error?: string;
+}
+
+export interface BudgetEstimatesResponse {
+  formula: string;
+  policy: string;
+  provider: string;
+  default_preset: BudgetCapPreset;
+  calibration_preset: BudgetCapPreset;
+  baseline: Record<string, unknown>;
+  telemetry: BudgetTelemetry;
+  modes: Record<string, BudgetModeEstimate>;
+  assumptions: string[];
+}
+
 export interface CapabilitiesResponse {
   profiles: Record<string, CapabilityProfileView>;
   global_limits: Record<string, number>;
@@ -2340,6 +2393,7 @@ export interface CapabilitiesResponse {
   prerequisites: Record<string, boolean>;
   overrides: Record<string, unknown>;
   audit: unknown[];
+  budget_estimates?: BudgetEstimatesResponse;
   updated_at?: string;
   ok?: boolean;
 }
