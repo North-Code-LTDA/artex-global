@@ -30,6 +30,19 @@ func TestNoTouchMatchingAndTechniqueValidation(t *testing.T) {
 	if ok, _ := MatchNoTouch([]string{"[2001:db8::1]"}, "http://[2001:db8::1]:8443/x"); !ok {
 		t.Fatal("bracketed IPv6 no-touch did not match IPv6 target with port")
 	}
+	// CIDR target overlapping/contained in no-touch rules matches (no path truncation bypass).
+	for _, tc := range []struct{ target, rule string }{
+		{"10.0.0.0/8", "10.1.0.0/16"},
+		{"10.1.2.0/24", "10.0.0.0/8"},
+		{"2001:db8::/32", "2001:db8:1::/48"},
+	} {
+		if ok, _ := MatchNoTouch([]string{tc.rule}, tc.target); !ok {
+			t.Fatalf("CIDR target %q should match no-touch rule %q", tc.target, tc.rule)
+		}
+	}
+	if _, _, _, _, _, _, err := NormalizeTechnique("T1078", "", "", "", "10.0.0.0/8", "", []string{"10.1.0.0/16"}); err == nil {
+		t.Fatal("CIDR target covering no-touch rule accepted")
+	}
 	id, tactic, phase, status, target, notes, err := NormalizeTechnique("t1078", "", "", "", "https://app.example/login", " valid logon ", entries)
 	if err != nil || id != "T1078" || tactic != "initial_access" || phase != "initial_access" || status != "planned" || target != "https://app.example/login" || notes != "valid logon" {
 		t.Fatalf("normalize known technique: id=%q tactic=%q phase=%q status=%q target=%q notes=%q err=%v", id, tactic, phase, status, target, notes, err)
@@ -103,6 +116,15 @@ func TestPlanPhaseGraphCleanupBudgetAndReport(t *testing.T) {
 		{"password": "hunter2"},
 		{"auth": "hunter2"},
 		{"Auth": "x"},
+		{"pass": "hunter2"},
+		{"passwd": "hunter2"},
+		{"cred": "hunter2"},
+		{"creds": "hunter2"},
+		{"secretKey": "hunter2"},
+		{"bearer": "abc"},
+		{"jwt": "abc"},
+		{"pin": "1234"},
+		{"recovery": "abc"},
 		{"cfg": map[string]any{"password": "hunter2"}},
 		{"nested": []any{"x"}},
 		{"note": "password=hunter2"},

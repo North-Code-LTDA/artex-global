@@ -268,9 +268,8 @@ func (s *Server) createRedTeamTechnique(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	plan, err := pg.EnsureRedTeamPlan(id)
-	if err != nil {
-		writeCampaignDBErr(w, err)
+	plan, okEdit := s.redteamEditablePlan(w, pg, id)
+	if !okEdit {
 		return
 	}
 	var req struct {

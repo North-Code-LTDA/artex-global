@@ -156,6 +156,7 @@ func TestP7RedTeamPlanATTACKGraphCleanupBudgetReport(t *testing.T) {
 		{"kind": "credential", "label": "jwtref", "secret_ref": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturevalue"},
 		{"kind": "loot", "label": "authattr", "secret_ref": "vault://x", "attributes": map[string]any{"auth": "hunter2"}},
 		{"kind": "loot", "label": "nested", "secret_ref": "vault://x", "attributes": map[string]any{"cfg": map[string]any{"password": "hunter2"}}},
+		{"kind": "loot", "label": "passattr", "secret_ref": "vault://x", "attributes": map[string]any{"pass": "hunter2"}},
 	} {
 		if rec := fx.do("POST", fmt.Sprintf("/api/tasks/%s/redteam/graph", taskID), badNode); rec.Code != 400 {
 			t.Fatalf("bad graph node accepted %v: %d %s", badNode, rec.Code, rec.Body.String())
@@ -244,6 +245,22 @@ func TestP7RedTeamPlanATTACKGraphCleanupBudgetReport(t *testing.T) {
 		if rec := fx.do(req.method, req.path, req.body); rec.Code != 409 {
 			t.Fatalf("post-completion mutation %s %s=%d %s, want 409", req.method, req.path, rec.Code, rec.Body.String())
 		}
+	}
+	// POST technique on another completed plan with ample budget is rejected for immutability (not budget).
+	if rec := fx.do("PUT", fmt.Sprintf("/api/tasks/%d/redteam", otherTID), map[string]any{"phase": "objective", "status": "completed"}); rec.Code != 200 {
+		t.Fatalf("complete other engagement=%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := fx.do("POST", fmt.Sprintf("/api/tasks/%d/redteam/techniques", otherTID), map[string]any{"technique_id": "T1595"}); rec.Code != 409 || !strings.Contains(strings.ToLower(rec.Body.String()), "immutable") {
+		t.Fatalf("completed plan POST technique=%d %s, want 409 immutable", rec.Code, rec.Body.String())
+	}
+	// CIDR target overlapping the no-touch rule is rejected on another active plan.
+	thirdID, thirdTID := p7CreateRedTeamTask(t, fx, "P7 cidr no-touch")
+	_ = thirdID
+	if rec := fx.do("PUT", fmt.Sprintf("/api/tasks/%d/redteam", thirdTID), map[string]any{"roe": map[string]any{"no_touch": []string{"10.1.0.0/16"}}}); rec.Code != 200 {
+		t.Fatalf("save CIDR no_touch=%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := fx.do("POST", fmt.Sprintf("/api/tasks/%d/redteam/techniques", thirdTID), map[string]any{"technique_id": "T1078", "target": "10.0.0.0/8"}); rec.Code != 400 || !strings.Contains(strings.ToLower(rec.Body.String()), "no-touch") {
+		t.Fatalf("CIDR target covering no-touch=%d %s", rec.Code, rec.Body.String())
 	}
 	// Report Markdown and JSON summary.
 	rec = fx.do("GET", fmt.Sprintf("/api/tasks/%s/redteam/report?format=md", taskID), nil)

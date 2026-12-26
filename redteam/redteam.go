@@ -296,6 +296,11 @@ func parseTargetStrict(target string) (host string, ip net.IP, cidr *net.IPNet, 
 	if strings.Contains(t, ":/") && !strings.Contains(t, "://") {
 		return "", nil, nil, errors.New("malformed target URL")
 	}
+	if !strings.Contains(t, "://") && !strings.HasPrefix(t, "//") && !strings.HasPrefix(t, "/") {
+		if ipp, netw, cerr := net.ParseCIDR(t); cerr == nil {
+			return "", ipp, netw, nil
+		}
+	}
 	if strings.HasPrefix(t, "//") {
 		t = "http:" + t
 	}
@@ -461,7 +466,7 @@ func MatchNoTouch(entries []string, target string) (bool, string) {
 }
 
 var (
-	sensitiveAttrRe = regexp.MustCompile(`(?i)(password|passwd|passcode|pwd|secret|token|cookie|authorization|auth|api[_-]?key|private[_-]?key|credential|session|bearer|jwt|recovery|pin)`)
+	sensitiveAttrRe = regexp.MustCompile(`(?i)(password|passwd|passcode|pass|pwd|secret|token|cookie|authorization|auth|api[_-]?key|private[_-]?key|credential|cred|creds|session|bearer|jwt|recovery|pin)`)
 	secretValueRe   = regexp.MustCompile(`(?i)(eyJ[A-Za-z0-9_-]{8,}\.|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(password|passwd|passcode|secret|token|api[_-]?key)\s*[:=]|\bBearer\s+[A-Za-z0-9._~+/-]{8,}|\b(ghp_|gho_|github_pat_|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{16,}|xox[baprs]-))`)
 )
 
