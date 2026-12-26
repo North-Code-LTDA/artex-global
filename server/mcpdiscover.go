@@ -5,11 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"time"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/mcphttp"
-	"github.com/Autumn-27/norma/mcp"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -36,71 +33,57 @@ const (
 	errMCPUnknownTransportFmt = "알 수 없는 전송 방식입니다: %q"
 )
 
-// connectMCP dials one MCP server per its transport. Callers must Close the client.
-func connectMCP(ctx context.Context, m *db.MCPServer) (mcpClient, error) {
+// errMCPUnconfinedDisabled is returned when a caller tries to open an MCP
+// transport without a task-scoped sandbox/proxy context (P11: no unconfined
+// MCP process/network connection is allowed in the platform container).
+var errMCPUnconfinedDisabled = errors.New("mcp: unconfined MCP connections are disabled; a task-scoped sandbox/pinned-proxy context is required")
+
+// connectMCP validates one MCP server config and then fails closed: MCP
+// connections are only opened through Server.connectForRun with a task-scoped
+// rootless sandbox (stdio) or pinned per-task egress proxy (http/sse).
+func connectMCP(_ context.Context, m *db.MCPServer) (mcpClient, error) {
+	if m == nil {
+		return nil, errors.New("mcp: nil server")
+	}
 	switch m.Transport {
 	case "stdio":
 		if m.Command == "" {
 			return nil, errors.New(errMCPStdioNoCommand)
 		}
-		return mcp.NewStdioClient(ctx, m.Name, m.Command, jsonStrMap(m.Env), jsonStrSlice(m.Args)...)
 	case "http":
 		if m.URL == "" {
 			return nil, errors.New(errMCPHTTPNoURL)
 		}
-		// env map doubles as HTTP headers (e.g. Authorization).
-		return mcphttp.New(ctx, m.Name, m.URL, jsonStrMap(m.Env), m.Insecure)
 	case "sse":
 		if m.URL == "" {
 			return nil, errors.New(errMCPSSENoURL)
 		}
-		return mcphttp.NewSSE(ctx, m.Name, m.URL, jsonStrMap(m.Env), m.Insecure)
 	default:
 		return nil, fmt.Errorf(trMsg(errMCPUnknownTransportFmt), m.Transport)
 	}
+	return nil, errMCPUnconfinedDisabled
 }
 
-// discoverAndCacheMCP connects to one MCP, lists its tools, and persists the tool
-// names to mcp_tools_cache so the UI shows them without a live connection.
-func (s *Server) discoverAndCacheMCP(ctx context.Context, m *db.MCPServer) error {
-	cl, err := connectMCP(ctx, m)
-	if err != nil {
-		return err
+// discoverAndCacheMCP is intentionally disabled without a task context: P11
+// forbids spawning/connecting MCP servers unconfined in the server container.
+// Tool discovery happens naturally when connectForRun opens the sandboxed
+// session inside a task run (the UI cache is best-effort).
+func (s *Server) discoverAndCacheMCP(_ context.Context, m *db.MCPServer) error {
+	if m != nil && m.Transport == "stdio" && m.Command == "" {
+		return errors.New(errMCPStdioNoCommand)
 	}
-	defer cl.Close()
-	ts, err := cl.Tools(ctx)
-	if err != nil {
-		return err
+	if m != nil && m.Transport == "http" && m.URL == "" {
+		return errors.New(errMCPHTTPNoURL)
 	}
-	tools := make([]db.MCPTool, 0, len(ts))
-	for _, t := range ts {
-		tools = append(tools, db.MCPTool{Name: t.Name(), Description: t.Description()})
+	if m != nil && m.Transport == "sse" && m.URL == "" {
+		return errors.New(errMCPSSENoURL)
 	}
-	if err := s.m.pg.SaveMCPTools(m.ID, tools); err != nil {
-		return err
-	}
-	log.Printf("[mcp] from %s, discovered and cached %d tool(s)", m.Name, len(tools))
-	return nil
+	return errors.New("mcp: tool discovery requires a task-scoped sandbox session (unconfined discovery disabled)")
 }
 
-// discoverEmptyMCPsOnStartup fills the tool cache for any enabled MCP that has none
-// yet (notably the seeded browser MCP on first run). Runs sequentially in one
-// goroutine so we never spawn many stdio servers (npx) at once, and never blocks
-// startup. Best-effort: a failure leaves the cache empty to retry next start.
+// discoverEmptyMCPsOnStartup no longer spawns MCP servers at boot (P11): every
+// MCP connection must be task-scoped and sandboxed/proxied. Kept as a no-op
+// hook for callers/tests with a diagnostic log.
 func (s *Server) discoverEmptyMCPsOnStartup() {
-	servers, err := s.m.pg.ListMCP()
-	if err != nil {
-		log.Printf("[mcp] auto-discovery at startup: failed to read the list: %v", err)
-		return
-	}
-	for _, m := range servers {
-		if !m.Enabled || len(m.Tools) > 0 {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(s.ctx, 90*time.Second)
-		if err := s.discoverAndCacheMCP(ctx, m); err != nil {
-			log.Printf("[mcp] auto-discovery of %s at startup failed: %v", m.Name, err)
-		}
-		cancel()
-	}
+	log.Printf("[mcp] startup tool discovery skipped (P11: MCP connections are task-scoped and sandboxed)")
 }

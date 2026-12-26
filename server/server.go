@@ -220,6 +220,7 @@ type Server struct {
 	// wrapper tokens are never persisted (SHA-256 hashes only).
 	toolTokenLedgerFile string
 	toolTokenLedgerMu   sync.Mutex
+	toolTokenDegraded   bool
 	// issuedToolTokens tracks issued wrapper token hashes -> expiry; revokedToolTokens
 	// tracks revoked hashes -> expiry so revocation survives restarts.
 	revokedToolTokens map[string]int64
@@ -3892,6 +3893,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		if err := s.m.pg.SetBool(settingEgressKillSwitch, *req.EgressKillSwitch); err != nil {
 			writeErr(w, 500, err.Error())
 			return
+		}
+		if *req.EgressKillSwitch {
+			s.emergencySandboxStop(r.Context())
 		}
 	}
 	if req.FindingVerificationEnabled != nil {

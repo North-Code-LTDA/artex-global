@@ -117,6 +117,10 @@ type Proxy struct {
 	tokenGrants map[string]proxyTokenGrant // keyed by SHA-256 hex of the raw token
 	taskTokens  map[int64]string           // raw legacy task tokens (in-memory only)
 	ledgerPath  string
+	// degraded is set when a token-ledger persistence operation fails; while
+	// degraded the broker fails closed (rejects all authentication and new
+	// issuance) instead of risking a revoked token being resurrected on restart.
+	degraded bool
 
 	closeOnce sync.Once
 	closed    chan struct{}
@@ -300,20 +304,20 @@ func (p *Proxy) loadLedger() error {
 			return fmt.Errorf("egress proxy: ledger corrupt or unsupported version")
 		}
 	}
-	now := p.nowTime()
+	// Fail-closed restart policy: grants from a previous server instance are
+	// never resurrected (even if a revocation persist failed during shutdown of
+	// the old process). The ledger is validated for corruption/permissions,
+	// then cleared; all old tokens are rejected and new ones must be issued by
+	// this instance.
+	oldCount := len(lf.Tokens)
 	p.tokMu.Lock()
-	for _, e := range lf.Tokens {
-		if len(e.Hash) != 64 || e.TaskID <= 0 || e.ExpiresAt <= now.Unix() {
-			continue
-		}
-		if _, err := hex.DecodeString(e.Hash); err != nil {
-			continue
-		}
-		p.tokenGrants[e.Hash] = proxyTokenGrant{taskID: e.TaskID, expires: time.Unix(e.ExpiresAt, 0)}
-	}
-	// Persist immediately so expired/corrupt entries are pruned on disk too.
+	p.tokenGrants = map[string]proxyTokenGrant{}
+	p.taskTokens = map[int64]string{}
 	err = p.persistLedgerLocked()
 	p.tokMu.Unlock()
+	if oldCount > 0 {
+		log.Printf("[egress-proxy] invalidated %d prior-instance token grant(s) on restart (fail-closed)", oldCount)
+	}
 	return err
 }
 
@@ -412,9 +416,14 @@ func (p *Proxy) IssueToken(taskID int64, ttl time.Duration) (string, error) {
 	token := hex.EncodeToString(buf)
 	hash := tokenHash(token)
 	p.tokMu.Lock()
+	if p.degraded {
+		p.tokMu.Unlock()
+		return "", errors.New("egress proxy: token broker degraded (fail-closed)")
+	}
 	p.tokenGrants[hash] = proxyTokenGrant{taskID: taskID, expires: p.nowTime().Add(ttl)}
 	if err := p.persistLedgerLocked(); err != nil {
 		delete(p.tokenGrants, hash)
+		p.degraded = true
 		p.tokMu.Unlock()
 		return "", fmt.Errorf("egress proxy: persist token ledger: %w", err)
 	}
@@ -441,7 +450,11 @@ func (p *Proxy) RevokeToken(token string) {
 	}
 	if existed && p.ledgerPath != "" {
 		if err := p.persistLedgerLocked(); err != nil {
-			log.Printf("[egress-proxy] token revocation ledger persist failed: %v", err)
+			// Fail closed: keep rejecting every token until the ledger is
+			// writable again; a restart also invalidates all prior-instance
+			// grants, so a revoked token can never be resurrected.
+			p.degraded = true
+			log.Printf("[egress-proxy] token revocation ledger persist failed (broker degraded): %v", err)
 		}
 	}
 	p.tokMu.Unlock()
@@ -469,7 +482,8 @@ func (p *Proxy) ForgetTask(taskID int64) {
 	}
 	if changed && p.ledgerPath != "" {
 		if err := p.persistLedgerLocked(); err != nil {
-			log.Printf("[egress-proxy] forget-task ledger persist failed: %v", err)
+			p.degraded = true
+			log.Printf("[egress-proxy] forget-task ledger persist failed (broker degraded): %v", err)
 		}
 	}
 	p.tokMu.Unlock()
@@ -537,6 +551,10 @@ func (p *Proxy) authenticate(r *http.Request) (int64, bool) {
 	now := p.nowTime()
 	expired := false
 	p.tokMu.Lock()
+	if p.degraded {
+		p.tokMu.Unlock()
+		return 0, false
+	}
 	grant, ok := p.tokenGrants[hash]
 	if ok && !grant.expires.IsZero() && !now.Before(grant.expires) {
 		delete(p.tokenGrants, hash)
@@ -545,7 +563,8 @@ func (p *Proxy) authenticate(r *http.Request) (int64, bool) {
 	}
 	if expired && p.ledgerPath != "" {
 		if perr := p.persistLedgerLocked(); perr != nil {
-			log.Printf("[egress-proxy] expired token ledger persist failed: %v", perr)
+			p.degraded = true
+			log.Printf("[egress-proxy] expired token ledger persist failed (broker degraded): %v", perr)
 		}
 	}
 	p.tokMu.Unlock()

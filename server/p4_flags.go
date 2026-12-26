@@ -218,7 +218,8 @@ func (s *Server) revokeToolToken(token string, until time.Time) {
 	}
 	s.revokedToolTokens[hash] = exp
 	if err := s.persistToolTokenLedgerLocked(); err != nil {
-		log.Printf("[token-broker] revoke ledger persist failed: %v", err)
+		s.toolTokenDegraded = true
+		log.Printf("[token-broker] revoke ledger persist failed (broker degraded): %v", err)
 	}
 	s.toolTokenLedgerMu.Unlock()
 }

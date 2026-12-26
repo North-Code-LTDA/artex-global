@@ -96,3 +96,26 @@ func TestP11RawSocketsExplicitOptInAndScopeAllowlist(t *testing.T) {
 		t.Fatal("raw hook leaked credentials into sandbox RPC body")
 	}
 }
+
+func TestP11RawSocketsEffectiveValueUnderKillSwitch(t *testing.T) {
+	f := newP4Fixture(t)
+	restore := p8SaveCapabilitySetting(t, f)
+	t.Cleanup(restore)
+	_, _ = f.pg.Exec(`DELETE FROM settings WHERE key=$1`, settingCapabilityProfiles)
+	f.s.applyCapabilityHooks()
+	jwt, _ := signJWT(f.s.jwtKey)
+	if rec, _ := p8Do(t, f, http.MethodPut, "/api/capabilities", map[string]any{
+		"profiles": map[string]any{"pentest": map[string]any{"features": map[string]any{"raw_sockets": true}}},
+	}, jwt); rec.Code != http.StatusOK {
+		t.Fatalf("enable raw: %d", rec.Code)
+	}
+	if !f.s.capabilityFeatureEnabled(CapFeatureRawSockets, db.EngagementModePentest) {
+		t.Fatal("raw_sockets override not effective")
+	}
+	_ = f.pg.SetBool(settingEgressKillSwitch, true)
+	t.Cleanup(func() { _ = f.pg.SetBool(settingEgressKillSwitch, false) })
+	val, origin := f.s.capabilityFeatureValue(CapFeatureRawSockets, db.EngagementModePentest)
+	if val || origin != "kill_switch" {
+		t.Fatalf("raw_sockets under kill switch: val=%v origin=%q", val, origin)
+	}
+}

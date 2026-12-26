@@ -301,6 +301,13 @@ func (s *Server) capabilityFeatureValue(feature, mode string) (bool, string) {
 			val, origin = v, "setting_override"
 		}
 	}
+	// Kill switch is a hard boundary and always wins (including raw_sockets).
+	prereq := s.capabilityPrerequisites()
+	if prereq["egress_kill_switch"] && (feature == CapFeatureToolchain || feature == CapFeatureActiveTools ||
+		feature == CapFeatureNonProxyTools || feature == CapFeatureWebSearch || feature == CapFeatureMCPTools ||
+		feature == CapFeatureRawSockets) {
+		return false, "kill_switch"
+	}
 	// Raw sockets require explicit opt-in and never apply to bounty proxy-only
 	// tasks even if an old override exists.
 	if feature == CapFeatureRawSockets {
@@ -311,13 +318,6 @@ func (s *Server) capabilityFeatureValue(feature, mode string) (bool, string) {
 			return false, origin
 		}
 		return true, "override"
-	}
-	// Kill switch and campaign prerequisites are hard boundaries and always win.
-	prereq := s.capabilityPrerequisites()
-	if prereq["egress_kill_switch"] && (feature == CapFeatureToolchain || feature == CapFeatureActiveTools ||
-		feature == CapFeatureNonProxyTools || feature == CapFeatureWebSearch || feature == CapFeatureMCPTools ||
-		feature == CapFeatureRawSockets) {
-		return false, "kill_switch"
 	}
 	if mode == db.EngagementModeBounty && !prereq["campaign_enabled"] {
 		switch feature {

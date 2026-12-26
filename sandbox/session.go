@@ -367,6 +367,24 @@ func (r *Runner) handleSessionAttach(w http.ResponseWriter, req *http.Request) {
 	<-s.done
 }
 
+func (r *Runner) handleSessionCancel(w http.ResponseWriter, req *http.Request) {
+	id := strings.TrimSpace(req.URL.Query().Get("id"))
+	if !sessionIDRe.MatchString(id) {
+		writeSandboxError(w, http.StatusBadRequest, "invalid session id")
+		return
+	}
+	r.mu.Lock()
+	s := r.sessions[id]
+	r.mu.Unlock()
+	if s == nil {
+		writeSandboxError(w, http.StatusNotFound, "session not found")
+		return
+	}
+	s.requestTerminate()
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"ok":true}`)
+}
+
 func (s *session) status() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

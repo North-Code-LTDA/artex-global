@@ -182,6 +182,47 @@ func (s *Server) sandboxExecHook(ctx context.Context, req agent.SandboxExecReque
 	if timeout > maxTimeout {
 		timeout = maxTimeout
 	}
+	// P11: raw (non-proxy) sockets are only allowed when the operator explicitly
+	// enabled the raw_sockets capability for this mode AND the task has a valid
+	// scope/RoE policy/window. The allowlist is derived server-side from the
+	// effective scope minus exclusions and enforced by per-run iptables rules.
+	// The run timeout is clamped to the end of the authorized window so raw
+	// rules cannot outlive that window.
+	var directCIDRs []string
+	if s.capabilityFeatureEnabled(CapFeatureRawSockets, ri.EngagementMode) {
+		data, derr := s.m.pg.LoadTaskEgressPolicy(ri.TaskID)
+		if derr != nil {
+			return agent.SandboxExecResult{}, errors.New("raw_sockets policy load failed (fail-closed)")
+		}
+		if data == nil {
+			return agent.SandboxExecResult{}, errors.New("raw_sockets requires an engagement policy/scope (fail-closed)")
+		}
+		pol := egress.BuildPolicy(data, s.egressResolver)
+		if werr := egress.CheckWindow(pol.Window, time.Now().UTC()); werr != nil {
+			return agent.SandboxExecResult{}, werr
+		}
+		if endRaw := strings.TrimSpace(pol.Window.EndAt); endRaw != "" {
+			end, perr := time.Parse(time.RFC3339, endRaw)
+			if perr != nil {
+				return agent.SandboxExecResult{}, errors.New("raw_sockets invalid policy window end (fail-closed)")
+			}
+			remaining := time.Until(end)
+			if remaining <= 0 {
+				return agent.SandboxExecResult{}, errors.New("raw_sockets authorized window has ended")
+			}
+			if remaining < timeout {
+				timeout = remaining
+				if timeout < time.Second {
+					timeout = time.Second
+				}
+			}
+		}
+		cidrs, cerr := egress.DirectScopeCIDRs(ctx, data, s.egressResolver, 512)
+		if cerr != nil {
+			return agent.SandboxExecResult{}, cerr
+		}
+		directCIDRs = cidrs
+	}
 	ttl := timeout + 300*time.Second
 	if ttl < 5*time.Minute {
 		ttl = 5 * time.Minute
@@ -212,29 +253,6 @@ func (s *Server) sandboxExecHook(ctx context.Context, req agent.SandboxExecReque
 		}
 		toolToken = tok
 		defer s.revokeToolToken(toolToken, time.Now().Add(ttl))
-	}
-	// P11: raw (non-proxy) sockets are only allowed when the operator explicitly
-	// enabled the raw_sockets capability for this mode AND the task has a valid
-	// scope/RoE policy/window. The allowlist is derived server-side from the
-	// effective scope minus exclusions and enforced by per-run iptables rules.
-	var directCIDRs []string
-	if s.capabilityFeatureEnabled(CapFeatureRawSockets, ri.EngagementMode) {
-		data, derr := s.m.pg.LoadTaskEgressPolicy(ri.TaskID)
-		if derr != nil {
-			return agent.SandboxExecResult{}, errors.New("raw_sockets policy load failed (fail-closed)")
-		}
-		if data == nil {
-			return agent.SandboxExecResult{}, errors.New("raw_sockets requires an engagement policy/scope (fail-closed)")
-		}
-		pol := egress.BuildPolicy(data, s.egressResolver)
-		if werr := egress.CheckWindow(pol.Window, time.Now().UTC()); werr != nil {
-			return agent.SandboxExecResult{}, werr
-		}
-		cidrs, cerr := egress.DirectScopeCIDRs(ctx, data, s.egressResolver, 512)
-		if cerr != nil {
-			return agent.SandboxExecResult{}, cerr
-		}
-		directCIDRs = cidrs
 	}
 
 	grant := sandbox.Grant{
@@ -351,4 +369,17 @@ func sanitizeSandboxEnv(in []string) []string {
 		}
 	}
 	return out
+}
+
+// emergencySandboxStop terminates active sandbox execs/sessions and removes
+// dynamic iptables allow rules when the operator activates the kill switch.
+func (s *Server) emergencySandboxStop(ctx context.Context) {
+	if s == nil || s.sandboxClient == nil || s.sandboxSocket == "" {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := s.sandboxClient.EmergencyStop(cctx); err != nil {
+		log.Printf("[sandbox] emergency stop failed: %v", err)
+	}
 }

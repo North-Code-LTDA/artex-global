@@ -173,7 +173,7 @@ smoke() {
       egress_mode="$(stat -c '%a' "$PROD_DIR/run/sandbox/egress-proxy.sock" 2>/dev/null || true)"
       [ "$egress_mode" = "600" ] || die "smoke: egress-proxy.sock com permissão inesperada ($egress_mode, esperado 600)"
     fi
-    docker logs --since 5m artex-sandbox-1 2>&1 | grep -Ei 'panic|fatal|init failed|isolation setup failed' && die "smoke: erro nos logs recentes do sandbox" || true
+    docker logs --since 5m artex-sandbox-1 2>&1 | grep -Ei 'panic|fatal|init failed|isolation setup failed|rootless self-test failed' && die "smoke: erro nos logs recentes do sandbox" || true
     sopts="$(docker inspect -f '{{range .HostConfig.SecurityOpt}}{{.}} {{end}}' artex-sandbox-1 2>/dev/null || true)"
     for opt in 'seccomp=unconfined' 'apparmor=artex-p11-sandbox' 'systempaths=unconfined'; do
       case "$sopts" in
@@ -196,7 +196,8 @@ smoke() {
 ensure_sandbox_apparmor() {
   local profile_src="$REPO_DIR/sandbox/apparmor/artex-p11-sandbox"
   local profile_dst="/etc/apparmor.d/artex-p11-sandbox"
-  if ! docker compose -f "$COMPOSE_FILE" ${OVERRIDE_FILE:+-f "$OVERRIDE_FILE"} config 2>/dev/null | grep -q 'artex-p11-sandbox'; then
+  local compose_src="${1:-$COMPOSE_FILE}"
+  if [ ! -f "$compose_src" ] || ! grep -q 'artex-p11-sandbox' "$compose_src"; then
     return 0
   fi
   [ -f "$profile_src" ] || die "perfil AppArmor ausente: $profile_src"
@@ -215,6 +216,9 @@ deploy_tag() {
   fi
   local old_image
   old_image="$(docker inspect -f '{{.Config.Image}}' artex-artex-1 2>/dev/null || true)"
+  # Load/validate the P11 AppArmor profile from the new compose BEFORE mutating
+  # production compose/.env or restarting containers (fail closed early).
+  ensure_sandbox_apparmor "$REPO_DIR/docker-compose.yml"
   local bk
   bk="$(backup_prod "$old_image")"
   ensure_override "$tag"
@@ -225,7 +229,6 @@ deploy_tag() {
   info "subindo artex (+ sandbox sidecar) com ${IMAGE_REPO}:${tag} (backup: $bk)"
   # Keep postgres untouched (already healthy); start/recreate only artex and
   # the sandbox sidecar when present in the compose file.
-  ensure_sandbox_apparmor
   local services=(artex)
   if docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" config --services 2>/dev/null | grep -qx sandbox; then
     services+=(sandbox)

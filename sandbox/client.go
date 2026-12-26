@@ -129,6 +129,23 @@ func (c *Client) StartSession(ctx context.Context, req SessionStartRequest) (Ses
 	return out, nil
 }
 
+// CancelSession asks the runner to terminate and clean up one session (used
+// when attach/handshake fails after StartSession, avoiding orphan sessions).
+func (c *Client) CancelSession(ctx context.Context, sessionID string) error {
+	if !sessionIDRe.MatchString(sessionID) {
+		return errors.New("sandbox: invalid session id")
+	}
+	_, err := c.do(ctx, http.MethodPost, "/v1/session/cancel?id="+url.QueryEscape(sessionID), nil)
+	return err
+}
+
+// EmergencyStop terminates all active sandbox runs/sessions and enforces the
+// no-egress lockdown (called when the operator activates the egress kill switch).
+func (c *Client) EmergencyStop(ctx context.Context) error {
+	_, err := c.do(ctx, http.MethodPost, "/v1/emergency-stop", nil)
+	return err
+}
+
 // AttachSession opens the single stdio attach connection for a session. The
 // returned ReadWriteCloser streams child stdout/stdin; Close (or EOF on the
 // connection) terminates and cleans up the sandboxed session on the runner.

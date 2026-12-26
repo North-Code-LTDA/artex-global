@@ -80,20 +80,12 @@ Comandos executados com `docker run --rm --entrypoint ...` (sem tocar produção
 - PG descartável `artex-p11-toolchain-pg` (Postgres 16, `127.0.0.1:55453`)
   removido ao final.
 
-### Observações de execução
+### Observações de execução (atualizado pós-integração)
 
-- `go test ./server -run 'TestP11Toolchain|TestP8|TestP41' -count=1` executou
-  com PG descartável e **falhou apenas em 2 testes fora do escopo desta
-  frente**, por mudanças concorrentes em arquivos de outro trabalho
-  (`server/p4_flags.go`, `server/capability_profiles.go`, `server/egress_guard.go`):
-  - `TestP41SandboxBrokerGrantsRevocationAndFailClosed` — motivo retornado
-    para `mcp__browser__navigate` foi `"egress: MCP tool without determinable
-    target is blocked in bounty mode (fail-closed)"` em vez de conter
-    `"disabled"`.
-  - `TestP8CapabilitiesProfilesAdminAPIOverridesAuditAndLimits` — `bounty` expõe
-    `non_proxy_tools=true` com `origin=default`.
-- `TestP10NewWrappersFailClosedInServerAllowlist` (em
-  `server/p10_network_guard_test.go`, arquivo não editado por esta frente)
-  ficou obsoleto: ele afirmava que dalfox/arjun eram negados como
-  "unsupported tool wrapper", comportamento intencionalmente alterado aqui.
-  Precisa ser atualizado pela integração para o novo contrato (active opt-in).
+- No HEAD final, a suíte completa `./server`, os testes focados P11/P10/P41/P8 e os
+  testes Python/`check-toolchain.sh` passam (incluindo o antigo
+  `TestP10NewWrappers...` renomeado para `TestP11NewWrappersAllowedActiveInServerAllowlist`
+  e as expectativas novas de capability/egress). As notas antigas de 2 falhas
+  concorrentes ficaram obsoletas.
+- `go test ./server -run 'TestP11Toolchain|TestP8|TestP41'` e a suíte completa em DB
+  limpo passam; `dalfox`/`arjun` são ativos opt-in via `active_tools`.

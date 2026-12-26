@@ -158,6 +158,9 @@ func (r *Runner) Start() error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	if err := r.selfTestRootless(); err != nil {
+		return fmt.Errorf("sandbox: rootless self-test failed: %w", err)
+	}
 	ln, err := net.Listen("unix", r.cfg.SocketPath)
 	if err != nil {
 		return err
@@ -174,6 +177,8 @@ func (r *Runner) Start() error {
 	})
 	mux.HandleFunc("POST /v1/exec", r.handleExec)
 	mux.HandleFunc("POST /v1/session/start", r.handleSessionStart)
+	mux.HandleFunc("POST /v1/session/cancel", r.handleSessionCancel)
+	mux.HandleFunc("POST /v1/emergency-stop", r.handleEmergencyStop)
 	mux.HandleFunc("GET /v1/session/attach", r.handleSessionAttach)
 	r.ln = ln
 	r.srv = &http.Server{
@@ -233,6 +238,43 @@ func (r *Runner) Close() {
 			r.ipt.close()
 		}
 	})
+}
+
+// emergencyStop cancels all active exec runs and sessions, kills their process
+// trees via cancellation/termination, and enforces the lockdown iptables chain
+// (only root RETURN + catch-all reject remain) so raw/proxy allow rules are gone.
+func (r *Runner) emergencyStop() error {
+	r.mu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(r.active))
+	for _, c := range r.active {
+		cancels = append(cancels, c)
+	}
+	sessions := make([]*session, 0, len(r.sessions))
+	for _, s := range r.sessions {
+		sessions = append(sessions, s)
+	}
+	r.mu.Unlock()
+	for _, c := range cancels {
+		c()
+	}
+	for _, s := range sessions {
+		s.requestTerminate()
+	}
+	if r.ipt != nil {
+		if err := r.ipt.lockdown(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *Runner) handleEmergencyStop(w http.ResponseWriter, _ *http.Request) {
+	if err := r.emergencyStop(); err != nil {
+		writeSandboxError(w, http.StatusInternalServerError, "emergency stop failed")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"ok":true}`)
 }
 
 // Run starts the runner and blocks until ctx is canceled or a signal arrives.

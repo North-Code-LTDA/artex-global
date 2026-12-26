@@ -373,6 +373,83 @@ func normalizeDirectCIDRs(in []string) []string {
 	return out
 }
 
+// selfTestRootless boots one minimal /bin/true run through the full rootless
+// helper/namespace/rootfs/seccomp path at sidecar startup. It fails closed at
+// boot if the host/kernel/AppArmor/seccomp deployment cannot support Option A,
+// so deploy smoke detects a broken sandbox before serving any agent command.
+func (r *Runner) selfTestRootless() error {
+	if r == nil {
+		return errors.New("nil runner")
+	}
+	uid, gid, err := r.allocRunIDs(1)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		r.mu.Lock()
+		delete(r.usedUIDs, uid)
+		delete(r.taskGIDs, 1)
+		delete(r.usedGIDs, gid)
+		r.mu.Unlock()
+	}()
+	runID := fmt.Sprintf("%032x", uint64(time.Now().UnixNano()))
+	runDir := filepath.Join("/tmp", "artex-run-"+runID)
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		return fmt.Errorf("create selftest dir: %w", err)
+	}
+	defer os.RemoveAll(runDir)
+	if err := os.Chown(runDir, uid, gid); err != nil {
+		return fmt.Errorf("chown selftest dir: %w", err)
+	}
+	if err := os.Chmod(runDir, 0o700); err != nil {
+		return fmt.Errorf("chmod selftest dir: %w", err)
+	}
+	ws := filepath.Join(runDir, "ws")
+	if err := os.Mkdir(ws, 0o700); err != nil {
+		return fmt.Errorf("create selftest workspace: %w", err)
+	}
+	if err := os.Chown(ws, uid, gid); err != nil {
+		return fmt.Errorf("chown selftest workspace: %w", err)
+	}
+	if err := os.Chmod(ws, 0o700); err != nil {
+		return fmt.Errorf("chmod selftest workspace: %w", err)
+	}
+	cfg := helperConfig{
+		RunID: runID, OuterUID: uid, OuterGID: gid, Workspace: ws, RunDir: runDir,
+		Argv: []string{"/bin/true"}, Env: []string{"PATH=" + childPath},
+		Hostname: sandboxHostname(runID), TimeoutMS: 15000,
+		NProc: defaultNProc, NoFile: defaultNoFile, FSize: defaultFSize,
+	}
+	out := &limitedBuffer{limit: 16 << 10}
+	cmd, err := startRootless(cfg, nil, out, out)
+	if err != nil {
+		return fmt.Errorf("start selftest: %w", err)
+	}
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
+	var waitErr error
+	select {
+	case waitErr = <-waitCh:
+	case <-time.After(20 * time.Second):
+		killTree(cmd.Process.Pid, uid)
+		select {
+		case <-waitCh:
+		case <-time.After(2 * time.Second):
+		}
+		waitErr = errors.New("selftest timed out")
+	}
+	killUID(uid)
+	waitUIDGone(uid, time.Second)
+	if waitErr != nil {
+		msg := strings.TrimSpace(out.String())
+		if len(msg) > 800 {
+			msg = msg[:800]
+		}
+		return fmt.Errorf("selftest failed: %v: %s", waitErr, msg)
+	}
+	return nil
+}
+
 // killTree kills the launcher's process group and every process carrying the
 // run's unique outer UID (closing setsid/double-fork escapes and descendants).
 func killTree(pid, uid int) {

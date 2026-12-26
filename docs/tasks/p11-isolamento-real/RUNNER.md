@@ -193,3 +193,43 @@ go test ./sandbox   # ok github.com/Autumn-27/artex/sandbox 0.031s
   `TestRunnerIsolationIntegration` → `PASS (38.74s)`; `go build ./...`, `go vet ./...`,
   `go test ./sandbox`, `go test ./agent ./egress ./mcphttp ./redteam ./evidence ./report`
   e frontend `tsc --noEmit`, 39 testes vitest, `check:i18n` (3745 chaves/6 locales) verdes.
+
+
+## Correções pós-revisão P11 (fail-closed e isolamento total)
+
+- **MCP sem fallback unconfined:** `connectForRun` exige `RunInfo.TaskID>0` e contexto
+  de tarefa; `connectMCP` valida erros localizados e retorna
+  `errMCPUnconfinedDisabled`; `discoverAndCacheMCP` também falha sem task e
+  `discoverEmptyMCPsOnStartup` é no-op (não spawna `browser`/stdio/HTTP/SSE no boot).
+  Conversas triggered de tarefas pentest/redteam recebem `RunInfo` completo (TaskID/
+  ExplorationID/EngagementMode/SessionID) para resolverem sandbox/escopo; chat sem task
+  falha fechado para MCP. `pgSaveMCP` não auto-descobre sem sandbox.
+- **IPv6 fail-closed:** `newIPTablesManager` detecta rota IPv6 default
+  (`/proc/net/ipv6_route` em interface não-loopback) e falha o start se `ip6tables`
+  não estiver disponível/operacional; `ipv6DefaultRouteIn` tem teste unitário.
+- **Revogação fail-closed:** `egress.Proxy` e `toolTokenBroker` marcam estado `degraded`
+  se a persistência do ledger falhar (autenticação/validação/emissão passam a negar);
+  em restart, grants/tokens emitidos por instância anterior são invalidados fail-closed
+  (não ressuscitam mesmo se uma revogação não pôde ser persistida); tombstones de
+  revogação de tool tokens permanecem persistidos até expirar. Testes de restart,
+  degradação e corrupção/permissões.
+- **raw_sockets:** kill switch verificado antes do opt-in em `capabilityFeatureValue`;
+  timeout do run é limitado ao fim da janela autorizada (`policy.window_end`), e o
+  toggle do kill switch chama `emergencySandboxStop` (endpoint runner
+  `/v1/emergency-stop`): cancela execs/sessões ativos e aplica lockdown iptables
+  (somente root RETURN + catch-all REJECT). Sem netns por run, portas/métodos não são
+  filtrados no allowlist raw (qualquer porta para os prefixos autorizados) — documentado.
+- **Sessões/attach:** endpoint `POST /v1/session/cancel?id=` + `Client.CancelSession`;
+  falha de attach/initialize no MCP revoga token e cancela a sessão no runner; teste de
+  integração cobre cancelamento.
+- **Boot self-test rootless:** `Runner.Start` executa `/bin/true` pelo caminho
+  rootless completo (namespaces/rootfs/pivot/seccomp/AppArmor) antes de ouvir o socket;
+  falha derruba o sidecar no boot, coberto pelo smoke de deploy.
+- **Deploy:** `ensure_sandbox_apparmor` valida/carrega o perfil a partir do compose novo
+  antes de backup/mutar compose/.env/containers; smoke verifica seccomp/apparmor/
+  systempaths e `/proc/self/attr/current` do sidecar.
+- **websearch proxy:** comparação do token Basic com `subtle.ConstantTimeCompare`;
+  teste de CONNECT autenticado permitido/negado sem código morto.
+- **Residuais atualizados:** ver `SPEC.md`/`SUMMARY.md` (egress_guard_enabled=false,
+  proxy token do toolchain em argv/env server-side, token estático loopback do search
+  proxy, descoberta MCP adiada para runs, integração admin ScopeSentry).

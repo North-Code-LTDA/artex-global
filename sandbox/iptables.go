@@ -3,6 +3,7 @@ package sandbox
 import (
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -92,11 +93,42 @@ func (m *iptablesManager) setup() error {
 		if err := m.setupChain(m.ip6); err == nil {
 			m.ipv6OK = true
 		}
-		// If IPv6 is unavailable in the kernel/container, IPv4 rules still
-		// isolate the sandbox. If IPv6 later becomes usable with no rules,
-		// Docker's default network has no IPv6 route anyway.
+	}
+	// Fail closed if the container actually has an IPv6 default route but
+	// ip6tables isolation is unavailable: non-root run UIDs would otherwise
+	// bypass the proxy/raw allowlist over IPv6. When no IPv6 route exists
+	// (the normal Docker default network), IPv4 + the absent route is safe.
+	if !m.ipv6OK && ipv6DefaultRouteUsable() {
+		return fmt.Errorf("sandbox: IPv6 default route present but ip6tables isolation unavailable (fail-closed)")
 	}
 	return nil
+}
+
+// ipv6DefaultRouteUsable reports whether /proc/net/ipv6_route contains a
+// default route (::/0) on a non-loopback interface. It is a small parser kept
+// separate for unit tests.
+func ipv6DefaultRouteUsable() bool {
+	raw, err := os.ReadFile("/proc/net/ipv6_route")
+	if err != nil {
+		return false
+	}
+	return ipv6DefaultRouteIn(string(raw))
+}
+
+func ipv6DefaultRouteIn(data string) bool {
+	for _, line := range strings.Split(data, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 10 {
+			continue
+		}
+		if f[0] != "00000000000000000000000000000000" || f[1] != "00" {
+			continue
+		}
+		if f[9] != "lo" {
+			return true
+		}
+	}
+	return false
 }
 
 // directCIDR is a validated raw-socket destination prefix.
@@ -270,6 +302,23 @@ func (m *iptablesManager) removeRunLocked(uid, proxyPort, apiPort int, directCID
 		}
 	}
 	return firstErr
+}
+
+// lockdown flushes all dynamic per-run rules and restores only the trusted
+// root RETURN + catch-all REJECT layout (kill-switch emergency stop). Active
+// runs are terminated by the runner; future runs re-add their rules normally.
+func (m *iptablesManager) lockdown() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.setupChain(m.ip4); err != nil {
+		return err
+	}
+	if m.ipv6OK && m.ip6 != "" {
+		if err := m.setupChain(m.ip6); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (m *iptablesManager) close() {

@@ -1010,6 +1010,16 @@ for line in sys.stdin:
 		return !chainHasDport() && runDirGone(sessTimeoutRun) && !procCmdlineContains("artex-session-timeout-sentinel")
 	})
 
+	// 9c) Canceling a session via API terminates and cleans it (attach-failure path).
+	cancelSID, cancelRun, _ := startSession(7, workDir, []string{"python3", "-c", "import time; time.sleep(60)", "artex-cancel-sentinel"}, 60000, false, nil)
+	waitFor(2*time.Second, "cancel-test session active", func() bool { return chainHasDport() })
+	if err := client.CancelSession(context.Background(), cancelSID); err != nil {
+		t.Fatalf("CancelSession: %v", err)
+	}
+	waitFor(6*time.Second, "session cancel cleanup", func() bool {
+		return !chainHasDport() && runDirGone(cancelRun) && !procCmdlineContains("artex-cancel-sentinel")
+	})
+
 	// 10) Expired grants are rejected (fail-closed).
 	expiredRunID := fmt.Sprintf("%032x", grantSeq.Add(1))
 	expiredG := Grant{RunID: expiredRunID, TaskID: 7, ProxyToken: proxyToken, CAPEM: caPEM, ExpiresAt: time.Now().Add(-time.Hour).Unix()}

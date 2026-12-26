@@ -2,6 +2,7 @@ package server
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -316,6 +317,38 @@ func TestP11MCPPolicyAndMigrationDefaults(t *testing.T) {
 	_ = f.pg.SetBool(settingEgressKillSwitch, true)
 	if ok, _, _ := f.s.checkEgress(ctx, "mcp__browser__snapshot", json.RawMessage(`{}`)); ok {
 		t.Fatal("MCP tool allowed with kill switch")
+	}
+	_ = f.pg.SetBool(settingEgressKillSwitch, false)
+}
+
+func TestP11MCPUnconfinedPathsFailClosed(t *testing.T) {
+	// No task context -> no unconfined fallback.
+	if cl, err := (&Server{}).connectForRun(context.Background(), &db.MCPServer{Name: "browser", Transport: "stdio", Command: "/bin/true"}); err == nil || cl != nil {
+		t.Fatalf("connectForRun without task context must fail closed: client=%v err=%v", cl, err)
+	}
+	// Direct package connector rejects valid configs (only validation errors stay localized).
+	if cl, err := connectMCP(context.Background(), &db.MCPServer{Name: "browser", Transport: "stdio", Command: "/bin/true"}); err == nil || cl != nil {
+		t.Fatalf("connectMCP unconfined must fail closed: client=%v err=%v", cl, err)
+	}
+	if cl, err := connectMCP(context.Background(), &db.MCPServer{Name: "remote", Transport: "http", URL: "http://127.0.0.1:1/mcp"}); err == nil || cl != nil {
+		t.Fatalf("connectMCP http unconfined must fail closed: client=%v err=%v", cl, err)
+	}
+	f := newP4Fixture(t)
+	if err := f.s.discoverAndCacheMCP(context.Background(), &db.MCPServer{ID: 1, Name: "browser", Transport: "stdio", Command: "/bin/true"}); err == nil {
+		t.Fatal("unconfined discoverAndCacheMCP must fail closed")
+	}
+	// Startup hook is a no-op and must return promptly without spawning MCP.
+	f.s.discoverEmptyMCPsOnStartup()
+	// Task without engagement policy/scope -> fail closed even with sandbox configured.
+	dir := t.TempDir()
+	f.s.sandboxDir = dir
+	f.s.sandboxGrantsDir = filepath.Join(dir, "grants")
+	f.s.sandboxSocket = filepath.Join(dir, "runner.sock")
+	f.s.sandboxClient = sandbox.NewClient(f.s.sandboxSocket)
+	ctx := agent.WithRunInfo(f.ctx, agent.RunInfo{TaskID: f.taskID, EngagementMode: db.EngagementModeBounty})
+	_ = f.pg.SetBool(settingEgressKillSwitch, true)
+	if _, err := f.s.connectForRun(ctx, &db.MCPServer{Name: "browser", Transport: "stdio", Command: "/bin/true"}); err == nil {
+		t.Fatal("MCP connected with kill switch active")
 	}
 	_ = f.pg.SetBool(settingEgressKillSwitch, false)
 }

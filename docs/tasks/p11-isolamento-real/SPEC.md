@@ -56,8 +56,23 @@ verificado e corrigir dalfox/arjun/wrappers sem afrouxar autorização/escopo/Ro
    server/db/frontend/toolchain, QA independente + reviewer + deploy backup/smoke/rollback.
 
 ## Fora de escopo / residuais documentados
-- PTY interativo e background tasks dentro do sandbox (desabilitados honestamente).
+- PTY interativo e background tasks dentro do sandbox (desabilitados honestamente em
+  todos os modos; capability `unsupported_in_sandbox`).
 - Vault/credenciais reais/pivôs/SOCKS/C2 nativos (P12).
 - Interpretadores/scripts dinâmicos: confinamento garantido pelo sandbox/iptables/proxy;
   o guard estático permanece defesa em profundidade (sem confiar nele para rede).
 - Netns por run/cgroup por run/`/etc`,`/var` template (rede owner-match; RLIMIT/PID ns).
+- `egress_guard_enabled=false` (diagnóstico legado P10): o proxy pinado libera escopo/
+  política/janela enquanto o toggle estiver desligado (kill switch continua bloqueando);
+  não usar em campanha real. Documentado como residual de diagnóstico.
+- Token efêmero do proxy pinado em argv/env dos binários server-side do toolchain
+  (dalfox/arjun/ffuf/etc.) durante a execução no container do servidor: redigido da
+  saída; `/proc/<pid>` do servidor é root-only. Evolução: forwarder/arquivo 0400 por run.
+- Proxy de web_search usa token loopback estático por boot do servidor (comparação
+  constant-time) e allowlist do host do backend; rotação por run fica para P12.
+- Descoberta/cache de tools MCP não roda mais no boot nem em refresh administrativo sem
+  task (não há spawn unconfined); tools são conectadas por run em sessão sandbox/proxy.
+- Integrações administrativas ScopeSentry (cliente MCP HTTP do servidor para sincronizar
+  dados de programa) permanecem server-side fora do sandbox de agente.
+- Migração `p11_default_capabilities_v1` reativa browser MCP e web_search dos builtins
+  uma única vez (default-on); toggles posteriores são respeitados.

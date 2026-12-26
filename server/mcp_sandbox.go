@@ -170,9 +170,8 @@ func (s *Server) connectForRun(ctx context.Context, m *db.MCPServer) (mcpClient,
 		return nil, errors.New("mcp: nil server")
 	}
 	ri := agent.RunInfoFrom(ctx)
-	hasTask := ri.TaskID > 0 && s != nil && s.m != nil && s.m.pg != nil
-	if !hasTask {
-		return connectMCP(ctx, m)
+	if ri.TaskID <= 0 || s == nil || s.m == nil || s.m.pg == nil {
+		return nil, errors.New("mcp: task context is required for MCP connections (unconfined fallback disabled; fail-closed)")
 	}
 	mode, err := s.requireMCPPolicy(ctx, ri)
 	if err != nil {
@@ -237,16 +236,13 @@ func (s *Server) connectForRun(ctx context.Context, m *db.MCPServer) (mcpClient,
 		if err != nil {
 			return nil, err
 		}
-		if s.sandboxClient != nil && s.sandboxSocket != "" && s.sandboxDir != "" && s.sandboxGrantsDir != "" && s.egressProxy != nil {
-			return s.startSandboxMCP(ctx, ri, m, command, args, ttl)
-		}
-		if agent.RequiresSandbox(ri.EngagementMode) {
-			return nil, errors.New("mcp: sandbox sidecar is not configured (fail-closed)")
-		}
 		if command == "" {
 			return nil, errors.New("mcp: stdio server command missing")
 		}
-		return mcp.NewStdioClient(ctx, m.Name, command, jsonStrMap(m.Env), args...)
+		if s.sandboxClient == nil || s.sandboxSocket == "" || s.sandboxDir == "" || s.sandboxGrantsDir == "" || s.egressProxy == nil {
+			return nil, errors.New("mcp: sandbox sidecar is not configured (fail-closed; no local fallback)")
+		}
+		return s.startSandboxMCP(ctx, ri, m, command, args, ttl)
 	default:
 		return nil, fmt.Errorf("mcp: unsupported transport %q", m.Transport)
 	}
@@ -346,8 +342,9 @@ func (s *Server) startSandboxMCP(ctx context.Context, ri agent.RunInfo, m *db.MC
 	defer acancel()
 	conn, err := s.sandboxClient.AttachSession(attachCtx, started.SessionID)
 	if err != nil {
-		// Cannot cancel the session on this API path; closing grant not enough.
-		// The runner timeout bounds any unattached session.
+		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = s.sandboxClient.CancelSession(cctx, started.SessionID)
+		ccancel()
 		return nil, fmt.Errorf("mcp: sandbox session attach failed: %w", err)
 	}
 	sc := newSandboxStdioClient(m.Name, conn)

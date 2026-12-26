@@ -791,15 +791,29 @@ func (s *Server) runConversationTurnForTask(ctx context.Context, cancel context.
 	if isVerifier {
 		verifBudgetGuard = budgetWrapped
 	} else if sourceTaskID > 0 && s.m != nil && s.m.pg != nil {
-		if pt, ptErr := s.m.pg.GetTask(sourceTaskID); ptErr == nil && pt != nil && pt.EngagementMode == db.EngagementModeBounty {
-			if err := s.applyTriggeredBountyRuntime(&ctx, &ca, c, pt); err != nil {
-				finishReason = err.Error()
-				if ctx.Err() == nil {
-					_, _ = s.m.pg.AppendConvActivity(c.ID, db.Activity{Worker: c.AgentKey, Kind: "text", IsError: true,
-						Summary: transcriptErrorSummary("", err.Error()), Detail: err.Error()})
+		if pt, ptErr := s.m.pg.GetTask(sourceTaskID); ptErr == nil && pt != nil {
+			if pt.EngagementMode == db.EngagementModeBounty {
+				if err := s.applyTriggeredBountyRuntime(&ctx, &ca, c, pt); err != nil {
+					finishReason = err.Error()
+					if ctx.Err() == nil {
+						_, _ = s.m.pg.AppendConvActivity(c.ID, db.Activity{Worker: c.AgentKey, Kind: "text", IsError: true,
+							Summary: transcriptErrorSummary("", err.Error()), Detail: err.Error()})
+					}
+					_ = s.m.pg.TouchConversation(c.ID)
+					return
 				}
-				_ = s.m.pg.TouchConversation(c.ID)
-				return
+			} else {
+				// P11: triggered pentest/redteam conversations also carry the
+				// source task RunInfo so sandboxed tools/MCP resolve the task
+				// scope/RoE policy instead of falling back unconfined.
+				ri := agent.RunInfoFrom(ctx)
+				ri.TaskID = pt.ID
+				ri.ExplorationID = pt.ExplorationID
+				ri.EngagementMode = pt.EngagementMode
+				if ri.SessionID == "" {
+					ri.SessionID = s.convBusyKey(c.ID)
+				}
+				ctx = agent.WithRunInfo(ctx, ri)
 			}
 		}
 	}

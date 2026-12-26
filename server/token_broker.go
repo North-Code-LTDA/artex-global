@@ -113,17 +113,21 @@ func (s *Server) initToolTokenBroker() {
 		}
 	}
 	now := time.Now().Unix()
-	for _, e := range lf.Issued {
-		if validLedgerHash(e.Hash) && e.ExpiresAt > now {
-			s.issuedToolTokens[e.Hash] = e.ExpiresAt
-		}
-	}
+	// Fail-closed restart policy: issued wrapper tokens from a previous server
+	// instance are never accepted after restart (all runs/toolchain sessions are
+	// gone; a revocation persist failure must not resurrect a revoked token).
+	// Revoked tombstones are retained for audit until natural expiry.
 	for _, e := range lf.Revoked {
 		if validLedgerHash(e.Hash) && e.ExpiresAt > now {
 			s.revokedToolTokens[e.Hash] = e.ExpiresAt
 		}
 	}
+	s.issuedToolTokens = map[string]int64{}
+	s.toolTokenDegraded = false
 	_ = s.persistToolTokenLedgerLocked()
+	if len(lf.Issued) > 0 {
+		log.Printf("[token-broker] invalidated %d prior-instance tool token(s) on restart (fail-closed)", len(lf.Issued))
+	}
 }
 
 func validLedgerHash(h string) bool {
@@ -198,6 +202,9 @@ func (s *Server) registerIssuedToolToken(token string, expires time.Time) error 
 	hash := tokenSHA256(token)
 	s.toolTokenLedgerMu.Lock()
 	defer s.toolTokenLedgerMu.Unlock()
+	if s.toolTokenDegraded {
+		return fmt.Errorf("token broker degraded (fail-closed)")
+	}
 	if s.issuedToolTokens == nil {
 		s.issuedToolTokens = map[string]int64{}
 	}
@@ -207,6 +214,7 @@ func (s *Server) registerIssuedToolToken(token string, expires time.Time) error 
 	s.issuedToolTokens[hash] = expires.Unix()
 	if err := s.persistToolTokenLedgerLocked(); err != nil {
 		delete(s.issuedToolTokens, hash)
+		s.toolTokenDegraded = true
 		return fmt.Errorf("token broker ledger persist: %w", err)
 	}
 	return nil
@@ -219,7 +227,7 @@ func (s *Server) isToolTokenIssued(token string, now int64) bool {
 	hash := tokenSHA256(token)
 	s.toolTokenLedgerMu.Lock()
 	defer s.toolTokenLedgerMu.Unlock()
-	if s.issuedToolTokens == nil {
+	if s.toolTokenDegraded || s.issuedToolTokens == nil {
 		return false
 	}
 	exp, ok := s.issuedToolTokens[hash]

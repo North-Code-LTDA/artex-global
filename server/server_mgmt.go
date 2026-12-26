@@ -1052,17 +1052,10 @@ func (s *Server) pgSaveMCP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	// On initial add, auto-discover + cache the tool list so the UI shows it right
-	// away (bounded so a slow/broken server can't hang the request). Skipped on
-	// plain updates (e.g. enable toggles) to avoid re-spawning the server each time.
-	if isNew && m.Enabled {
-		m.ID = id
-		ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
-		if derr := s.discoverAndCacheMCP(ctx, &m); derr != nil {
-			log.Printf("[mcp] tool discovery failed after adding %s: %v", m.Name, derr)
-		}
-		cancel()
-	}
+	// P11: do not spawn/discover the MCP server here — every MCP connection is
+	// task-scoped and runs in the rootless sandbox (stdio) or through the pinned
+	// egress proxy (http/sse). The tool list is discovered live in each run.
+	_ = isNew
 	writeJSON(w, 200, map[string]any{"id": id})
 }
 

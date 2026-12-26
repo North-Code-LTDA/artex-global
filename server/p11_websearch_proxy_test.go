@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bufio"
+	"encoding/base64"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,14 +13,25 @@ import (
 	"testing"
 )
 
-func TestP11WebSearchProxyAuthAllowlistAndUpstream(t *testing.T) {
+func TestP11WebSearchProxyAuthAllowlistUpstreamAndConnect(t *testing.T) {
 	var upstreamHits atomic.Int64
-	var lastHost atomic.Value
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamHits.Add(1)
-		lastHost.Store(r.Host)
 		if r.Method == http.MethodConnect {
-			w.WriteHeader(http.StatusMethodNotAllowed)
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			c, rw, err := hj.Hijack()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+			_, _ = rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
+			_ = rw.Flush()
+			line, _ := rw.ReadString('\n')
+			_, _ = io.WriteString(c, "upstream-tunnel:"+line)
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain")
@@ -40,7 +54,6 @@ func TestP11WebSearchProxyAuthAllowlistAndUpstream(t *testing.T) {
 	// Unauthenticated direct request must get 407.
 	req, _ := http.NewRequest(http.MethodGet, "http://html.duckduckgo.com/html/", nil)
 	rawClient := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: proxyURL.Host})}}
-	// ProxyURL without creds would also be unauthenticated; add no auth header.
 	resp, err := rawClient.Do(req)
 	if err != nil {
 		t.Fatalf("unauth request: %v", err)
@@ -78,24 +91,78 @@ func TestP11WebSearchProxyAuthAllowlistAndUpstream(t *testing.T) {
 	if upstreamHits.Load() != before {
 		t.Fatal("disallowed host reached upstream proxy")
 	}
-	// Disallowed CONNECT host is rejected (raw CONNECT through proxy).
-	proxyURL2 := *proxyURL
-	proxyURL2.User = url.UserPassword("artex-search", g.token)
-	tr := &http.Transport{Proxy: http.ProxyURL(&proxyURL2)}
-	_ = tr
-	creq, _ := http.NewRequest(http.MethodConnect, "http://evil.example:443", nil)
-	_ = creq
-	// Use direct raw request to guard with valid auth for CONNECT evil.example.
-	connReq, _ := http.NewRequest(http.MethodConnect, "http://"+proxyURL.Host, nil)
-	_ = connReq
-	// Simpler: issue authenticated CONNECT via helper transport proxy to guard.
-	pr, _ := url.Parse(g.ProxyURL())
-	cl := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pr), ForceAttemptHTTP2: false}}
-	// TLS to evil.example through guard must fail with policy block before DNS.
-	if _, err := cl.Get("https://evil.example/"); err == nil {
-		t.Fatal("disallowed HTTPS CONNECT unexpectedly succeeded")
+
+	// Raw CONNECT helper on the guard's loopback address.
+	connect := func(host, auth string) string {
+		t.Helper()
+		conn, derr := net.Dial("tcp", proxyURL.Host)
+		if derr != nil {
+			t.Fatalf("dial guard: %v", derr)
+		}
+		defer conn.Close()
+		hdrs := "CONNECT " + host + " HTTP/1.1\r\nHost: " + host + "\r\n"
+		if auth != "" {
+			hdrs += "Proxy-Authorization: Basic " + auth + "\r\n"
+		}
+		hdrs += "\r\n"
+		if _, werr := io.WriteString(conn, hdrs); werr != nil {
+			t.Fatalf("write CONNECT: %v", werr)
+		}
+		br := bufio.NewReader(conn)
+		line, rerr := br.ReadString('\n')
+		if rerr != nil {
+			t.Fatalf("read CONNECT status: %v", rerr)
+		}
+		for {
+			h, herr := br.ReadString('\n')
+			if herr != nil {
+				t.Fatalf("read CONNECT headers: %v", herr)
+			}
+			if strings.TrimSpace(h) == "" {
+				break
+			}
+		}
+		return strings.TrimSpace(line)
+	}
+	auth := base64.StdEncoding.EncodeToString([]byte("artex-search:" + g.token))
+	// Disallowed CONNECT is rejected without upstream traffic.
+	before = upstreamHits.Load()
+	status := connect("evil.example:443", auth)
+	if !strings.Contains(status, "403") {
+		t.Fatalf("disallowed CONNECT status=%q want 403", status)
 	}
 	if upstreamHits.Load() != before {
-		t.Fatal("disallowed HTTPS CONNECT reached upstream proxy")
+		t.Fatal("disallowed CONNECT reached upstream proxy")
+	}
+	// Allowed CONNECT tunnels through the operator upstream proxy.
+	status = connect("html.duckduckgo.com:443", auth)
+	if !strings.Contains(status, "200") {
+		t.Fatalf("allowed CONNECT status=%q want 200", status)
+	}
+	// Re-dial for payload exchange (helper closed the first conn): do it inline.
+	conn, derr := net.Dial("tcp", proxyURL.Host)
+	if derr != nil {
+		t.Fatal(derr)
+	}
+	defer conn.Close()
+	_, _ = io.WriteString(conn, "CONNECT html.duckduckgo.com:443 HTTP/1.1\r\nHost: html.duckduckgo.com:443\r\nProxy-Authorization: Basic "+auth+"\r\n\r\n")
+	br2 := bufio.NewReader(conn)
+	line2, _ := br2.ReadString('\n')
+	if !strings.Contains(line2, "200") {
+		t.Fatalf("CONNECT status=%q", line2)
+	}
+	for {
+		h, herr := br2.ReadString('\n')
+		if herr != nil {
+			t.Fatal(herr)
+		}
+		if strings.TrimSpace(h) == "" {
+			break
+		}
+	}
+	_, _ = io.WriteString(conn, "hello\n")
+	echo, eerr := br2.ReadString('\n')
+	if eerr != nil || !strings.Contains(echo, "upstream-tunnel:hello") {
+		t.Fatalf("CONNECT tunnel echo=%q err=%v", echo, eerr)
 	}
 }

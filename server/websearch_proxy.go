@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
@@ -122,7 +123,10 @@ func (p *webSearchProxy) authenticated(r *http.Request) bool {
 		return false
 	}
 	user, pass, ok := strings.Cut(string(raw), ":")
-	return ok && user == "artex-search" && pass == p.token
+	if !ok || user != "artex-search" || len(pass) != len(p.token) {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(pass), []byte(p.token)) == 1
 }
 
 func (p *webSearchProxy) upstreamProxy() *url.URL {

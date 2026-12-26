@@ -39,23 +39,28 @@ func TestP11ToolTokenLedgerPersistsIssuedAndRevokedAcrossRestart(t *testing.T) {
 		t.Fatal("issued token not found")
 	}
 	s2 := mk()
-	if !s2.isToolTokenIssued(token, time.Now().Unix()) {
-		t.Fatal("issued token lost across restart")
+	if s2.isToolTokenIssued(token, time.Now().Unix()) {
+		t.Fatal("prior-instance tool token still issued after fail-closed restart")
 	}
-	s2.revokeToolToken(token, exp)
-	if s2.isToolTokenIssued(token, time.Now().Unix()) || !s2.isToolTokenRevoked(token, time.Now().Unix()) {
+	// Revoke on the new instance and verify the tombstone persists across restart
+	// while issued tokens are never resurrected.
+	tok2 := "v1.7.0." + "9999999999" + "." + strings.Repeat("d", 64)
+	if err := s2.registerIssuedToolToken(tok2, exp); err != nil {
+		t.Fatal(err)
+	}
+	s2.revokeToolToken(tok2, exp)
+	if s2.isToolTokenIssued(tok2, time.Now().Unix()) || !s2.isToolTokenRevoked(tok2, time.Now().Unix()) {
 		t.Fatal("revocation state wrong in memory")
 	}
 	s3 := mk()
-	if s3.isToolTokenIssued(token, time.Now().Unix()) {
-		t.Fatal("revoked token still issued after restart")
+	if s3.isToolTokenIssued(tok2, time.Now().Unix()) || s3.isToolTokenIssued(token, time.Now().Unix()) {
+		t.Fatal("old/revoked token still issued after restart")
 	}
-	if !s3.isToolTokenRevoked(token, time.Now().Unix()) {
-		t.Fatal("revocation did not survive restart")
+	if !s3.isToolTokenRevoked(tok2, time.Now().Unix()) {
+		t.Fatal("revocation tombstone did not survive restart")
 	}
-	// Expired revocation record is pruned at load.
 	raw, _ = os.ReadFile(ledger)
-	if !strings.Contains(string(raw), tokenSHA256(token)) {
+	if !strings.Contains(string(raw), tokenSHA256(tok2)) {
 		t.Fatal("revoked hash not persisted")
 	}
 }
