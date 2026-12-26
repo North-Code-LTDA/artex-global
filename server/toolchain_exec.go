@@ -123,8 +123,8 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pol := egress.BuildPolicy(data, s.egressResolver)
-	target := strings.TrimSpace(req.Target)
-	if target == "" || len(target) > 2048 {
+	target := req.Target
+	if target == "" || len(target) > 2048 || target != strings.TrimSpace(target) || strings.ContainsAny(target, "\r\n\t\x00") {
 		fail(http.StatusBadRequest, "invalid target")
 		return
 	}
@@ -315,15 +315,8 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 		}
 		return []string{host}, "", false, nil
 	case "dnsx":
-		host := strings.ToLower(strings.TrimSpace(target))
-		if strings.Contains(host, "://") {
-			u, err := url.Parse(host)
-			if err != nil || u.Hostname() == "" {
-				return nil, "", false, errors.New("invalid DNS target")
-			}
-			host = u.Hostname()
-		}
-		if host == "" {
+		host, err := normalizeToolchainHost(target, true)
+		if err != nil {
 			return nil, "", false, errors.New("invalid DNS target")
 		}
 		if err := s.checkToolchainScope(ctx, pol, host, "", ""); err != nil {

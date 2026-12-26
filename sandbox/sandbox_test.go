@@ -201,7 +201,7 @@ func TestBuildChildEnvStripsSecretsAndResetsProxy(t *testing.T) {
 		"HTTP_PROXY=http://evil:1",
 		"SSL_CERT_FILE=/etc/evil",
 		"ARTEX_TASK_ID=999",
-	}, 3456, 4567, "/tmp/ca.pem")
+	}, 3456, 4567, "/tmp/ca.pem", "/tmp/artex-run-test")
 	joined := strings.Join(env, "\n")
 	for _, bad := range []string{"leak", "evil", "ARTEX_TOOL_TOKEN", "HTTP_PROXY=http://evil"} {
 		if strings.Contains(joined, bad) {
@@ -209,6 +209,8 @@ func TestBuildChildEnvStripsSecretsAndResetsProxy(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
+		"HOME=/tmp/artex-run-test",
+		"TMPDIR=/tmp/artex-run-test",
 		"HTTP_PROXY=http://127.0.0.1:3456",
 		"HTTPS_PROXY=http://127.0.0.1:3456",
 		"SSL_CERT_FILE=/tmp/ca.pem",
@@ -281,5 +283,60 @@ func TestConsumeGrantRejectsBadModeAndSymlink(t *testing.T) {
 	}
 	if _, err := os.Stat(target); err != nil {
 		t.Fatal("symlink target should not be removed")
+	}
+}
+
+func TestPrepareWorkDirDoesNotFollowSymlink(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "task")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(base, "outside-secret")
+	if err := os.WriteFile(target, []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(target, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(root, "script.sh")
+	if err := os.WriteFile(inside, []byte("#!/bin/sh\n"), 0o744); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "evil-link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareWorkDir(root, os.Getgid()); err != nil {
+		t.Fatalf("prepareWorkDir: %v", err)
+	}
+	// Target of the symlink outside the workspace must keep its mode.
+	ti, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ti.Mode().Perm() != 0o644 {
+		t.Fatalf("symlink target mode changed to %o", ti.Mode().Perm())
+	}
+	// Symlink remains a symlink.
+	li, err := os.Lstat(link)
+	if err != nil || li.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink was followed/replaced: %v %v", li, err)
+	}
+	// Regular file gets group rw (plus preserved execute) and no other bits.
+	fi, err := os.Stat(inside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o770 {
+		t.Fatalf("inside script mode = %o, want 770", fi.Mode().Perm())
+	}
+	// Isolation root is 0770 + setgid.
+	ri, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ri.Mode().Perm() != 0o770 || ri.Mode()&os.ModeSetgid == 0 {
+		t.Fatalf("root dir mode = %v, want 0770+setgid", ri.Mode())
 	}
 }

@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -321,6 +324,251 @@ func isStaticAssetURL(raw string) bool {
 	return sandboxStaticAssetExts[strings.ToLower(path[dot:])]
 }
 
+// confinedFileTool keeps the SDK Read/Write/Edit/LS implementations but
+// confines every path operation to the current task/session workspace via
+// os.Root (no absolute paths outside it, no symlink escapes).
+type confinedFileTool struct {
+	actool.CoreTool
+}
+
+func newConfinedFileTool(base actool.CoreTool) actool.CoreTool {
+	return &confinedFileTool{CoreTool: base}
+}
+
+func workspaceRelativePath(rootPath, raw string) (string, error) {
+	if strings.ContainsRune(raw, 0) {
+		return "", errors.New("invalid path")
+	}
+	if filepath.IsAbs(raw) {
+		rel, err := filepath.Rel(filepath.Clean(rootPath), filepath.Clean(raw))
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+			return "", errors.New("path is outside the task workspace")
+		}
+		return rel, nil
+	}
+	rel := filepath.Clean(raw)
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return "", errors.New("path is outside the task workspace")
+	}
+	return rel, nil
+}
+
+func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
+	if !RequiresSandbox(RunInfoFrom(ctx).EngagementMode) {
+		return t.CoreTool.Call(ctx, input, tc)
+	}
+	if tc == nil || strings.TrimSpace(tc.WorkingDir) == "" {
+		return actool.Errorf("Error: task workspace is unavailable"), nil
+	}
+	rootPath := filepath.Clean(tc.WorkingDir)
+	if !filepath.IsAbs(rootPath) {
+		return actool.Errorf("Error: task workspace is not absolute"), nil
+	}
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		return actool.Errorf("Error: task workspace unavailable: " + err.Error()), nil
+	}
+	defer root.Close()
+	switch t.Name() {
+	case "Read":
+		var in struct {
+			FilePath string `json:"file_path"`
+			Offset   int    `json:"offset"`
+			Limit    int    `json:"limit"`
+		}
+		if err := json.Unmarshal(input, &in); err != nil {
+			return actool.Errorf("Error: " + err.Error()), nil
+		}
+		if strings.TrimSpace(in.FilePath) == "" {
+			return actool.Errorf("Error: file_path is required"), nil
+		}
+		rel, rerr := workspaceRelativePath(rootPath, in.FilePath)
+		if rerr != nil {
+			return actool.Errorf("Error: " + rerr.Error()), nil
+		}
+		info, serr := root.Stat(rel)
+		if serr != nil {
+			return actool.Errorf(fmt.Sprintf("Error reading %s: %v", in.FilePath, serr)), nil
+		}
+		if info.IsDir() {
+			return actool.Errorf(fmt.Sprintf("Error: %s is a directory, not a file. Use LS to list its contents.", in.FilePath)), nil
+		}
+		data, rerr := root.ReadFile(rel)
+		if rerr != nil {
+			return actool.Errorf(fmt.Sprintf("Error reading %s: %v", in.FilePath, rerr)), nil
+		}
+		limitN := 8000
+		if len(data) < limitN {
+			limitN = len(data)
+		}
+		for i := 0; i < limitN; i++ {
+			if data[i] == 0 {
+				return actool.Text(fmt.Sprintf("[binary file %s not shown — %d bytes]", in.FilePath, len(data))), nil
+			}
+		}
+		lines := strings.Split(string(data), "\n")
+		start := 0
+		if in.Offset > 0 {
+			start = in.Offset - 1
+		}
+		if start > len(lines) {
+			start = len(lines)
+		}
+		limit := in.Limit
+		if limit <= 0 {
+			limit = 2000
+		}
+		end := start + limit
+		if end > len(lines) {
+			end = len(lines)
+		}
+		var b strings.Builder
+		for i := start; i < end; i++ {
+			line := lines[i]
+			if len(line) > 2000 {
+				line = line[:2000] + "… [line truncated]"
+			}
+			fmt.Fprintf(&b, "%6d\t%s\n", i+1, line)
+		}
+		if b.Len() == 0 {
+			if len(data) == 0 {
+				return actool.Text("(file is empty)"), nil
+			}
+			return actool.Text("(no lines in the requested range)"), nil
+		}
+		return actool.Text(actool.Capture(tc, b.String())), nil
+	case "Write":
+		var in struct {
+			FilePath string `json:"file_path"`
+			Content  string `json:"content"`
+		}
+		if err := json.Unmarshal(input, &in); err != nil {
+			return actool.Errorf("Error: " + err.Error()), nil
+		}
+		if strings.TrimSpace(in.FilePath) == "" {
+			return actool.Errorf("Error: file_path is required"), nil
+		}
+		rel, rerr := workspaceRelativePath(rootPath, in.FilePath)
+		if rerr != nil {
+			return actool.Errorf("Error: " + rerr.Error()), nil
+		}
+		existed := false
+		if info, err := root.Stat(rel); err == nil {
+			if info.IsDir() {
+				return actool.Errorf(fmt.Sprintf("Error: %s is an existing directory, not a file.", in.FilePath)), nil
+			}
+			existed = true
+		}
+		if dir := filepath.Dir(rel); dir != "." && dir != "" {
+			if err := root.MkdirAll(dir, 0o700); err != nil {
+				return actool.Errorf("Error creating directory: " + err.Error()), nil
+			}
+		}
+		if err := root.WriteFile(rel, []byte(in.Content), 0o600); err != nil {
+			return actool.Errorf(fmt.Sprintf("Error writing %s: %v", in.FilePath, err)), nil
+		}
+		verb := "Created"
+		if existed {
+			verb = "Overwrote"
+		}
+		return actool.Text(fmt.Sprintf("%s %s (%d bytes)", verb, in.FilePath, len(in.Content))), nil
+	case "Edit":
+		var in struct {
+			FilePath   string `json:"file_path"`
+			OldString  string `json:"old_string"`
+			NewString  string `json:"new_string"`
+			ReplaceAll bool   `json:"replace_all"`
+		}
+		if err := json.Unmarshal(input, &in); err != nil {
+			return actool.Errorf("Error: " + err.Error()), nil
+		}
+		if in.OldString == in.NewString {
+			return actool.Errorf("Error: old_string and new_string are identical"), nil
+		}
+		if strings.TrimSpace(in.FilePath) == "" {
+			return actool.Errorf("Error: file_path is required"), nil
+		}
+		rel, rerr := workspaceRelativePath(rootPath, in.FilePath)
+		if rerr != nil {
+			return actool.Errorf("Error: " + rerr.Error()), nil
+		}
+		data, err := root.ReadFile(rel)
+		if err != nil {
+			return actool.Errorf(fmt.Sprintf("Error reading %s: %v", in.FilePath, err)), nil
+		}
+		content := string(data)
+		count := strings.Count(content, in.OldString)
+		if count == 0 {
+			return actool.Errorf(fmt.Sprintf("Error: old_string not found in %s", in.FilePath)), nil
+		}
+		if count > 1 && !in.ReplaceAll {
+			return actool.Errorf(fmt.Sprintf("Error: old_string is not unique in %s (%d matches); add context or set replace_all", in.FilePath, count)), nil
+		}
+		var updated string
+		if in.ReplaceAll {
+			updated = strings.ReplaceAll(content, in.OldString, in.NewString)
+		} else {
+			updated = strings.Replace(content, in.OldString, in.NewString, 1)
+		}
+		if err := root.WriteFile(rel, []byte(updated), 0o600); err != nil {
+			return actool.Errorf(fmt.Sprintf("Error writing %s: %v", in.FilePath, err)), nil
+		}
+		return actool.Text(fmt.Sprintf("Edited %s (%d replacement(s))", in.FilePath, count)), nil
+	case "LS":
+		var in struct {
+			Path string `json:"path"`
+		}
+		if err := json.Unmarshal(input, &in); err != nil {
+			return actool.Errorf("Error: " + err.Error()), nil
+		}
+		raw := in.Path
+		if raw == "" {
+			raw = "."
+		}
+		rel, rerr := workspaceRelativePath(rootPath, raw)
+		if rerr != nil {
+			return actool.Errorf("Error: " + rerr.Error()), nil
+		}
+		f, err := root.Open(rel)
+		if err != nil {
+			return actool.Errorf(fmt.Sprintf("Error listing %s: %v", in.Path, err)), nil
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || !info.IsDir() {
+			return actool.Errorf(fmt.Sprintf("Error listing %s: not a directory", in.Path)), nil
+		}
+		entries, err := f.ReadDir(-1)
+		if err != nil {
+			return actool.Errorf(fmt.Sprintf("Error listing %s: %v", in.Path, err)), nil
+		}
+		if len(entries) == 0 {
+			return actool.Text("(empty directory)"), nil
+		}
+		sort.Slice(entries, func(i, j int) bool {
+			if entries[i].IsDir() != entries[j].IsDir() {
+				return entries[i].IsDir()
+			}
+			return entries[i].Name() < entries[j].Name()
+		})
+		var b strings.Builder
+		for _, e := range entries {
+			if e.IsDir() {
+				fmt.Fprintf(&b, "%s/\n", e.Name())
+				continue
+			}
+			var size int64
+			if fi, err := e.Info(); err == nil {
+				size = fi.Size()
+			}
+			fmt.Fprintf(&b, "%s\t%d bytes\n", e.Name(), size)
+		}
+		return actool.Text(actool.Capture(tc, b.String())), nil
+	default:
+		return actool.Errorf("Error: unsupported confined file tool"), nil
+	}
+}
+
 // prepareBaseToolsForMode replaces local execution/network tools with their
 // sandboxed equivalents for bounty tasks and drops interactive PTY shell tools.
 // Call this BEFORE AugmentTools so tool aliases (bash/web_fetch) wrap the
@@ -341,6 +589,12 @@ func prepareBaseToolsForMode(mode string, base []actool.CoreTool) []actool.CoreT
 		case "WebFetch":
 			haveWebFetch = true
 			out = append(out, newSandboxWebFetchTool())
+		case "Read", "Write", "Edit", "LS":
+			out = append(out, newConfinedFileTool(t))
+		case "MultiEdit", "Glob", "Grep":
+			// Search/glob/multiedit surface is omitted in bounty; sandboxed Bash
+			// (grep/find/sed) covers those operations without root-side reads.
+			continue
 		case "shell_open", "shell_send", "shell_read", "shell_close", "shell_list":
 			continue
 		default:

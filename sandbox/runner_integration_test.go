@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -82,9 +83,13 @@ func TestRunnerIsolationIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	workDir := filepath.Join(workTasksRoot, "1", "i1")
+	workDir8 := filepath.Join(workTasksRoot, "8", "i1")
 	// Mirror production: task dirs are created root-owned 0700 by ARTEX; the
 	// runner opens only the active task root to its task GID.
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(workDir8, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(workSessionsRoot, 0o711); err != nil {
@@ -177,12 +182,12 @@ func TestRunnerIsolationIntegration(t *testing.T) {
 	blockedPort := blockedLn.Addr().(*net.TCPAddr).Port
 
 	var grantSeq atomic.Int64
-	exec := func(command string, withTool bool) (ExecResult, string) {
+	execTaskAt := func(taskID int64, wd, command string, withTool bool) (ExecResult, string) {
 		t.Helper()
 		seq := grantSeq.Add(1)
 		runID := fmt.Sprintf("%032x", seq)
 		g := Grant{
-			RunID: runID, TaskID: 7, IntentID: 11, ProxyToken: proxyToken,
+			RunID: runID, TaskID: taskID, IntentID: 11, ProxyToken: proxyToken,
 			CAPEM: caPEM, ExpiresAt: time.Now().Add(2 * time.Minute).Unix(),
 		}
 		if withTool {
@@ -194,7 +199,7 @@ func TestRunnerIsolationIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 		res, err := client.Exec(context.Background(), ExecRequest{
-			RunID: runID, Command: command, WorkingDir: workDir, TimeoutMS: 15000,
+			RunID: runID, Command: command, WorkingDir: wd, TimeoutMS: 15000,
 			Env: []string{"ARTEX_ENGAGEMENT_MODE=bounty", "ARTEX_TOOL_TIMEOUT=10"},
 		})
 		if err != nil {
@@ -205,6 +210,17 @@ func TestRunnerIsolationIntegration(t *testing.T) {
 		}
 		return res, res.Output
 	}
+	exec := func(command string, withTool bool) (ExecResult, string) {
+		t.Helper()
+		return execTaskAt(7, workDir, command, withTool)
+	}
+	execTask := func(taskID int64, command string, withTool bool) (ExecResult, string) {
+		t.Helper()
+		if taskID == 8 {
+			return execTaskAt(8, workDir8, command, withTool)
+		}
+		return execTaskAt(taskID, workDir, command, withTool)
+	}
 
 	// 1) Allowed HTTP via the per-run loopback proxy forwarder reaches only
 	// the fake broker (which injects/validates the credential).
@@ -214,6 +230,18 @@ func TestRunnerIsolationIntegration(t *testing.T) {
 	}
 	if proxyHits.Load() == 0 || proxyAuthLeak.Load() {
 		t.Fatalf("fake proxy not used correctly (hits=%d leak=%v)", proxyHits.Load(), proxyAuthLeak.Load())
+	}
+	// Per-run iptables ACCEPT rules are removed after the run (only root RETURN
+	// and the catch-all REJECT remain in the chain).
+	chainOut, cerr := osexec.Command("/usr/sbin/iptables", "-S", iptablesChain).CombinedOutput()
+	if cerr != nil {
+		chainOut, cerr = osexec.Command("iptables", "-S", iptablesChain).CombinedOutput()
+	}
+	if cerr != nil {
+		t.Fatalf("iptables -S %s failed: %v %s", iptablesChain, cerr, chainOut)
+	}
+	if strings.Contains(string(chainOut), "--dport") {
+		t.Fatalf("stale per-run iptables ACCEPT rule after run:\n%s", chainOut)
 	}
 
 	// 1b) Same-task runs share workspace via per-task GID (not per-run UID),
@@ -237,6 +265,22 @@ func TestRunnerIsolationIntegration(t *testing.T) {
 	if res.ExitCode == 0 || strings.Contains(out, "other-task-secret") {
 		t.Fatalf("cross-task workdir read was not blocked: exit=%d out=%q", res.ExitCode, out)
 	}
+	res, out = execTask(8, `cat ../../1/i1/shared.txt`, false)
+	if res.ExitCode == 0 || strings.Contains(out, "one") {
+		t.Fatalf("cross-task prepared workspace read was not blocked: exit=%d out=%q", res.ExitCode, out)
+	}
+	// Shared /tmp files use umask 0007 (group=task GID, other=0): another task
+	// with a different GID must not read them.
+	res, out = exec(`echo flatsecret > /tmp/artex-flat.txt; stat -c '%a' /tmp/artex-flat.txt`, false)
+	if res.ExitCode != 0 || strings.TrimSpace(out) != "660" {
+		t.Fatalf("tmp file created with unexpected mode: exit=%d out=%q", res.ExitCode, out)
+	}
+	_ = os.Remove("/tmp/artex-flat.txt")
+	res, out = execTask(8, `cat /tmp/artex-flat.txt`, false)
+	_ = os.Remove("/tmp/artex-flat.txt")
+	if res.ExitCode == 0 || strings.Contains(out, "flatsecret") {
+		t.Fatalf("cross-task /tmp read was not blocked: exit=%d out=%q", res.ExitCode, out)
+	}
 
 	// 2) Secrets/tokens never appear in env, /proc/self/environ or on disk;
 	// child runs unprivileged and cannot read the broker directory/grant.
@@ -251,6 +295,9 @@ func TestRunnerIsolationIntegration(t *testing.T) {
 	}
 	if strings.Contains(out, "ARTEX_TOOL_API_URL=http://127.0.0.1:") == false {
 		t.Fatalf("child did not receive local tool API URL:\n%s", out)
+	}
+	if !strings.Contains(out, "HOME=/tmp/artex-run-") || !strings.Contains(out, "TMPDIR=/tmp/artex-run-") {
+		t.Fatalf("child HOME/TMPDIR is not a per-run private dir:\n%s", out)
 	}
 	uidLine := strings.Split(strings.TrimSpace(out), "\n")[0]
 	if uidLine == "0" || uidLine == "" {
@@ -271,6 +318,15 @@ func TestRunnerIsolationIntegration(t *testing.T) {
 	}
 	if strings.Contains(out, toolToken) {
 		t.Fatal("tool token leaked into child response")
+	}
+	// Command text/credentials must not appear in /proc/<pid>/cmdline; the
+	// script runs via a protected file path instead of bash -c argv.
+	res, out = exec(`tr '\0' ' ' < /proc/$$/cmdline; echo; cat "$HOME/../nonexistent" 2>/dev/null || true`, false)
+	if strings.Contains(out, "tr '\\0'") || strings.Contains(out, "cat \"$HOME") {
+		t.Fatalf("command line leaked into /proc cmdline: %q", out)
+	}
+	if !strings.Contains(out, "cmd.sh") {
+		t.Fatalf("expected script path in cmdline, got %q", out)
 	}
 
 	// 4) Negative bypass tests: raw socket, curl --noproxy, nc, /dev/tcp,
@@ -296,7 +352,7 @@ func TestRunnerIsolationIntegration(t *testing.T) {
 		t.Fatalf("blocked root loopback listener received %d direct hits (iptables isolation failed)", blockedHits.Load())
 	}
 	// 4b) setsid/double-fork escape is killed when the run returns.
-	res, out = exec(`nohup bash -c 'exec -a artex-escape-sentinel sleep 30' >/dev/null 2>&1 & echo started`, false)
+	res, out = exec(`python3 -c 'import os,time; os.setsid(); time.sleep(30)' artex-escape-sentinel >/dev/null 2>&1 & echo started`, false)
 	if res.ExitCode != 0 || !strings.Contains(out, "started") {
 		t.Fatalf("escape spawn test command failed: exit=%d out=%q", res.ExitCode, out)
 	}

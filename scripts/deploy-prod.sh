@@ -219,7 +219,11 @@ rollback() {
   if [ -f "$bk/docker-compose.override.yml" ]; then cp -a "$bk/docker-compose.override.yml" "$OVERRIDE_FILE"; fi
   set_env_tag "$old_tag"
   ensure_selfupdate_disabled
-  docker compose -f "$COMPOSE_FILE" ${OVERRIDE_FILE:+-f "$OVERRIDE_FILE"} up -d --remove-orphans --no-deps artex
+  local services=(artex)
+  if docker compose -f "$COMPOSE_FILE" ${OVERRIDE_FILE:+-f "$OVERRIDE_FILE"} config --services 2>/dev/null | grep -qx sandbox; then
+    services+=(sandbox)
+  fi
+  docker compose -f "$COMPOSE_FILE" ${OVERRIDE_FILE:+-f "$OVERRIDE_FILE"} up -d --remove-orphans --no-deps "${services[@]}"
   smoke "$old_tag"
   info "rollback concluído para ${old_tag}"
 }

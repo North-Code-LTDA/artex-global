@@ -260,12 +260,21 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 		writeErr(http.StatusTooManyRequests, err.Error())
 		return
 	}
-	released := false
+	proxyPort, apiPort := 0, 0
+	rulesAdded := true // conservative: cleanup will try to delete any partial rules
+	uidFinalized := false
 	defer func() {
-		if !released {
-			killUID(uid)
-			r.releaseUID(uid)
+		if uidFinalized {
+			return
 		}
+		killUID(uid)
+		if rulesAdded {
+			if rerr := r.ipt.removeRun(uid, proxyPort, apiPort); rerr != nil {
+				log.Printf("[sandbox] WARN keeping uid=%d reserved after rule cleanup failure: %v", uid, rerr)
+				return // never recycle a UID whose iptables rule may still exist
+			}
+		}
+		r.releaseUID(uid)
 	}()
 
 	proxyFwd, err := newProxyForwarder(r.cfg.EgressSocket, grant.ProxyToken)
@@ -274,9 +283,9 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer proxyFwd.Close()
+	proxyPort = proxyFwd.Port()
 
 	var apiFwd *toolAPIForwarder
-	apiPort := 0
 	if strings.TrimSpace(grant.ToolToken) != "" {
 		apiFwd, err = newToolAPIForwarder(r.cfg.ArtexAPIURL, grant.ToolToken)
 		if err != nil {
@@ -287,16 +296,28 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 		apiPort = apiFwd.Port()
 	}
 
-	if err := r.ipt.addRun(uid, proxyFwd.Port(), apiPort); err != nil {
+	if err := r.ipt.addRun(uid, proxyPort, apiPort); err != nil {
 		writeErr(http.StatusInternalServerError, "sandbox isolation setup failed")
 		return
 	}
-	rulesAdded := true
-	defer func() {
-		if rulesAdded {
-			r.ipt.removeRun(uid, proxyFwd.Port(), apiPort)
-		}
-	}()
+
+	// Per-run private HOME/TMPDIR: root-owned group=taskGID 0770+setgid, so
+	// cross-task access is impossible even if the child chmods its files, and
+	// same-task runs share the directory through the task GID.
+	runTmp := filepath.Join("/tmp", "artex-run-"+in.RunID)
+	if err := os.Mkdir(runTmp, 0o770); err != nil {
+		writeErr(http.StatusInternalServerError, "sandbox runtime dir setup failed")
+		return
+	}
+	defer os.RemoveAll(runTmp)
+	if err := os.Lchown(runTmp, 0, gid); err != nil {
+		writeErr(http.StatusInternalServerError, "sandbox runtime dir setup failed")
+		return
+	}
+	if err := os.Chmod(runTmp, os.FileMode(0o770)|os.ModeSetgid); err != nil {
+		writeErr(http.StatusInternalServerError, "sandbox runtime dir setup failed")
+		return
+	}
 
 	caPath := ""
 	if strings.TrimSpace(grant.CAPEM) != "" {
@@ -305,12 +326,11 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 			writeErr(http.StatusForbidden, "invalid sandbox CA grant")
 			return
 		}
-		caPath = filepath.Join("/tmp", "artex-egress-ca-"+in.RunID+".pem")
+		caPath = filepath.Join(runTmp, "ca.pem")
 		if err := writeFileExclusive(caPath, []byte(grant.CAPEM), 0o644); err != nil {
 			writeErr(http.StatusInternalServerError, "sandbox CA setup failed")
 			return
 		}
-		defer os.Remove(caPath)
 	} else {
 		writeErr(http.StatusForbidden, "sandbox proxy CA missing")
 		return
@@ -325,7 +345,25 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 		writeErr(http.StatusInternalServerError, "sandbox workdir setup failed")
 		return
 	}
-	env := buildChildEnv(&grant, in.Env, proxyFwd.Port(), apiPort, caPath)
+
+	// Put the command in a script inside the task/run-protected directory so
+	// /proc/<pid>/cmdline never contains command lines/credentials.
+	scriptPath := filepath.Join(runTmp, "cmd.sh")
+	scriptBody := "umask 0007\n" + in.Command
+	if err := writeFileExclusive(scriptPath, []byte(scriptBody), 0o640); err != nil {
+		writeErr(http.StatusInternalServerError, "sandbox command setup failed")
+		return
+	}
+	if err := os.Lchown(scriptPath, 0, gid); err != nil {
+		writeErr(http.StatusInternalServerError, "sandbox command setup failed")
+		return
+	}
+	if err := os.Chmod(scriptPath, 0o640); err != nil {
+		writeErr(http.StatusInternalServerError, "sandbox command setup failed")
+		return
+	}
+
+	env := buildChildEnv(&grant, in.Env, proxyPort, apiPort, caPath, runTmp)
 	timeout := normalizeTimeout(in.TimeoutMS)
 
 	runCtx, cancel := context.WithCancel(req.Context())
@@ -347,13 +385,16 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 		r.wg.Done()
 	}()
 
-	res := runCommand(runCtx, in, workDir, env, uid, gid, timeout)
+	res := runCommand(runCtx, in, workDir, env, uid, gid, timeout, scriptPath)
 	res.DurationMS = time.Since(start).Milliseconds()
 	killUID(uid)
-	rulesAdded = false
-	r.ipt.removeRun(uid, proxyFwd.Port(), apiPort)
-	r.releaseUID(uid)
-	released = true
+	if rerr := r.ipt.removeRun(uid, proxyPort, apiPort); rerr != nil {
+		log.Printf("[sandbox] WARN keeping uid=%d reserved after rule cleanup failure: %v", uid, rerr)
+	} else {
+		rulesAdded = false
+		r.releaseUID(uid)
+	}
+	uidFinalized = true
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(res)
@@ -542,11 +583,14 @@ func normalizeTimeout(ms int) time.Duration {
 	return d
 }
 
-func buildChildEnv(g *Grant, supplied []string, proxyPort, apiPort int, caPath string) []string {
+func buildChildEnv(g *Grant, supplied []string, proxyPort, apiPort int, caPath, runTmp string) []string {
 	proxyURL := fmt.Sprintf("http://127.0.0.1:%d", proxyPort)
 	env := []string{
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		"HOME=/tmp",
+		"HOME=" + runTmp,
+		"TMPDIR=" + runTmp,
+		"TMP=" + runTmp,
+		"TEMP=" + runTmp,
 		"LANG=C.UTF-8",
 		"TERM=dumb",
 		"PAGER=cat",
@@ -635,12 +679,12 @@ func (b *limitedBuffer) String() string {
 	return b.buf.String()
 }
 
-func runCommand(ctx context.Context, req ExecRequest, workDir string, env []string, uid, gid int, timeout time.Duration) ExecResult {
+func runCommand(ctx context.Context, req ExecRequest, workDir string, env []string, uid, gid int, timeout time.Duration, scriptPath string) ExecResult {
 	shell := "/bin/bash"
 	if _, err := os.Stat(shell); err != nil {
 		shell = "/bin/sh"
 	}
-	cmd := exec.Command(shell, "-c", "umask 0002; "+req.Command)
+	cmd := exec.Command(shell, scriptPath)
 	cmd.Dir = workDir
 	cmd.Env = env
 	if len(req.Stdin) > 0 {
@@ -766,24 +810,61 @@ func processHasUID(pid, uid int) bool {
 	return false
 }
 
+// secureWorkEntry opens one workspace entry with O_NOFOLLOW and applies
+// ownership/permissions via the already-open descriptor (no symlink following /
+// no path-based TOCTOU). Symlinks are skipped entirely.
+func secureWorkEntry(path string, gid int) error {
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENXIO) ||
+			errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.EISDIR) {
+			return nil
+		}
+		return err
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFDIR:
+		if err := unix.Fchown(fd, -1, gid); err != nil {
+			return err
+		}
+		return unix.Fchmod(fd, uint32(0o770|unix.S_ISGID))
+	case unix.S_IFREG:
+		if err := unix.Fchown(fd, -1, gid); err != nil {
+			return err
+		}
+		perm := uint32(0o660)
+		if st.Mode&0o100 != 0 {
+			perm |= 0o110
+		}
+		return unix.Fchmod(fd, perm)
+	default:
+		return nil
+	}
+}
+
 // prepareWorkDir secures the per-task/session isolation root: group = task GID
 // (so same-task runs share it), group rwx + setgid on dirs, group rw on files,
-// and no access for other tasks (other bits cleared). Symlinks are never
-// followed/chmodded.
+// and no access for other tasks (other bits cleared). It opens entries with
+// O_NOFOLLOW and uses fchown/fchmod on descriptors to avoid symlink TOCTOU.
 func prepareWorkDir(root string, gid int) error {
-	info, err := os.Lstat(root)
+	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() {
-		return fmt.Errorf("sandbox isolation root is not a directory")
-	}
-	if err := os.Lchown(root, -1, gid); err != nil {
+	if err := unix.Fchown(fd, -1, gid); err != nil {
+		_ = unix.Close(fd)
 		return err
 	}
-	if err := os.Chmod(root, os.FileMode(0o770)|os.ModeSetgid); err != nil {
+	if err := unix.Fchmod(fd, uint32(0o770|unix.S_ISGID)); err != nil {
+		_ = unix.Close(fd)
 		return err
 	}
+	_ = unix.Close(fd)
 	return filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if os.IsNotExist(walkErr) {
@@ -791,41 +872,14 @@ func prepareWorkDir(root string, gid int) error {
 			}
 			return walkErr
 		}
-		if path == root {
+		if path == root || d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
-		fi, lerr := os.Lstat(path)
-		if lerr != nil {
-			if os.IsNotExist(lerr) {
+		if err := secureWorkEntry(path, gid); err != nil {
+			if os.IsNotExist(err) {
 				return nil
 			}
-			return lerr
-		}
-		if fi.Mode()&os.ModeSymlink != 0 {
-			_ = os.Lchown(path, -1, gid)
-			return nil
-		}
-		switch {
-		case fi.IsDir():
-			if e := os.Lchown(path, -1, gid); e != nil && !os.IsNotExist(e) {
-				return e
-			}
-			if e := os.Chmod(path, os.FileMode(0o770)|os.ModeSetgid); e != nil && !os.IsNotExist(e) {
-				return e
-			}
-		case fi.Mode().IsRegular():
-			if e := os.Lchown(path, -1, gid); e != nil && !os.IsNotExist(e) {
-				return e
-			}
-			perm := os.FileMode(0o660)
-			if fi.Mode().Perm()&0o100 != 0 {
-				perm |= 0o110
-			}
-			if e := os.Chmod(path, perm); e != nil && !os.IsNotExist(e) {
-				return e
-			}
-		default:
-			_ = os.Lchown(path, -1, gid)
+			return err
 		}
 		return nil
 	})

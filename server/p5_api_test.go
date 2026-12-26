@@ -160,6 +160,8 @@ func newP5APIFixture(t *testing.T, verification bool) *p5APIFixture {
 	m.traffic = tr
 	ctx, cancel := context.WithCancel(context.Background())
 	dataDir := t.TempDir()
+	saveSettingForTest(t, pg, authPassKey)
+	_ = pg.SetSetting(authPassKey, "p5-test-hash")
 	s := New(ctx, m, dataDir, dataDir, dataDir)
 	s.setPassHash("p5-test-hash")
 	token, err := signJWT(s.signingKey("p5-test-hash"))

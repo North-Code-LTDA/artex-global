@@ -38,14 +38,11 @@ func loadSandboxRuntimeConfig(dataDir string) sandboxRuntimeConfig {
 			dir = sandbox.DefaultDir
 		}
 	}
+	if dir == "" && sock == "" {
+		return sandboxRuntimeConfig{}
+	}
 	if dir == "" {
-		if sock == "" {
-			return sandboxRuntimeConfig{}
-		}
-		if grants == "" {
-			grants = sandbox.DefaultGrantsDir
-		}
-		return sandboxRuntimeConfig{socket: sock, grantsDir: grants}
+		dir = filepath.Dir(sock)
 	}
 	if sock == "" {
 		sock = filepath.Join(dir, "runner.sock")

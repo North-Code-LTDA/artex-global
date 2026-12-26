@@ -83,8 +83,8 @@ services:
       - ./data/tasks:/app/data/tasks
       - ./data/sessions:/app/data/sessions
     tmpfs:
-      - /opt/artex-tools/bin:size=1m
-      - /opt/sqlmap:size=1m
+      - /opt/artex-tools/bin:size=1m,mode=0755,noexec,nosuid,nodev
+      - /opt/sqlmap:size=1m,mode=0755,noexec,nosuid,nodev
     networks:
       - sandbox_net
     cap_drop:

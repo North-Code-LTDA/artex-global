@@ -112,44 +112,45 @@ func (m *iptablesManager) addRun(uid, proxyPort, apiPort int) error {
 	if apiPort > 0 {
 		if _, err := m.run(m.ip4, "-I", iptablesChain, "2", "-m", "owner", "--uid-owner", uidS,
 			"-d", "127.0.0.1/32", "-p", "tcp", "--dport", strconv.Itoa(apiPort), "-j", "ACCEPT"); err != nil {
-			_ = m.removeRunLocked(uid, proxyPort, 0)
+			if rerr := m.removeRunLocked(uid, proxyPort, 0); rerr != nil {
+				return fmt.Errorf("sandbox: iptables allow api failed (%v); rollback failed (%v)", err, rerr)
+			}
 			return fmt.Errorf("sandbox: iptables allow api: %w", err)
 		}
 	}
 	return nil
 }
 
-func (m *iptablesManager) removeRun(uid, proxyPort, apiPort int) {
+func (m *iptablesManager) removeRun(uid, proxyPort, apiPort int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_ = m.removeRunLocked(uid, proxyPort, apiPort)
+	return m.removeRunLocked(uid, proxyPort, apiPort)
+}
+
+func ruleAbsentErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "bad rule") || strings.Contains(s, "does a matching rule exist")
 }
 
 func (m *iptablesManager) removeRunLocked(uid, proxyPort, apiPort int) error {
 	uidS := strconv.Itoa(uid)
-	del := func(port int) error {
+	var firstErr error
+	del := func(port int) {
 		if port <= 0 {
-			return nil
+			return
 		}
 		args := []string{"-D", iptablesChain, "-m", "owner", "--uid-owner", uidS,
 			"-d", "127.0.0.1/32", "-p", "tcp", "--dport", strconv.Itoa(port), "-j", "ACCEPT"}
-		var firstErr error
-		for i := 0; i < 4; i++ {
-			if _, err := m.run(m.ip4, args...); err != nil {
-				if i == 0 {
-					firstErr = err
-				}
-				break
-			}
+		if _, err := m.run(m.ip4, args...); err != nil && !ruleAbsentErr(err) && firstErr == nil {
+			firstErr = err
 		}
-		return firstErr
 	}
-	e1 := del(proxyPort)
-	e2 := del(apiPort)
-	if e1 != nil {
-		return e1
-	}
-	return e2
+	del(proxyPort)
+	del(apiPort)
+	return firstErr
 }
 
 func (m *iptablesManager) close() {

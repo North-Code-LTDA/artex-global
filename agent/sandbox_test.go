@@ -3,6 +3,9 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -182,5 +185,102 @@ func TestPlannerBashEnvInSandboxIsNil(t *testing.T) {
 	}
 	if env := plannerBashEnv(false, "http://127.0.0.1:1", "/ca.pem"); len(env) == 0 {
 		t.Fatal("legacy BashEnv must still carry proxy vars")
+	}
+}
+
+func findTool(tools []actool.CoreTool, name string) actool.CoreTool {
+	for _, t := range tools {
+		if t.Name() == name {
+			return t
+		}
+	}
+	return nil
+}
+
+func TestBountyFileToolsAreConfinedToTaskWorkspace(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "ws")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "inside.txt"), []byte("hello world\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(base, "outside-secret.txt")
+	if err := os.WriteFile(outside, []byte("OUTSIDE-WORKDIR-SECRET"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "leak")); err != nil {
+		t.Fatal(err)
+	}
+	tools := prepareBaseToolsForMode(db.EngagementModeBounty, actool.DefaultTools())
+	for _, dropped := range []string{"MultiEdit", "Glob", "Grep"} {
+		if findTool(tools, dropped) != nil {
+			t.Fatalf("%s must be omitted in bounty", dropped)
+		}
+	}
+	for _, name := range []string{"Read", "Write", "Edit", "LS"} {
+		tl := findTool(tools, name)
+		if tl == nil {
+			t.Fatalf("missing confined tool %s", name)
+		}
+		if _, ok := tl.(*confinedFileTool); !ok {
+			t.Fatalf("%s is not confined in bounty: %T", name, tl)
+		}
+	}
+	read := findTool(tools, "Read")
+	write := findTool(tools, "Write")
+	edit := findTool(tools, "Edit")
+	ls := findTool(tools, "LS")
+	ctx := WithRunInfo(context.Background(), RunInfo{TaskID: 7, EngagementMode: db.EngagementModeBounty})
+	tc := &actool.ToolContext{WorkingDir: root}
+
+	// Inside relative + absolute path work.
+	if res, _ := read.Call(ctx, json.RawMessage(`{"file_path":"inside.txt"}`), tc); res.IsError || !strings.Contains(res.Flatten(), "hello world") {
+		t.Fatalf("relative read failed: %v", res.Flatten())
+	}
+	if res, _ := read.Call(ctx, json.RawMessage(fmt.Sprintf(`{"file_path":%q}`, filepath.Join(root, "inside.txt"))), tc); res.IsError || !strings.Contains(res.Flatten(), "hello world") {
+		t.Fatalf("absolute inside read failed: %v", res.Flatten())
+	}
+	// Outside absolute, traversal, symlink escape and server secrets are denied.
+	for _, raw := range []string{outside, "../outside-secret.txt", "a/../../outside-secret.txt", "leak", "/proc/self/environ", "/etc/passwd"} {
+		in, _ := json.Marshal(map[string]any{"file_path": raw})
+		if res, _ := read.Call(ctx, in, tc); !res.IsError {
+			t.Fatalf("Read escaped workspace with %q: %s", raw, res.Flatten())
+		}
+	}
+	if res, _ := ls.Call(ctx, json.RawMessage(`{"path":"."}`), tc); res.IsError || !strings.Contains(res.Flatten(), "inside.txt") {
+		t.Fatalf("LS inside failed: %v", res.Flatten())
+	}
+	if res, _ := ls.Call(ctx, json.RawMessage(fmt.Sprintf(`{"path":%q}`, base)), tc); !res.IsError {
+		t.Fatalf("LS outside workspace succeeded: %s", res.Flatten())
+	}
+	in, _ := json.Marshal(map[string]any{"file_path": "../evil.txt", "content": "x"})
+	if res, _ := write.Call(ctx, in, tc); !res.IsError {
+		t.Fatalf("Write outside workspace succeeded: %s", res.Flatten())
+	}
+	if _, err := os.Stat(filepath.Join(base, "evil.txt")); !os.IsNotExist(err) {
+		t.Fatal("outside file was created")
+	}
+	if res, _ := write.Call(ctx, json.RawMessage(`{"file_path":"sub/new.txt","content":"abc"}`), tc); res.IsError {
+		t.Fatalf("Write inside failed: %v", res.Flatten())
+	}
+	if res, _ := edit.Call(ctx, json.RawMessage(`{"file_path":"sub/new.txt","old_string":"abc","new_string":"xyz"}`), tc); res.IsError {
+		t.Fatalf("Edit inside failed: %v", res.Flatten())
+	}
+	if b, _ := os.ReadFile(filepath.Join(root, "sub", "new.txt")); string(b) != "xyz" {
+		t.Fatalf("edited content = %q", b)
+	}
+	in, _ = json.Marshal(map[string]any{"file_path": "../evil2.txt", "old_string": "x", "new_string": "y"})
+	if res, _ := edit.Call(ctx, in, tc); !res.IsError {
+		t.Fatalf("Edit outside succeeded: %s", res.Flatten())
+	}
+	// Outside target of a symlink also cannot be edited through the link.
+	in, _ = json.Marshal(map[string]any{"file_path": "leak", "old_string": "OUTSIDE", "new_string": "HACKED"})
+	if res, _ := edit.Call(ctx, in, tc); !res.IsError {
+		t.Fatalf("Edit through escaping symlink succeeded: %s", res.Flatten())
+	}
+	if b, _ := os.ReadFile(outside); string(b) != "OUTSIDE-WORKDIR-SECRET" {
+		t.Fatalf("outside secret modified: %q", b)
 	}
 }

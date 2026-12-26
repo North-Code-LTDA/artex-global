@@ -320,6 +320,28 @@ func TestP41ToolchainExecServerSideValidationAndScrub(t *testing.T) {
 	if status != 200 || !strings.Contains(out["stdout"].(string), "host:"+f.host) {
 		t.Fatalf("dnsx exec failed: %d %v", status, out)
 	}
+	// Multi-line/whitespace/option-injection targets must be rejected by both
+	// authorize and exec (dnsx reads stdin lines natively).
+	badHosts := []string{
+		"evil.example\n" + f.host,
+		f.host + "\r\nevil.example",
+		"evil.example " + f.host,
+		f.host + "\tevil.example",
+		"-d " + f.host,
+		"evil.example," + f.host,
+		"https://" + f.host + "\n",
+	}
+	for _, bad := range badHosts {
+		if _, aout := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "dnsx", "target": bad}, tok); aout["allowed"] != false {
+			t.Fatalf("authorize accepted malformed DNS target %q: %v", bad, aout)
+		}
+		if code, eout := call(map[string]any{"task_id": f.taskID, "tool": "dnsx", "target": bad, "record": "a"}, tok, ""); code == 200 {
+			t.Fatalf("exec accepted malformed DNS target %q: %v", bad, eout)
+		}
+	}
+	if _, aout := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "dnsx", "target": f.host}, tok); aout["allowed"] != true {
+		t.Fatalf("valid DNS target denied: %v", aout)
+	}
 	status, out = call(map[string]any{"task_id": f.taskID, "tool": "nuclei", "target": "https://" + f.host + "/"}, tok, "")
 	if status != 200 || !strings.Contains(out["stdout"].(string), tplDir) {
 		t.Fatalf("nuclei exec failed: %d %v", status, out)
