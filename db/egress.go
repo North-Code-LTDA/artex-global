@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"strings"
@@ -61,27 +62,45 @@ type egressCacheEntry struct {
 	data        *EgressPolicyData
 }
 
+type taskLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
 type egressPolicyCache struct {
 	mu      sync.Mutex
 	entries map[int64]egressCacheEntry
-	locks   map[int64]*sync.Mutex
+	locks   map[int64]*taskLockEntry
 	hits    uint64
 	misses  uint64
 }
 
+// taskLock serializes LoadTaskEgressPolicy per task while it is in use. The
+// returned unlock decrements the waiter reference and removes the per-task
+// entry as soon as it becomes idle, so long-lived servers never accumulate an
+// unbounded lock map (and cache prune/clear leaves no stale locks behind).
 func (c *egressPolicyCache) taskLock(taskID int64) func() {
 	c.mu.Lock()
 	if c.locks == nil {
-		c.locks = map[int64]*sync.Mutex{}
+		c.locks = map[int64]*taskLockEntry{}
 	}
-	l := c.locks[taskID]
-	if l == nil {
-		l = &sync.Mutex{}
-		c.locks[taskID] = l
+	entry := c.locks[taskID]
+	if entry == nil {
+		entry = &taskLockEntry{}
+		c.locks[taskID] = entry
 	}
+	entry.refs++
 	c.mu.Unlock()
-	l.Lock()
-	return l.Unlock
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		c.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 && c.locks[taskID] == entry {
+			delete(c.locks, taskID)
+		}
+		c.mu.Unlock()
+	}
 }
 
 var egressPolicyCaches sync.Map // *DB -> *egressPolicyCache
@@ -192,8 +211,13 @@ func (d *DB) LoadTaskEgressPolicy(taskID int64) (*EgressPolicyData, error) {
 		if ferr != nil {
 			return nil, ferr
 		}
-		if fp2 != fp && attempt < 5 {
-			continue
+		if fp2 != fp {
+			if attempt < 5 {
+				continue
+			}
+			// Continuous concurrent writes prevented a stable fingerprint; never
+			// insert/return a snapshot under a divergent fingerprint (fail-closed).
+			return nil, fmt.Errorf("egress: concurrent policy changes did not stabilize for task %d", taskID)
 		}
 		cache.mu.Lock()
 		cache.misses++
@@ -202,6 +226,11 @@ func (d *DB) LoadTaskEgressPolicy(taskID int64) (*EgressPolicyData, error) {
 		}
 		if len(cache.entries) > 4096 {
 			cache.entries = map[int64]egressCacheEntry{}
+			for id, le := range cache.locks {
+				if le.refs == 0 {
+					delete(cache.locks, id)
+				}
+			}
 		}
 		if data != nil {
 			cache.entries[taskID] = egressCacheEntry{fingerprint: fp2, data: cloneEgressPolicyData(data)}

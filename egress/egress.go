@@ -724,9 +724,12 @@ func parseHHMM(s string) (int, bool) {
 var networkBinaryRe = regexp.MustCompile(`(?i)^(curl|wget|nc|ncat|netcat|socat|ssh|scp|sftp|telnet|ping|nmap|masscan|dig|nslookup|host|openssl|subfinder|dnsx|httpx|katana|nuclei|ffuf|sqlmap|gau|waybackurls|dalfox|arjun|gobuster|feroxbuster|kerbrute|chisel|ligolo-proxy|ligolo-agent|nxc|netexec|evil-winrm|smbclient|smbmap|rpcclient|ldapsearch|ldapwhoami|ldapmodify|ldapdelete|ldapadd|ldapcompare|ldapmodrdn|ldappasswd|ldapurl|hydra|proxychains4|proxychains|enum4linux-ng|bloodhound-python|certipy)$`)
 var legacyNetworkBinaryRe = regexp.MustCompile(`(?i)^(curl|wget|nc|ncat|netcat|ssh|scp|sftp|telnet|ping|nmap|masscan|dig|nslookup|host|openssl)$`)
 var impacketScriptRe = regexp.MustCompile(`(?i)^(impacket-[a-z0-9_.-]+|(secretsdump|psexec|wmiexec|smbexec|atexec|samrdump|lookupsid|getnpusers|getuserspns|gettgt|getst|raisechild|ntlmrelayx|rpcdump|rpcmap|mssqlclient|mssqlinstance|smbclient|goldenpac|finddelegation|dacledit|owneredit|rbcd|ticketer|ticketconverter|dpapi|dpapidump|smbserver|wmiquery|registry-read).py)$`)
-var scriptNetworkRe = regexp.MustCompile(`(?i)\b(python3?|node|perl|ruby|php)\b.*(socket|http\.client|urllib|requests|httpx|aiohttp|fetch\s*\(|https?://|subprocess|os\.system|popen)`)
+var scriptNetworkRe = regexp.MustCompile(`(?i)\b(python3?|node|nodejs|perl|ruby|php)\b.*(socket|http\.client|http\.server|urllib|requests|httpx|aiohttp|fetch\s*\(|https?://|subprocess|os\.system|popen|__import__|importlib|child_process|execc?sync|spawnsync|dgram|net\.connect|dns\.|system\s*\(|exec\s*\(|eval\s*\()`)
+var toolMentionRe = regexp.MustCompile(`(?i)(/opt/artex-tools/bin|/opt/sqlmap|\b(impacket-[a-z0-9_.-]+|subfinder|dnsx|httpx|katana|nuclei|ffuf|sqlmap|gau|waybackurls|dalfox|arjun|gobuster|feroxbuster|kerbrute|chisel|ligolo-proxy|ligolo-agent|nxc|netexec|evil-winrm|smbclient|smbmap|rpcclient|ldapsearch|ldapwhoami|hydra|proxychains4?|enum4linux-ng|bloodhound-python|certipy|secretsdump|psexec|wmiexec|ntlmrelayx)\b)`)
+var interpreterInlineRe = regexp.MustCompile(`(?i)^(?:-[cCeErRpP]$|--eval(?:=|$)|-[cCeErRpP].+)`)
+var awkExecRe = regexp.MustCompile(`(?i)\b(awk|gawk|mawk|nawk)\b.*(system\s*\(|\|\s*getline|print[^;\n]*\||@load\b)`)
 var proxyBypassRe = regexp.MustCompile(`(?i)(--noproxy|--proxy\s+["']{0,1}\s*["']{0,1}(\s|$)|no_proxy\s*=|(?:http|https|all)_proxy\s*=\s*["']{0,1}\s*["']{0,1}(\s|;|$)|unset\s+[^\n]*(http_proxy|https_proxy|all_proxy)|env\s+(-u|--unset)(=|\s)+[^\n]*(http_proxy|https_proxy|all_proxy))`)
-var shellEscapeRe = regexp.MustCompile(`(?i)(/dev/(tcp|udp)|(^|[;&|]\s*)(bash|sh|zsh|dash|ksh)\s+-c|(^|[;&|]\s*)eval\s)`)
+var shellEscapeRe = regexp.MustCompile(`(?i)(/dev/(tcp|udp)|(?:^|[^A-Za-z0-9_-])(?:busybox\s+)?(?:/[\w./-]*/)?(?:sh|bash|dash|zsh|ash|ksh)\s+-c\b|(?:^|[^A-Za-z0-9_-])eval\s+)`)
 var shellSplitRe = regexp.MustCompile(`\s*(?:&&|\|\||[;|\n])\s*`)
 var hostRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$`)
 
@@ -863,13 +866,16 @@ func ExtractTargets(toolName string, input []byte) ([]Target, error) {
 		if shellEscapeRe.MatchString(allShell) {
 			return nil, errors.New("egress: shell -c/eval or /dev/tcp bypass is not allowed in bounty mode")
 		}
+		if awkExecRe.MatchString(allShell) {
+			return nil, errors.New("egress: awk system/pipe/load execution is not allowed in bounty mode")
+		}
 		// URLs anywhere in shell text are also validated (assignments, subshells).
 		for _, m := range urlRe.FindAllString(allShell, -1) {
 			if t, ok := targetFromString(m, "GET"); ok {
 				targets = append(targets, t)
 			}
 		}
-		for _, seg := range shellSplitRe.Split(allShell, -1) {
+		for _, seg := range splitShellSegments(allShell) {
 			segTargets, hasNet, err := parseShellSegment(seg, methodDefault)
 			if err != nil {
 				return nil, err
@@ -923,6 +929,218 @@ func trimShellToken(tok string) string {
 	return strings.Trim(tok, `"'()`)
 }
 
+// shellWords tokenizes a shell-like string preserving quoted whitespace.
+func shellWords(s string) []string {
+	var out []string
+	var cur strings.Builder
+	started := false
+	inSingle, inDouble := false, false
+	flush := func() {
+		if started {
+			out = append(out, cur.String())
+			cur.Reset()
+			started = false
+		}
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\\' && !inSingle && i+1 < len(s) {
+			i++
+			cur.WriteByte(s[i])
+			started = true
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			started = true
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			started = true
+			continue
+		}
+		if !inSingle && !inDouble && (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+			flush()
+			continue
+		}
+		cur.WriteByte(c)
+		started = true
+	}
+	flush()
+	return out
+}
+
+// splitShellSegments splits a shell line on top-level command separators while
+// preserving quoted strings (needed for env -S "...; ...").
+func splitShellSegments(s string) []string {
+	var out []string
+	var cur strings.Builder
+	inSingle, inDouble := false, false
+	flush := func() {
+		seg := strings.TrimSpace(cur.String())
+		if seg != "" {
+			out = append(out, seg)
+		}
+		cur.Reset()
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '\\' && !inSingle && i+1 < len(s) {
+			cur.WriteByte(c)
+			i++
+			cur.WriteByte(s[i])
+			continue
+		}
+		if c == '\'' && !inDouble {
+			inSingle = !inSingle
+			cur.WriteByte(c)
+			continue
+		}
+		if c == '"' && !inSingle {
+			inDouble = !inDouble
+			cur.WriteByte(c)
+			continue
+		}
+		if !inSingle && !inDouble {
+			if c == '\n' || c == ';' || c == '|' {
+				if (c == '|' || c == ';') && i+1 < len(s) && s[i+1] == c {
+					i++
+				}
+				flush()
+				continue
+			}
+			if c == '&' {
+				if i+1 < len(s) && s[i+1] == '&' {
+					i++
+					flush()
+					continue
+				}
+				if i > 0 && s[i-1] == '>' {
+					cur.WriteByte(c)
+					continue
+				}
+				flush()
+				continue
+			}
+		}
+		cur.WriteByte(c)
+	}
+	flush()
+	return out
+}
+
+func isInterpreterBase(base string) bool {
+	switch base {
+	case "python", "python3", "perl", "ruby", "node", "nodejs", "php":
+		return true
+	}
+	return false
+}
+
+func interpreterInlineFlag(args []string) bool {
+	for _, raw := range args {
+		tok := trimShellToken(raw)
+		if tok == "" {
+			continue
+		}
+		if interpreterInlineRe.MatchString(tok) {
+			return true
+		}
+	}
+	return false
+}
+
+// envSplitStrings returns the command strings supplied to env -S /
+// --split-string (supports quoted strings, -S"cmd", --split-string=...).
+func envSplitStrings(seg string) ([]string, bool) {
+	words := shellWords(seg)
+	idx := 0
+	for idx < len(words) && isFlagAssignment(words[idx]) {
+		idx++
+	}
+	if idx >= len(words) || baseTokenName(words[idx]) != "env" {
+		return nil, false
+	}
+	var inners []string
+	found := false
+	for j := idx + 1; j < len(words); j++ {
+		w := words[j]
+		if w == "" {
+			continue
+		}
+		if isFlagAssignment(w) {
+			continue
+		}
+		if w == "--" {
+			break
+		}
+		if w == "-S" || w == "--split-string" {
+			if j+1 < len(words) {
+				j++
+				inners = append(inners, words[j])
+				found = true
+			}
+			continue
+		}
+		if strings.HasPrefix(w, "-S") && len(w) > 2 {
+			inner := strings.TrimPrefix(w[2:], "=")
+			if inner != "" {
+				inners = append(inners, inner)
+				found = true
+			}
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(w), "--split-string=") {
+			inners = append(inners, w[len("--split-string="):])
+			found = true
+			continue
+		}
+		if w == "-u" || w == "--unset" || w == "-C" || w == "--chdir" {
+			j++
+			continue
+		}
+		if strings.HasPrefix(w, "-") {
+			continue
+		}
+		break
+	}
+	return inners, found
+}
+
+// findExecCommand extracts commands passed to find -exec/-execdir/-ok/-okdir.
+func findExecCommand(tokens []string) (string, bool) {
+	hasFind := false
+	for _, t := range tokens {
+		if baseTokenName(t) == "find" {
+			hasFind = true
+			break
+		}
+	}
+	if !hasFind {
+		return "", false
+	}
+	var cmds []string
+	for i := 0; i < len(tokens); i++ {
+		t := trimShellToken(tokens[i])
+		switch t {
+		case "-exec", "-execdir", "-ok", "-okdir":
+			var parts []string
+			for j := i + 1; j < len(tokens); j++ {
+				x := tokens[j]
+				if x == ";" || x == `\;` || x == "+" {
+					break
+				}
+				parts = append(parts, x)
+			}
+			if len(parts) > 0 {
+				cmds = append(cmds, strings.Join(parts, " "))
+			}
+		}
+	}
+	return strings.Join(cmds, " ; "), len(cmds) > 0
+}
+
 func baseTokenName(tok string) string {
 	t := trimShellToken(tok)
 	if i := strings.LastIndexAny(t, `/\`); i >= 0 {
@@ -966,9 +1184,12 @@ func findShellNetworkCommand(tokens []string) (string, int) {
 			if i+1 < len(tokens) && impacketScriptRe.MatchString(baseTokenName(tokens[i+1])) {
 				return baseTokenName(tokens[i+1]), i + 1
 			}
-			return "", -1
+			return base, i
 		}
 		if networkBinaryRe.MatchString(base) || impacketScriptRe.MatchString(base) {
+			return base, i
+		}
+		if isInterpreterBase(base) {
 			return base, i
 		}
 		i++
@@ -1325,7 +1546,31 @@ func targetFromAnyString(s, defaultMethod string) (Target, bool) {
 	return Target{}, false
 }
 
+func parseShellTextSegments(text, method string, depth int) ([]Target, bool, error) {
+	var all []Target
+	hasNet := false
+	for _, seg := range splitShellSegments(text) {
+		segTargets, segNet, err := parseShellSegmentDepth(seg, method, depth)
+		if err != nil {
+			return nil, true, err
+		}
+		if segNet && len(segTargets) == 0 {
+			return nil, true, errors.New("egress: network-capable shell command without a determinable target is blocked")
+		}
+		all = append(all, segTargets...)
+		hasNet = hasNet || segNet
+	}
+	return all, hasNet, nil
+}
+
 func parseShellSegment(seg string, fallbackMethod string) ([]Target, bool, error) {
+	return parseShellSegmentDepth(seg, fallbackMethod, 0)
+}
+
+func parseShellSegmentDepth(seg string, fallbackMethod string, depth int) ([]Target, bool, error) {
+	if depth > 8 {
+		return nil, true, errors.New("egress: nested shell expansion limit exceeded")
+	}
 	seg = strings.TrimSpace(seg)
 	if seg == "" {
 		return nil, false, nil
@@ -1335,10 +1580,39 @@ func parseShellSegment(seg string, fallbackMethod string) ([]Target, bool, error
 	if method == "" {
 		method = "GET"
 	}
+	if inners, ok := envSplitStrings(seg); ok {
+		var all []Target
+		hasNet := false
+		for _, inner := range inners {
+			tgs, hn, err := parseShellTextSegments(inner, method, depth+1)
+			if err != nil {
+				return nil, true, err
+			}
+			all = append(all, tgs...)
+			hasNet = hasNet || hn
+		}
+		return all, hasNet, nil
+	}
+	if inner, ok := findExecCommand(tokens); ok {
+		tgs, hn, err := parseShellTextSegments(inner, method, depth+1)
+		if err != nil {
+			return nil, true, err
+		}
+		if hn || len(tgs) > 0 {
+			return tgs, true, nil
+		}
+	}
 	methodExplicit := false
 	bin, startIdx := findShellNetworkCommand(tokens)
 	if startIdx < 0 {
 		return nil, scriptNetworkRe.MatchString(seg), nil
+	}
+	if isInterpreterBase(bin) {
+		args := tokens[startIdx+1:]
+		if interpreterInlineFlag(args) || scriptNetworkRe.MatchString(seg) || toolMentionRe.MatchString(seg) {
+			return nil, true, nil
+		}
+		return nil, false, nil
 	}
 	args := tokens[startIdx+1:]
 	if bin == "proxychains4" || bin == "proxychains" {
@@ -1364,7 +1638,7 @@ func parseShellSegment(seg string, fallbackMethod string) ([]Target, bool, error
 			break
 		}
 		if i < len(args) {
-			inner, hasNet, err := parseShellSegment(strings.Join(args[i:], " "), method)
+			inner, hasNet, err := parseShellSegmentDepth(strings.Join(args[i:], " "), method, depth+1)
 			if err != nil {
 				return nil, true, err
 			}

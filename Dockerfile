@@ -132,7 +132,7 @@ RUN ln -sf /opt/sqlmap/sqlmap.py /opt/artex-tools/bin/sqlmap \
     && chmod 0755 /usr/local/bin/artex-bounty-tool /opt/sqlmap/sqlmap.py \
     && chmod 0755 /opt/artex-tools/bin/* \
     && rm -rf /tmp/* /var/tmp/*
-ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/opt/artex-tools/bin
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 WORKDIR /app
 # 미리 컴파일한 해당 아키텍처 바이너리(dist/amd64/artex 또는 dist/arm64/artex)
 COPY dist/${TARGETARCH}/artex /app/artex

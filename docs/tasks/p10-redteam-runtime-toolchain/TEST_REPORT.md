@@ -111,3 +111,9 @@ Data: 2026-12-26. PostgreSQL descartável `artex-p10b-fix-pg` em `127.0.0.1:5545
 - `ARTEX_PG_DSN='...55454...' go test -race ./server -run '^TestP10LoadTaskEgressPolicyCacheInvalidation$' -count=1 -timeout 180s` — **PASS** (`3.918s`, race detector habilitado).
 - Teste API HTTP incluso em `TestP10RedTeamRuntimeContextAndTools`: `PUT /api/tasks/{id}/redteam` com `password=...` em `roe.notes` → 400; `POST .../redteam/graph` com `secret_ref: vault://user:pass@host/cred` → 400.
 - Novos/estendidos: `TestP10TokenFileTTLAndCapabilityLimits` (arquivo sobrescrito/apagado ainda revoga token real via registro; path não entra em `revokedToolTokens`; GC remove órfão/expirado), `TestP10SecretValidationAndRedaction` (`redteam/p10_secrets_test.go`: segredos em notes/label/cleanup/ref/atributos rejeitados e redigidos; `secret_ref` opaco estrito), `TestP10CloneEgressPolicyDataDeepCopy` (`db/egress_clone_test.go`: mutação de todas as fatias aninhadas não afeta original), cache concorrente em `TestP10LoadTaskEgressPolicyCacheInvalidation` (leitores/escritores concorrentes + fingerprint retry).
+
+### Re-revisão — locks/fingerprint do cache egresso
+- `go build ./...` — **PASS**; `go vet ./...` — **PASS**.
+- `ARTEX_PG_DSN='...55454...' go test ./db ./server -run 'TestP10|TestP8|TestP9|TestP4|TestP41|TestP2API' -count=1 -timeout 400s` — **PASS** (`db 0.143s`, `server 52.356s`).
+- `ARTEX_PG_DSN='...55454...' go test -race ./db ./server -run 'TestP10EgressTaskLocksPrunedWhenIdle|TestP10LoadTaskEgressPolicyCacheInvalidation' -count=1 -timeout 180s` — **PASS** (`db 1.225s`, `server 4.451s`).
+- PG descartável `artex-p10b-fix2-pg` (`127.0.0.1:55454`) removido ao final.

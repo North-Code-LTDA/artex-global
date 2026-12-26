@@ -163,6 +163,9 @@ func TestP10CheckEgressExpandedNetworkToolsAllModes(t *testing.T) {
 		`arjun -u https://allowed.example/api`,
 		`artex-bounty-tool dalfox --target https://allowed.example/`,
 		`artex-bounty-tool arjun --target https://allowed.example/api`,
+		`env -S "subfinder -d allowed.example"`,
+		`/opt/artex-tools/bin/subfinder -d allowed.example`,
+		`find . -exec /opt/artex-tools/bin/subfinder -d allowed.example \;`,
 	}
 	outScope := []string{
 		`subfinder -d evil.example`,
@@ -179,6 +182,10 @@ func TestP10CheckEgressExpandedNetworkToolsAllModes(t *testing.T) {
 		`proxychains4 -q curl https://evil.example/`,
 		`smbclient //10.0.0.5/share -U user`,
 		`hydra -l admin -P pass.txt 10.0.0.5 ssh`,
+		`env -S "subfinder -d evil.example"`,
+		`/opt/artex-tools/bin/subfinder -d evil.example`,
+		`find . -exec /opt/artex-tools/bin/subfinder -d evil.example \;`,
+		`proxychains4 -q /opt/artex-tools/bin/subfinder -d evil.example`,
 	}
 	noTarget := []string{
 		`subfinder -dL domains.txt`,
@@ -191,6 +198,13 @@ func TestP10CheckEgressExpandedNetworkToolsAllModes(t *testing.T) {
 		`arjun -w list.txt`,
 		`proxychains4 -q`,
 		`nxc smb 198.51.100.0/24`,
+		`busybox sh -c "subfinder -d evil.example"`,
+		`sh -c "subfinder -d evil.example"`,
+		`awk 'BEGIN{system("subfinder -d evil.example")}'`,
+		`python3 -c "__import__('os').system('subfinder -d evil.example')"`,
+		`node -e "require('child_process').execSync('subfinder -d evil.example')"`,
+		`perl -e 'system("subfinder -d evil.example")'`,
+		`python3 exploit.py --tool subfinder --domain evil.example`,
 	}
 	for _, c := range inScope {
 		for name, runCtx := range map[string]context.Context{"pentest": ctxPentest, "redteam": ctxRedteam} {

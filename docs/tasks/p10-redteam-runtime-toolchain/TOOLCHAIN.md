@@ -24,15 +24,16 @@ e este documento. Não foram alterados `server/toolchain_api.go`,
   simulação do tmpfs do sandbox passaram (detalhes na §9).
 - Ferramentas novas ficam em `/opt/artex-tools/bin` (oculto no sandbox bounty pelo
   tmpfs já existente em `docker-compose.yml`); wrappers oficiais continuam em
-  `/usr/local/bin/artex-bounty-tool`. O `PATH` da imagem inclui
-  `/opt/artex-tools/bin` para uso direto em pentest/redteam (o sandbox runner
-  sobrescreve o `PATH` dos filhos e o tmpfs esconde o diretório no modo bounty).
+  `/usr/local/bin/artex-bounty-tool`. **`/opt/artex-tools/bin` não está no `PATH`
+  padrão da imagem** (revisão P10): em pentest/redteam o acesso é explícito por
+  caminho absoluto (`/opt/artex-tools/bin/<tool>`) ou por wrappers/server-side em
+  `/usr/local/bin`; o sandbox bounty continua ocultando o diretório via tmpfs.
 - O wrapper `artex-bounty-tool` recebeu subcomandos JSON `dalfox` e `arjun` com
   validação de URL/argv e parsers que geram apenas leads/fatos (nunca findings).
   O allowlist/argv server-side para essas duas ferramentas **não** foi alterado
   nesta frente (arquivos do servidor fora do escopo): em bounty elas falham
   fechadas com `unsupported tool wrapper` (exit 3), sem bypass; em pentest/redteam
-  use os binários diretamente via `PATH` (`/opt/artex-tools/bin`). Detalhes na §7.
+  use `/opt/artex-tools/bin/<tool>` explicitamente. Detalhes na §7 e §10.
 
 ## 2. Imagens base e versões fixadas
 
@@ -48,7 +49,8 @@ e este documento. Não foram alterados `server/toolchain_api.go`,
 ## 3. Inventário de ferramentas e pins
 
 Legenda de localização: **H** = `/opt/artex-tools/bin` (oculto por tmpfs no sandbox
-bounty; `PATH` em pentest/redteam); **S** = `/usr/bin`/`/usr/local/bin` do sistema
+bounty; **fora do `PATH`**, acesso explícito por caminho absoluto ou wrapper
+server-side); **S** = `/usr/bin`/`/usr/local/bin` do sistema
 (apt/base, visível como o restante do SO); **N** = `/opt/nuclei-templates`;
 **W** = `/usr/share/artex/wordlists`; **Q** = `/opt/sqlmap`.
 
@@ -195,14 +197,18 @@ pinadas por commit + SHA-256 individual em `install-wordlists.sh`:
   novo (binários Go/Rust, venv Python, gem Ruby, jadx jar, wrappers ocultos)
   fica dentro de `/opt/artex-tools/bin`, portanto é ocultado no sandbox bounty
   sem precisar alterar `docker-compose.yml` nem criar novo diretório raw.
-- O sandbox runner continua montando `PATH` fixo sem `/opt/artex-tools/bin`;
-  o `PATH` da imagem (`/usr/local/sbin:...:/opt/artex-tools/bin`) só serve ao
-  container ARTEX (pentest/redteam) e a ferramentas server-side.
+- O sandbox runner continua montando `PATH` fixo sem `/opt/artex-tools/bin`; o
+  `PATH` da imagem também **não** inclui `/opt/artex-tools/bin`
+  (`/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`). O server-side
+  `toolchainExec` monta seu próprio `PATH` contendo `/opt/artex-tools/bin` para
+  executar wrappers; `/usr/local/bin/artex-bounty-tool` e
+  `/opt/sqlmap/sqlmap.py` (invocável por caminho absoluto) permanecem utilizáveis.
 - `/usr/local/bin/artex-bounty-tool` continua o único wrapper visível; chamadas
   server-side continuam em `/api/toolchain/{authorize,exec,ingest}` com token
-  por run, escopo/exclusões, proxy pinado e scrub. O `toolchain_guard.go` não
-  foi enfraquecido (não editado). `iptables` e templates nuclei pinados
-  preservados.
+  por run, escopo/exclusões, proxy pinado e scrub. O `toolchain_guard.go` foi
+  ampliado (defesa bounty) e o guard determinístico de egresso cobre os binários
+  de rede por caminho absoluto/nome (ver §10). `iptables` e templates nuclei
+  pinados preservados.
 - Utilitários instalados via apt (`nmap`, `masscan`, `smbclient`, `hydra`, etc.)
   ficam no `PATH` do SO (como `nmap` já ficava no baseline). No sandbox bounty
   eles continuam sujeitos ao `cap_drop: ALL` e à rede interna sem rota direta
@@ -232,8 +238,8 @@ pinadas por commit + SHA-256 individual em `install-wordlists.sh`:
   `nxc`, `evil-winrm`, `certipy`, `enum4linux-ng`, `bloodhound-python`,
   `smbmap`, `ldapdomaindump`, `pypykatz`, `frida-*`, `jadx`, `kerbrute`,
   `chisel`, `ligolo-*` e demais ferramentas ficam disponíveis **somente em
-  pentest/redteam** via Bash/`PATH` (`/opt/artex-tools/bin`), e ocultas no
-  sandbox bounty. Nenhum mecanismo de bypass foi criado.
+  pentest/redteam** via Bash por caminho absoluto (`/opt/artex-tools/bin/<tool>`),
+  e ocultas no sandbox bounty. Nenhum mecanismo de bypass foi criado.
 - Testes offline do wrapper: 19 testes em `scripts/toolchain/test_artex_bounty_tool.py`
   (mock API, inclusão de dalfox/arjun, URL malformada sem traceback, negação
   server-side fail-closed).
@@ -346,6 +352,51 @@ pinadas por commit + SHA-256 individual em `install-wordlists.sh`:
   nomeados/wrappers); `john`/`tcpdump`/ferramentas offline não são tratados como
   egresso de rede; `jwt_tool`/`graphql-cop` têm URLs capturadas pelo regex global de
   URLs; com `egress_guard_enabled=false` (modo diagnóstico) o guard não bloqueia.
+
+### 10.3 Re-revisão P10 — prefixos/interpretadores e remoção do PATH
+
+- **PATH**: `Dockerfile` removeu `/opt/artex-tools/bin` do `ENV PATH` padrão
+  (agora `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`).
+  `scripts/check-toolchain.sh` falha se o diretório voltar ao PATH; wrappers em
+  `/usr/local/bin` e `/opt/sqlmap/sqlmap.py` continuam funcionando; ferramentas
+  raw são acessadas por caminho absoluto `/opt/artex-tools/bin/<tool>` ou via
+  server-side/wrapper. A imagem não foi reconstruída por completo após essa
+  alteração de uma linha no `Dockerfile` (timebox; verificação estática e
+  `check-toolchain.sh` passaram; build real anterior validou todos os binários).
+- **Guard fail-closed ampliado** (`egress/egress.go`):
+  - `env -S`/`--split-string`/`-S"..."` agora é tokenizado preservando aspas e
+    o(s) comando(s) interno(s) são parseados recursivamente (inclusive múltiplos
+    separados por `;`/`&&`/`&`/`|`); `env` normal com assignments continua
+    resolvido.
+  - `busybox sh -c`, `/bin/sh -c`, `bash/sh/dash/zsh/ksh -c`, `eval` e
+    `/dev/tcp`/`/dev/udp` são bloqueados fail-closed por regex em qualquer
+    posição; `find -exec/-execdir/-ok/-okdir` extrai e valida o comando interno
+    recursivamente.
+  - `awk/gawk/mawk/nawk` com `system(`, `| getline`, `print |` ou `@load` é
+    bloqueado fail-closed.
+  - intérpretes inline (`python/python3 -c`, `perl -e/-E`, `ruby -e`,
+    `node -e/--eval/-p`, `php -r`) são bloqueados fail-closed; scripts
+    `.py/.js/.pl/.rb/.php` com indicadores de rede/exec (`socket`, `subprocess`,
+    `urllib`, `requests`, `http.client`, `__import__`, `importlib`,
+    `child_process`, `execSync`, `spawnSync`, `dgram`, `net.connect`, `dns`,
+    `system(`, `popen`, URLs) ou referências a `/opt/artex-tools/bin`/
+    `networkBinaryRe`/`impacket` são bloqueados. `python3 script.py` sem
+    indicadores no argv continua permitido (residual de código arbitrário em
+    arquivo local; mitigação completa = sandbox de rede/P11).
+  - binários diretos por caminho absoluto (`/opt/artex-tools/bin/subfinder ...`,
+    `/usr/bin/curl ...`) são reconhecidos pelo basename e validados por escopo.
+  - `ExtractTargets` passou a usar separador de comandos ciente de aspas
+    (`splitShellSegments`), preservando strings de `env -S`.
+  - Testes adicionados cobrem `env -S` (simples/múltiplo), `busybox/sh -c`,
+    `awk system`, `python3 -c __import__`, `node -e`, `perl -e`, `ruby -e`,
+    `php -r`, scripts com indicadores, caminho absoluto e `find -exec`, dentro e
+    fora de escopo e sem alvo.
+- **Residual assumido**: interpretadores executando arquivo de script/compilado
+  arbitrário sem indicadores no argv (`python3 exploit.py --flag`) não são
+  inspecionados estaticamente; `john`/`tcpdump`/ferramentas offline não são
+  classificados como egresso; `egress_guard_enabled=false` (diagnóstico) não
+  bloqueia; proteção completa contra código arbitrário exige sandbox de rede
+  dedicado por tarefa (P11).
 
 ### 10.2 Supply chain (achado BAIXO)
 

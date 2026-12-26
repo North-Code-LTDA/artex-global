@@ -95,6 +95,9 @@ for tool in subfinder httpx katana dnsx nuclei ffuf gau sqlmap waybackurls dalfo
 done
 require "/opt/artex-tools/bin" "$DOCKERFILE"
 require "/opt/sqlmap" "$DOCKERFILE"
+if grep -Eq '^ENV PATH=.*(/opt/artex-tools/bin)' "$DOCKERFILE"; then
+  echo "check-toolchain: /opt/artex-tools/bin must not be in default image PATH" >&2; exit 1
+fi
 require "artex-bounty-tool" "$DOCKERFILE"
 require "--ignore-scripts" "$DOCKERFILE"
 require "evil-winrm -v 4.1" "$DOCKERFILE"

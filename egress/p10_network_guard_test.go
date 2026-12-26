@@ -54,6 +54,12 @@ func TestP10ExtractTargetsExpandedNetworkTools(t *testing.T) {
 		{`feroxbuster -u https://evil.example/ -w common.txt`, "evil.example"},
 		{`nmap -p 80 10.0.0.5`, "10.0.0.5"},
 		{`ligolo-agent -connect evil.example:11601`, "evil.example"},
+		{`env -S "subfinder -d evil.example"`, "evil.example"},
+		{`env --split-string="dnsx -d evil.example"`, "evil.example"},
+		{`env -S"curl https://evil.example/"`, "evil.example"},
+		{`/opt/artex-tools/bin/subfinder -d evil.example -silent`, "evil.example"},
+		{`find . -exec /opt/artex-tools/bin/subfinder -d evil.example \;`, "evil.example"},
+		{`proxychains4 -q /opt/artex-tools/bin/subfinder -d evil.example`, "evil.example"},
 	}
 	for _, tc := range parsed {
 		targets, err := extract(tc.cmd)
@@ -63,6 +69,10 @@ func TestP10ExtractTargetsExpandedNetworkTools(t *testing.T) {
 		if !hasHost(targets, tc.host) {
 			t.Fatalf("ExtractTargets(%q) = %+v, want host %s", tc.cmd, targets, tc.host)
 		}
+	}
+	multi, err := extract(`env -S "subfinder -d a.evil.example && dnsx -d b.evil.example"`)
+	if err != nil || !hasHost(multi, "a.evil.example") || !hasHost(multi, "b.evil.example") {
+		t.Fatalf("env -S multiple commands targets=%+v err=%v", multi, err)
 	}
 
 	// Chain with prefix wrappers/assignments and non-network mentions.
@@ -88,6 +98,21 @@ func TestP10ExtractTargetsExpandedNetworkTools(t *testing.T) {
 		`socat -V`,
 		`nxc smb 10.0.0.0/24`,
 		`kerbrute userenum users.txt`,
+		`busybox sh -c "subfinder -d evil.example"`,
+		`sh -c "subfinder -d evil.example"`,
+		`awk 'BEGIN{system("subfinder -d evil.example")}'`,
+		`awk '{ "subfinder -d evil.example" | getline x }'`,
+		`awk 'BEGIN { print "x" | "sh" }'`,
+		`awk '@load "filefuncs"'`,
+		`eval "subfinder -d evil.example"`,
+		`python3 -c "__import__('os').system('subfinder -d evil.example')"`,
+		`python3 -c 'print(1)'`,
+		`node -e "require('child_process').execSync('subfinder -d evil.example')"`,
+		`perl -e 'system("subfinder -d evil.example")'`,
+		`ruby -e 'system("subfinder -d evil.example")'`,
+		`php -r 'system("subfinder -d evil.example");'`,
+		`python3 exploit.py --tool subfinder --domain evil.example`,
+		`node scan.js child_process`,
 	}
 	for _, cmd := range noTarget {
 		if targets, err := extract(cmd); err == nil {
@@ -111,6 +136,9 @@ func TestP10ExpandedTargetsPolicyScope(t *testing.T) {
 		`impacket-secretsdump DOMAIN/admin:pass@198.51.100.10`,
 		`dalfox url https://allowed.example/search?q=1`,
 		`arjun -u https://allowed.example/api`,
+		`env -S "subfinder -d allowed.example"`,
+		`/opt/artex-tools/bin/subfinder -d allowed.example`,
+		`find . -exec /opt/artex-tools/bin/subfinder -d allowed.example \;`,
 	}
 	outOfScope := []string{
 		`subfinder -d evil.example`,
@@ -125,6 +153,10 @@ func TestP10ExpandedTargetsPolicyScope(t *testing.T) {
 		`proxychains4 -q curl https://evil.example/`,
 		`smbclient //10.0.0.5/share -U user`,
 		`hydra -l admin -P pass.txt 10.0.0.5 ssh`,
+		`env -S "subfinder -d evil.example"`,
+		`/opt/artex-tools/bin/subfinder -d evil.example`,
+		`find . -exec /opt/artex-tools/bin/subfinder -d evil.example \;`,
+		`proxychains4 -q /opt/artex-tools/bin/subfinder -d evil.example`,
 	}
 	for _, cmd := range inScope {
 		targets, err := ExtractTargets("Bash", mustBashInput(t, cmd))
