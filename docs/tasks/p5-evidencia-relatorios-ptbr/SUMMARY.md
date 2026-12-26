@@ -1,6 +1,10 @@
 # P5 — Evidência, relatórios/templates e pt-BR (SUMMARY)
 
-Status: em validação (QA/reviewer) — 2026-12-26. Fecha o Lote 2 após deploy incremental.
+Status: **concluído, validado (QA independente PASS + reviewer APPROVE) e deployado em produção (`/opt/artex`) em 2026-12-26**. Fecha o Lote 2.
+Commits: `f43b36b` (implementação), `07313e5` (correções QA/reviewer) + commit de docs.
+Imagem ativa: `ghcr.io/north-code-ltda/artex-global:sha-07313e57c30e`
+(anterior `sha-65e44dc9266c`; backup `/opt/artex/backups/20261226T005756Z`).
+Rollback: `./scripts/deploy-prod.sh rollback /opt/artex/backups/20261226T005756Z`.
 
 ## Entregue
 - **pt-BR/pt real no backend:** `config.NormalizeLanguage` aceita `pt`, `pt-br`, `pt_BR`,
@@ -91,3 +95,36 @@ Status: em validação (QA/reviewer) — 2026-12-26. Fecha o Lote 2 após deploy
 - Vídeo BugPay é apenas referência http(s) opcional; sem upload automático.
 - Gates para campanha real (P4.1/P1.3) permanecem abertos e registrados em
   `LOTE_PROGRAM.md`; nenhuma campanha real foi iniciada.
+
+
+## Validação, QA/reviewer e deploy
+- **Autor (commit `07313e5`, DBs frescos `p5fin_*`)**: `go build ./...`, `go vet ./...`;
+  `./db` 113.4s; `./evidence` 13.9s; `./agent` 18.0s; `./server` 177.7s; `./config`,
+  `./report`, `./notify`, `./traffic`, `./egress`, `./guard`, `./intercept` ok; frontend
+  `tsc`, biome 0 erros, vitest 9/32, `check:i18n` 3510 chaves/6 locales, `build:static`
+  32 rotas, `check-web-cjk` 0 Han; `check-doc-links` 0 quebrados.
+- **QA independente**: rodada 1 **FAIL** em `f43b36b` (watermark suprimível, auto-bind
+  volume/determinismo/hook, gate `final` fora da tx, `BundleVersion=0`, ledger sem limpar
+  campos + achados baixos/médios: agregado vazio final, manifesto `redaction.reviewed`,
+  redação de formatos corporais/URL/header dobrado, ReportTab) → correções em `07313e5` →
+  rodada 2 **PASS** (testes + probes independentes; achados remanescentes apenas baixos/
+  limitações documentadas). Ver `TEST_REPORT.md`.
+- **Reviewer independente**: rodada 1 **REQUEST_CHANGES** (alto: auto-bind SQL/LIMIT 200 e
+  determinismo; médios: hook incondicional, watermark/vídeo por substring, `BundleVersion`,
+  gate fora da tx; baixos: anexos BYTEA em relatórios, limpeza de campos, Content-Disposition,
+  cache/no-store, heurística de redação, docs) → correções em `07313e5` → rodada 2
+  **APPROVE** (sem bloqueadores; baixos residuais aceitos/documentados). Ver `REVIEW.md`.
+- **Deploy incremental em `/opt/artex`**: `./scripts/deploy-prod.sh build --tag
+  sha-07313e57c30e` + `deploy sha-07313e57c30e`; backup
+  `/opt/artex/backups/20261226T005756Z` (pg_dump, data, skills, compose/.env anterior,
+  previous-image `sha-65e44dc9266c`); `postgres` preservado (artex_pgdata intacto); apenas
+  `artex-artex-1` recriado.
+- **Smoke**: `/api/health` → `{"ok":true,"service":"artex","version":"sha-07313e57c30e"}`;
+  `/` 200; `/api/settings`, `/api/report/templates`, `/api/findings/1/evidence/preview`,
+  `/api/findings/1/report`, `/api/campaigns` sem auth → 401; tabelas novas presentes
+  (`finding_attachments`, `finding_evidence_bundles`, `submission_audit`);
+  `campaign_enabled=true`; flags P3/P4/P5 ausentes/default off; `output_language` ausente
+  (default en; pt-BR disponível no seletor/API); `agent_prompts=12` preservado; logs sem
+  panic/fatal/migration failed; `ARTEX_SELFUPDATE_DISABLED=1`; containers ativos apenas
+  `artex-artex-1` (`sha-07313e57c30e`) e `artex-postgres-1`. Container descartável de
+  testes removido ao final.

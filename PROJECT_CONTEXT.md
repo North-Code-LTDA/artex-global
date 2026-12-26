@@ -57,18 +57,19 @@
   sem allowlist determinística de escopo/rate limit no egresso de Bash/curl/WebFetch/MCP.
 - `evidence/` + `traffic/` — evidências imutáveis (blobs com SHA-256), proxy de captura,
   vínculo tráfego↔finding, snapshots e arquivamento.
-- `report/` — relatórios Markdown/CSV agregados; strings fixas em coreano em
-  `report/report.go` e `report/findings.go`.
-- `config/` — configuração e idiomas suportados: `en`, `ko`, `zh`, `es`, `ja`; não há
-  `pt-BR`.
+- `report/` — relatórios Markdown/CSV agregados e templates por plataforma
+  (`generic/bugpay/hackerone/bugcrowd/intigriti/yeswehack`); strings localizadas para
+  `en/ko/zh/es/ja/pt-BR` em `report/lang.go`/`report/templates.go`.
+- `config/` — configuração e idiomas suportados: `en`, `ko`, `zh`, `es`, `ja`, `pt-BR`
+  (aliases `pt/pt-br/pt_BR` normalizados; legados/desconhecidos caem em fallback seguro).
 - `mcphttp/` — cliente MCP HTTP/SSE para servidores remotos configurados no DB.
 - `skills/` — skills embutidas (`api-recon`, `playwright-cli`, `scopesentry`).
 - `web/` — frontend Next.js (rotas em `web/src/app`, componentes, stores, mensagens em
-  `web/messages/{en,ko,zh,es,ja}.json`, checagem i18n em `web/src/scripts`).
+  `web/messages/{en,ko,zh,es,ja,pt-BR}.json`, checagem i18n em `web/src/scripts`).
 - `detections/`, `enrich/`, `llmrec/`, `llmpool/`, `notify/`, `sidequestion/`,
   `selfupdate/`, `scripts/`, `docs/` — detecção/defesa, enriquecimento, registro de LLM,
   pool de perfis, notificações, perguntas laterais, auto-update, scripts e docs.
-- Testes: 214 arquivos `*_test.go` no backend; 8 testes no frontend; CI em
+- Testes: 214+ arquivos `*_test.go` no backend; 32 testes no frontend (9 arquivos); CI em
   `.github/workflows/ci.yml` (Go build/vet/test sem DB + testes por pacote com PostgreSQL
   16) e `web.yml` (vitest, i18n, build estático, guarda de CJK, biome).
 
@@ -241,3 +242,54 @@
 - **Histórico do intake inicial:** o texto abaixo registra o estado da aprovação do gate do
   P0 (mantido como histórico); a execução seguiu com fallback manual autorizado e deploy
   incremental em produção.
+
+
+## Estado atual (2026-12-26 — P5 em produção; Lote 2 concluído)
+- **Produção `/opt/artex`:** imagem ativa
+  `ghcr.io/north-code-ltda/artex-global:sha-07313e57c30e` (anterior
+  `sha-65e44dc9266c`), backup `/opt/artex/backups/20261226T005756Z`, rollback
+  `./scripts/deploy-prod.sh rollback /opt/artex/backups/20261226T005756Z`.
+  `campaign_enabled=true`; flags P3/P4 default off (sem linha em settings);
+  `output_language` default en (pt-BR disponível no seletor/API); `agent_prompts=12`
+  preservado; tabelas novas `finding_attachments`, `finding_evidence_bundles`,
+  `submission_audit`; `/api/health` = `sha-07313e57c30e`; `/` 200; `/api/settings` e rotas
+  P5 sem auth 401; logs limpos; `ARTEX_SELFUPDATE_DISABLED=1`; `artex_pgdata` preservado.
+- **P5 entregue (fecha o Lote 2):** evidência/PoC por finding (preview redigido +
+  confirmação humana; bundle ZIP versionado com request/response ordenados, curl, anexos,
+  manifesto+SHA-256, limites, anti traversal/slip, download autenticado; redação de
+  headers/cookies/auth/PII/segredos e anexos texto; auto-bind determinístico de tráfego de
+  descoberta/verificação P3 com host+path exatos/janela/cap 5/editável e hook
+  `AutoBindEnabled` por campanha); templates configuráveis por plataforma com BugPay
+  (descrição/etapas/evidências/impacto/conclusão/vídeo privado opcional sem upload),
+  relatórios por finding e agregados task/campanha no idioma ativo, final só para
+  `verified` (rascunho sempre marcado; gate recalculado na transação), `report.go`/
+  `FindingsMarkdown` localizados; ledger P2 com auditoria transacional, gate `verified`
+  servidor+DB, edição manual de ID/URL/feedback/payout com limpeza explícita
+  (`SubmissionPatch`/`clear_amount`); pt-BR/pt real em config/output language/langDirective/
+  chat/findings/relatórios/notificações/erros backend e UI principal (6 locales, 3510
+  chaves), fallback seguro de locales legados, prompts internos intactos; UI de
+  evidência/relatório/anexos, submissões+auditoria no detalhe/campanha, templates em
+  Settings, relatório por template na tarefa, Markdown sem imagens remotas.
+- **Validação:** QA independente r1 FAIL em `f43b36b` → correções `07313e5` → r2 PASS;
+  reviewer r1 REQUEST_CHANGES → r2 APPROVE; suítes completas finais em DBs frescos
+  (`db` 113s, `evidence` 14s, `agent` 18s, `server` 178s, demais pacotes ok); frontend
+  `tsc`, biome 0 erros, vitest 32, `check:i18n` 3510/6, `build:static` 32 rotas,
+  `check-web-cjk` 0 Han; deploy/smoke/rollback documentados em
+  `docs/tasks/p5-evidencia-relatorios-ptbr/SUMMARY.md` e `docs/tasks/LOTE_PROGRAM.md`.
+- **Dívidas/gates para campanha real (P4.1 + P1.3; abertos):** eliminar bypass de egresso
+  por código/sockets/symlinks no mesmo container (sandbox/jail de rede ou isolamento
+  equivalente); retirar token do proxy do env/BashEnv do worker (broker arquivo/socket 0600
+  por run com revogação); revisar falsos positivos do scanner de binários brutos; embutir/
+  montar templates nuclei; corrigir traceback ffuf em URL malformada; manter
+  browser/Playwright/MCP desabilitados até roteamento proxy pinado testado; `wayback`/
+  passivos só via allowlist explícita; nenhuma campanha real contra AUVP/terceiros sem
+  escopo/autorização em `/srv/work/bugbounty/<programa>/<campanha>/` e gates atendidos.
+  **Residual P5/dívidas:** redação regex (falsos positivos/negativos residuais; anexos
+  imagem/PDF sem redação de conteúdo); bundles sem GC próprio por versão; auto-bind com
+  limite de recall em volume extremo >2000 URLs/host-janela e sem atribuição por tarefa;
+  identificador de conta de teste mantido em metadado; tradução pt-BR parcial em telas
+  secundárias; `{{.DraftNotice}}` deprecated/no-op; `PATCH /api/submissions` com limpeza
+  explícita por string vazia presente/`clear_amount`; ReportTab sujeito a corrida visual
+  mínima em trocas muito rápidas de plataforma.
+- **Próximo passo:** Lote 3 (P6 — ponte OpenCode/export-import/benchmark e P7 — camada red
+  team) somente quando autorizado; nenhuma campanha real foi iniciada.

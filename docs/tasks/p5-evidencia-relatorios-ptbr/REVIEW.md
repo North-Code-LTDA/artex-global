@@ -30,4 +30,32 @@ positivos/negativos residuais; anexos imagem/PDF exigem revisão manual), sem GC
 de bundles órfãos, heurística de auto-bind por host+path+janela (sem atribuição por tarefa
 no índice), flags P3/P4 default off e gates P4.1/P1.3 abertos para campanha real.
 
-## Rodada 2 — a preencher após re-revisão
+## Rodada 2 (commit `07313e5`) — APPROVE
+
+Re-review confirmou que todos os achados altos/médios da rodada 1 foram corrigidos sem
+regressão relevante de segurança/corretude: auto-bind SQL exato/janela/determinístico com
+hook por campanha; watermark sempre prefixado e vídeo por AST; `BundleVersion`; gate
+`final` transacional; anexos `BYTEA` só no bundle; `SubmissionPatch`/`clear_amount` com
+auditoria; redação ampliada (pass/sid/PHPSESSID/signature/tags/input/Bearer curto/header
+dobrado); `Content-Disposition` via `mime.FormatMediaType`; `no-store`/nosniff; agregado
+vazio não-final; manifesto `redaction.reviewed=true`; ReportTab recarrega ao trocar
+plataforma.
+
+Baixos residuais aceitos/registrados (sem bloqueio):
+- auto-bind: prefiltro `url LIKE` + `LIMIT 2000` por host/janela ainda pode ter perda de
+  recall em volume extremo >2000 URLs com prefixo do path/encoding divergente (match exato
+  em Go é autoridade; segurança preservada);
+- redação heurística conservadora pode gerar falsos positivos em texto técnico
+  (`bypass=`, `design=`, `incredible=`, “Bearer token”); tradeoff fail-closed documentado;
+- `PATCH /api/submissions/{id}`: string vazia presente agora limpa explicitamente o campo
+  (mudança de contrato documentada; `UpdateSubmission` legado preservado); `platform`
+  vazio presente retorna 400;
+- `{{.DraftNotice}}` permanece na allowlist/UI por compatibilidade, mas é no-op/deprecated
+  (watermark é sempre prefixado pelo renderer);
+- documentação de fechamento (QA final/pós-deploy) a atualizar antes/depois do deploy.
+
+Checklist final: [x] corretude/casos de borda; [x] testes/cobertura P5; [x] segurança e
+segredos (com limitações residuais); [x] performance (sem BYTEA em relatórios/agregados);
+[x] manutenibilidade; [x] documentação de código/contratos (pendente apenas registrar QA
+follow-up/deploy).
+

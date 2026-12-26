@@ -90,8 +90,20 @@ AUVP/real, sem acesso a `/opt/artex` durante QA).
   (correções não commitadas); o veredito FAIL vale para `f43b36b`. Será feita rodada de
   follow-up QA sobre o novo commit de correções.
 
-## Correções pós-QA/reviewer — validação final (autor)
-- A ser preenchido após rodada final das suítes no commit de correções + follow-up QA/reviewer.
+## Correções pós-QA/reviewer — validação final (commit `07313e5`, autor)
+- `go build ./... && go vet ./...` → OK.
+- Suítes completas em DBs frescos (`p5fin_*`):
+  - `go test ./db -count=1` → **ok 113.4s**
+  - `go test ./evidence -count=1` → **ok 13.9s**
+  - `go test ./agent -count=1` → **ok 18.0s**
+  - `go test ./config ./report ./notify ./traffic ./egress ./guard ./intercept -count=1` → **todos ok** (traffic 8.8s; demais <0.3s)
+  - `go test ./server -count=1` → **ok 177.7s** (suíte completa em DB fresco `p5fin_server`)
+- Frontend: `npx tsc --noEmit` OK; `npx biome check --diagnostic-level=error` 0 erros;
+  vitest 9 arquivos/32 testes OK; `npm run check:i18n` 6 locales/3510 chaves OK;
+  `npm run build:static` OK (32 rotas); `scripts/check-web-cjk.py web/out` 0 vazamentos.
+- Reviewer independente rodada 2 (commit `07313e5`): **APPROVE** (sem bloqueadores; baixos
+  residuais registrados em `REVIEW.md`).
+- QA independente rodada 2 (follow-up, commit `07313e5`): ver abaixo.
 
 ## Observações/limitações conhecidas
 - Redação por regex (falsos positivos/negativos possíveis); anexos de imagem/PDF não são
@@ -101,3 +113,42 @@ AUVP/real, sem acesso a `/opt/artex` durante QA).
   cap 5 vínculos/finding; revisável/editável/removível.
 - Bundles no store de evidência do container sem GC próprio por versão.
 - Nenhuma campanha real executada; gates P4.1/P1.3 registrados em `LOTE_PROGRAM.md`.
+
+## QA independente — rodada 2 (follow-up, commit `07313e5`)
+- Veredito: **PASS** (commit `07313e5`; branch `feat/p0-fundacao-campanha`; timebox ~10 min).
+- Revalidou todos os achados da rodada 1 com testes + probes independentes em DBs
+  descartáveis (`qa2_p5_*`, removidos ao final; container de teste removido pelo autor após
+  o QA):
+  - `go build ./... && go vet ./...` OK; `go test ./evidence -count=1` ok (30.6s);
+    `./agent` ok (13.6s); `./config`/`./notify`/`./report` ok; `./db` focado
+    (`TestSubmissionAuditAndVerifiedGate`, `TestCampaignSchema`,
+    `TestSanitizeMemoryTextAndFingerprint`, `TestProgramMemoryIsolationAndSubmissions`) ok;
+    `./server` P5/i18n (`TestP5*`, `TestTrMsgPortuguese`, `TestP2APIMemorySubmissions...`)
+    ok.
+  - Frontend: `tsc` OK, vitest 9 arquivos/32 testes OK, `check:i18n` 3510 chaves/6 locales
+    OK, biome 0 erros.
+  - Probes independentes: redação (17 casos + heads/curl/URL), watermark/vídeo/agregados,
+    limpeza do ledger via `UpdateSubmissionPatch`, `final` transacional, `BundleVersion`,
+    auto-bind volume/multi-host/hook, manifesto `redaction.reviewed=true` — todos PASS.
+- Achados remanescentes apenas baixos/não bloqueadores (registrados em `REVIEW.md`/
+  `SUMMARY.md`): comentário desatualizado no código (prévia sem auto-bind), corrida mínima
+  de UI se trocas de plataforma muito rápidas no ReportTab, `AutoBindEnabled` global de
+  pacote (processo único), limitações já documentadas de redação regex/anexos/PII de conta
+  de teste/tradução secundária/GC de bundles/gates P4.1-P1.3.
+
+## Observações finais de validação
+- Rodada final completa (commit `07313e5`): `go build ./...`, `go vet ./...`, `./db` 113.4s,
+  `./evidence` 13.9s, `./agent` 18.0s, `./server` 177.7s, `./config ./report ./notify
+  ./traffic ./egress ./guard ./intercept` ok, frontend `tsc`, biome 0 erros, vitest
+  9/32, check:i18n 3510 chaves/6 locales, `build:static` 32 rotas, check-web-cjk 0 Han.
+- Mudanças de contrato documentadas: `PATCH /api/submissions/{id}` agora distingue campo
+  ausente (inalterado) de string vazia presente (limpeza explícita) e aceita
+  `clear_amount: true`; `UpdateSubmission` legado mantido para chamadas diretas.
+  `{{.DraftNotice}}` permanece aceito por compatibilidade, mas é deprecated/no-op: o
+  renderer sempre prefixa o watermark de rascunho quando o relatório não é final.
+- Riscos residuais aceitos: redação por regex pode gerar falsos positivos (ex.: `bypass=`
+  em heurística de `pass`) e falsos negativos em formatos exóticos/ofuscados; anexos
+  imagem/PDF exigem revisão manual; `auto_bind` usa host+path exatos + janela (limite de
+  recall em volume extremo >2000 URLs no mesmo host/janela; sem atribuição por tarefa);
+  tradução pt-BR parcial em telas secundárias; identificador de conta de teste mantido em
+  metadado; gates P4.1/P1.3 abertos.
