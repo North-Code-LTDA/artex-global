@@ -43,6 +43,10 @@ func loadSandboxRuntimeConfig(dataDir string) sandboxRuntimeConfig {
 	}
 	if dir == "" {
 		dir = filepath.Dir(sock)
+		if clean := filepath.Clean(dir); clean == string(os.PathSeparator) || clean == filepath.Clean(os.TempDir()) {
+			log.Printf("[sandbox] refusing unsafe derived sandbox dir %q from ARTEX_SANDBOX_SOCKET", dir)
+			return sandboxRuntimeConfig{}
+		}
 	}
 	if sock == "" {
 		sock = filepath.Join(dir, "runner.sock")

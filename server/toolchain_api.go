@@ -181,8 +181,12 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 		resp["rate_limit"] = 5
 	default: // http, active
 		u, err := url.Parse(target)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
 			deny("target must be an absolute http(s) URL")
+			return
+		}
+		if _, herr := validateHostnameOrIP(u.Hostname()); herr != nil {
+			deny("invalid target host")
 			return
 		}
 		if err := s.checkToolchainScope(r.Context(), pol, u.Hostname(), u.Path, target); err != nil {
@@ -201,51 +205,72 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// normalizeToolchainHost strictly validates a single hostname/IP target for
-// passive recon and DNS. It rejects whitespace/control characters, embedded
-// newlines, multiple hosts, paths, credentials and leading option dashes so a
-// value can never be interpreted as several stdin lines/options by a tool.
-func normalizeToolchainHost(raw string, allowURL bool) (string, error) {
-	if raw == "" || len(raw) > 2048 || strings.ContainsAny(raw, "\r\n\t \x00") {
+func validateHostnameOrIP(host string) (string, error) {
+	h := strings.ToLower(host)
+	if h == "" || len(h) > 253 {
 		return "", errors.New("invalid host target")
 	}
-	for _, r := range raw {
-		if r < 0x21 || r > 0x7e || r == '\\' {
+	if strings.HasPrefix(h, "[") || strings.HasSuffix(h, "]") {
+		if !strings.HasPrefix(h, "[") || !strings.HasSuffix(h, "]") {
+			return "", errors.New("invalid host target")
+		}
+		ip := net.ParseIP(strings.TrimSuffix(strings.TrimPrefix(h, "["), "]"))
+		if ip == nil {
+			return "", errors.New("invalid host target")
+		}
+		return strings.ToLower(ip.String()), nil
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return strings.ToLower(ip.String()), nil
+	}
+	// Hostnames must not contain colons/brackets/underscores, port suffixes, or
+	// other characters outside RFC 1123 labels.
+	if strings.ContainsAny(h, ":_[]") || strings.HasPrefix(h, "-") || strings.HasSuffix(h, "-") || strings.Contains(h, "..") {
+		return "", errors.New("invalid host target")
+	}
+	for _, label := range strings.Split(h, ".") {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return "", errors.New("invalid host target")
+		}
+		for _, r := range label {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+				continue
+			}
 			return "", errors.New("invalid host target")
 		}
 	}
-	raw = strings.ToLower(raw)
+	return h, nil
+}
+
+// normalizeToolchainHost strictly validates a single hostname/IP target for
+// passive recon and DNS. It rejects whitespace/control characters, embedded
+// newlines, multiple hosts, paths, credentials, port suffixes and leading
+// option dashes so a value can never be interpreted as several stdin lines or
+// options by a tool.
+func normalizeToolchainHost(raw string, allowURL bool) (string, error) {
+	if raw == "" || len(raw) > 2048 || raw != strings.TrimSpace(raw) {
+		return "", errors.New("invalid host target")
+	}
+	for _, r := range raw {
+		if r <= 0x20 || r > 0x7e || r == '\\' {
+			return "", errors.New("invalid host target")
+		}
+	}
 	if strings.Contains(raw, "://") {
 		if !allowURL {
 			return "", errors.New("invalid host target")
 		}
 		u, err := url.Parse(raw)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil ||
-			strings.ContainsAny(u.Hostname(), "\r\n\t /\\") {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
 			return "", errors.New("invalid host target")
 		}
-		raw = u.Hostname()
+		return validateHostnameOrIP(u.Hostname())
 	}
-	if strings.ContainsAny(raw, "/@?#,;") || strings.HasPrefix(raw, "-") || strings.HasPrefix(raw, ".") {
+	if strings.ContainsAny(raw, "/@?#,;\\") {
 		return "", errors.New("invalid host target")
 	}
-	host := strings.ToLower(strings.TrimSuffix(raw, "."))
-	if host == "" || len(host) > 253 {
-		return "", errors.New("invalid host target")
-	}
-	// Allow ASCII hostname/IPv4/IPv6-bracket characters only (no whitespace or
-	// newlines). This is deliberately stricter than generic URL parsing.
-	for _, r := range host {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '-' || r == '_' ||
-			r == ':' || r == '[' || r == ']' {
-			continue
-		}
-		return "", errors.New("invalid host target")
-	}
-	if strings.HasPrefix(host, "-") || strings.HasSuffix(host, "-") || strings.Contains(host, "..") {
-		return "", errors.New("invalid host target")
-	}
-	return host, nil
+	host := strings.TrimSuffix(strings.ToLower(raw), ".")
+	return validateHostnameOrIP(host)
 }
 
 func passiveTargetHost(target string) (string, error) {

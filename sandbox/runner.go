@@ -89,10 +89,15 @@ func NewRunner(cfg RunnerConfig) (*Runner, error) {
 	if err := os.Chmod(cfg.GrantsDir, 0o700); err != nil {
 		return nil, err
 	}
-	// Grant files are one-shot; anything left at startup is stale.
-	if entries, err := os.ReadDir(cfg.GrantsDir); err == nil {
+	// Remove stale per-run /tmp workspaces and legacy CA files from a prior
+	// container lifecycle (GID counters restart at 30000, so residue could be
+	// reachable by a future task with the same GID).
+	if entries, err := os.ReadDir("/tmp"); err == nil {
 		for _, e := range entries {
-			_ = os.Remove(filepath.Join(cfg.GrantsDir, e.Name()))
+			name := e.Name()
+			if strings.HasPrefix(name, "artex-run-") || strings.HasPrefix(name, "artex-egress-ca-") {
+				_ = os.RemoveAll(filepath.Join("/tmp", name))
+			}
 		}
 	}
 	var roots []string
@@ -314,7 +319,7 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 		writeErr(http.StatusInternalServerError, "sandbox runtime dir setup failed")
 		return
 	}
-	if err := os.Chmod(runTmp, os.FileMode(0o770)|os.ModeSetgid); err != nil {
+	if err := os.Chmod(runTmp, os.FileMode(0o770)|os.ModeSetgid|os.ModeSticky); err != nil {
 		writeErr(http.StatusInternalServerError, "sandbox runtime dir setup failed")
 		return
 	}
@@ -327,7 +332,7 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		caPath = filepath.Join(runTmp, "ca.pem")
-		if err := writeFileExclusive(caPath, []byte(grant.CAPEM), 0o644); err != nil {
+		if err := writeFileExclusive(caPath, []byte(grant.CAPEM), 0o640, 0, gid); err != nil {
 			writeErr(http.StatusInternalServerError, "sandbox CA setup failed")
 			return
 		}
@@ -350,15 +355,9 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 	// /proc/<pid>/cmdline never contains command lines/credentials.
 	scriptPath := filepath.Join(runTmp, "cmd.sh")
 	scriptBody := "umask 0007\n" + in.Command
-	if err := writeFileExclusive(scriptPath, []byte(scriptBody), 0o640); err != nil {
-		writeErr(http.StatusInternalServerError, "sandbox command setup failed")
-		return
-	}
-	if err := os.Lchown(scriptPath, 0, gid); err != nil {
-		writeErr(http.StatusInternalServerError, "sandbox command setup failed")
-		return
-	}
-	if err := os.Chmod(scriptPath, 0o640); err != nil {
+	// Owner = run UID, group = task GID, mode 0400: only this run can read its
+	// command script; same-task concurrent runs get no group/other access.
+	if err := writeFileExclusive(scriptPath, []byte(scriptBody), 0o400, uid, gid); err != nil {
 		writeErr(http.StatusInternalServerError, "sandbox command setup failed")
 		return
 	}
@@ -543,7 +542,7 @@ func (r *Runner) releaseUID(uid int) {
 	r.mu.Unlock()
 }
 
-func writeFileExclusive(path string, data []byte, mode os.FileMode) error {
+func writeFileExclusive(path string, data []byte, mode os.FileMode, uid, gid int) error {
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return fmt.Errorf("refusing non-regular existing file")
@@ -552,9 +551,25 @@ func writeFileExclusive(path string, data []byte, mode os.FileMode) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	fd, err := unix.Open(path, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(mode.Perm()))
 	if err != nil {
 		return err
+	}
+	if err := unix.Fchown(fd, uid, gid); err != nil {
+		_ = unix.Close(fd)
+		_ = os.Remove(path)
+		return err
+	}
+	if err := unix.Fchmod(fd, uint32(mode.Perm())); err != nil {
+		_ = unix.Close(fd)
+		_ = os.Remove(path)
+		return err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if f == nil {
+		_ = unix.Close(fd)
+		_ = os.Remove(path)
+		return fmt.Errorf("invalid file descriptor")
 	}
 	_, werr := f.Write(data)
 	cerr := f.Close()
@@ -566,7 +581,7 @@ func writeFileExclusive(path string, data []byte, mode os.FileMode) error {
 		_ = os.Remove(path)
 		return cerr
 	}
-	return os.Chmod(path, mode)
+	return nil
 }
 
 func normalizeTimeout(ms int) time.Duration {

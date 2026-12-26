@@ -144,8 +144,21 @@ func (m *iptablesManager) removeRunLocked(uid, proxyPort, apiPort int) error {
 		}
 		args := []string{"-D", iptablesChain, "-m", "owner", "--uid-owner", uidS,
 			"-d", "127.0.0.1/32", "-p", "tcp", "--dport", strconv.Itoa(port), "-j", "ACCEPT"}
-		if _, err := m.run(m.ip4, args...); err != nil && !ruleAbsentErr(err) && firstErr == nil {
-			firstErr = err
+		for i := 0; i < 4; i++ {
+			_, err := m.run(m.ip4, args...)
+			if err == nil {
+				continue // deleted one; loop until no matching rule remains
+			}
+			if ruleAbsentErr(err) {
+				return
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			return
+		}
+		if firstErr == nil {
+			firstErr = fmt.Errorf("too many duplicate iptables ACCEPT rules for uid %s port %d", uidS, port)
 		}
 	}
 	del(proxyPort)

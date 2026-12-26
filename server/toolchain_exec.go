@@ -429,9 +429,15 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 }
 
 func parseToolchainHTTPURL(raw string) (*url.URL, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
+	if raw == "" || raw != strings.TrimSpace(raw) || strings.ContainsAny(raw, "\r\n\t\x00") {
+		return nil, errors.New("target must be an absolute http(s) URL without credentials")
+	}
+	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
 		return nil, errors.New("target must be an absolute http(s) URL without credentials")
+	}
+	if _, herr := validateHostnameOrIP(u.Hostname()); herr != nil {
+		return nil, errors.New("invalid target host")
 	}
 	return u, nil
 }

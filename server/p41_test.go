@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -330,6 +332,14 @@ func TestP41ToolchainExecServerSideValidationAndScrub(t *testing.T) {
 		"-d " + f.host,
 		"evil.example," + f.host,
 		"https://" + f.host + "\n",
+		"evil.example:443." + f.host,
+		"evil.example:443." + f.host + ".example",
+		f.host + ":443",
+		"_x." + f.host,
+		"a..b." + f.host,
+		"a." + strings.Repeat("b", 64) + "." + f.host,
+		"[]",
+		"-d" + f.host,
 	}
 	for _, bad := range badHosts {
 		if _, aout := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "dnsx", "target": bad}, tok); aout["allowed"] != false {
@@ -425,5 +435,82 @@ func TestP41BountyFetchUsesPinnedProxyOnly(t *testing.T) {
 	// Non-bounty context refused.
 	if _, err := f.s.agentBountyFetch(agent.WithRunInfo(f.ctx, agent.RunInfo{TaskID: f.taskID, EngagementMode: db.EngagementModePentest}), agent.SandboxFetchRequest{URL: "http://" + f.host + ":" + port + "/"}); err == nil {
 		t.Fatal("non-bounty fetch accepted")
+	}
+}
+
+func TestP41UploadPermissionsAndSecureWorkRoots(t *testing.T) {
+	dataDir := t.TempDir()
+	legacyTask := filepath.Join(dataDir, "tasks", "9")
+	legacySession := filepath.Join(dataDir, "sessions", "conv-9")
+	for _, d := range []string{legacyTask, legacySession} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(legacyTask, "artifact.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	secureSandboxWorkRoots(dataDir)
+	for _, root := range []string{filepath.Join(dataDir, "tasks"), filepath.Join(dataDir, "sessions")} {
+		fi, err := os.Stat(root)
+		if err != nil || fi.Mode().Perm() != 0o711 {
+			t.Fatalf("work root %s mode=%v err=%v, want 0711", root, fi.Mode().Perm(), err)
+		}
+	}
+	for _, child := range []string{legacyTask, legacySession} {
+		fi, err := os.Stat(child)
+		if err != nil || fi.Mode().Perm() != 0o700 {
+			t.Fatalf("legacy child %s mode=%v err=%v, want 0700", child, fi.Mode().Perm(), err)
+		}
+	}
+
+	// saveUpload must create 0600 files and refuse symlinks (O_NOFOLLOW).
+	mkHdr := func() *multipart.FileHeader {
+		t.Helper()
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		fw, err := mw.CreateFormFile("file", "note.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = fw.Write([]byte("upload-data"))
+		if err := mw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/", &buf)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		if err := req.ParseMultipartForm(1 << 20); err != nil {
+			t.Fatal(err)
+		}
+		return req.MultipartForm.File["file"][0]
+	}
+	upDir := filepath.Join(dataDir, "tasks", "7", "uploads")
+	if err := os.MkdirAll(upDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(upDir, "note.txt")
+	if err := saveUpload(mkHdr(), dest); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(dest)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("upload mode=%v err=%v, want 0600", fi.Mode().Perm(), err)
+	}
+	target := filepath.Join(dataDir, "target.txt")
+	if err := os.WriteFile(target, []byte("orig"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(upDir, "link.txt")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveUpload(mkHdr(), link); err == nil {
+		t.Fatal("saveUpload followed a symlink")
+	}
+	if b, _ := os.ReadFile(target); string(b) != "orig" {
+		t.Fatalf("symlink target overwritten: %q", b)
 	}
 }

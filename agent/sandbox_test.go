@@ -199,18 +199,39 @@ func findTool(tools []actool.CoreTool, name string) actool.CoreTool {
 
 func TestBountyFileToolsAreConfinedToTaskWorkspace(t *testing.T) {
 	base := t.TempDir()
-	root := filepath.Join(base, "ws")
-	if err := os.Mkdir(root, 0o755); err != nil {
+	dataDir := filepath.Join(base, "data")
+	taskRoot := filepath.Join(dataDir, "tasks", "7")
+	root := filepath.Join(taskRoot, "i1")
+	if err := os.MkdirAll(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "inside.txt"), []byte("hello world\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	outside := filepath.Join(base, "outside-secret.txt")
+	outside := filepath.Join(dataDir, "outside-secret.txt")
 	if err := os.WriteFile(outside, []byte("OUTSIDE-WORKDIR-SECRET"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	otherTask := filepath.Join(dataDir, "tasks", "8", "i1")
+	if err := os.MkdirAll(otherTask, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	otherSecret := filepath.Join(otherTask, "secret.txt")
+	if err := os.WriteFile(otherSecret, []byte("OTHER-TASK-SECRET"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(outside, filepath.Join(root, "leak")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(otherSecret, filepath.Join(root, "leak-task")); err != nil {
+		t.Fatal(err)
+	}
+	// Sparse oversized file in workspace must not be loaded into memory.
+	large := filepath.Join(root, "large.bin")
+	if err := os.WriteFile(large, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(large, maxConfinedFileBytes+1); err != nil {
 		t.Fatal(err)
 	}
 	tools := prepareBaseToolsForMode(db.EngagementModeBounty, actool.DefaultTools())
@@ -242,8 +263,8 @@ func TestBountyFileToolsAreConfinedToTaskWorkspace(t *testing.T) {
 	if res, _ := read.Call(ctx, json.RawMessage(fmt.Sprintf(`{"file_path":%q}`, filepath.Join(root, "inside.txt"))), tc); res.IsError || !strings.Contains(res.Flatten(), "hello world") {
 		t.Fatalf("absolute inside read failed: %v", res.Flatten())
 	}
-	// Outside absolute, traversal, symlink escape and server secrets are denied.
-	for _, raw := range []string{outside, "../outside-secret.txt", "a/../../outside-secret.txt", "leak", "/proc/self/environ", "/etc/passwd"} {
+	// Outside absolute, traversal, symlink escape (other task/outside) and server secrets are denied.
+	for _, raw := range []string{outside, otherSecret, "../outside-secret.txt", "a/../../outside-secret.txt", "leak", "leak-task", "/proc/self/environ", "/etc/passwd"} {
 		in, _ := json.Marshal(map[string]any{"file_path": raw})
 		if res, _ := read.Call(ctx, in, tc); !res.IsError {
 			t.Fatalf("Read escaped workspace with %q: %s", raw, res.Flatten())
@@ -252,14 +273,14 @@ func TestBountyFileToolsAreConfinedToTaskWorkspace(t *testing.T) {
 	if res, _ := ls.Call(ctx, json.RawMessage(`{"path":"."}`), tc); res.IsError || !strings.Contains(res.Flatten(), "inside.txt") {
 		t.Fatalf("LS inside failed: %v", res.Flatten())
 	}
-	if res, _ := ls.Call(ctx, json.RawMessage(fmt.Sprintf(`{"path":%q}`, base)), tc); !res.IsError {
+	if res, _ := ls.Call(ctx, json.RawMessage(fmt.Sprintf(`{"path":%q}`, dataDir)), tc); !res.IsError {
 		t.Fatalf("LS outside workspace succeeded: %s", res.Flatten())
 	}
 	in, _ := json.Marshal(map[string]any{"file_path": "../evil.txt", "content": "x"})
 	if res, _ := write.Call(ctx, in, tc); !res.IsError {
 		t.Fatalf("Write outside workspace succeeded: %s", res.Flatten())
 	}
-	if _, err := os.Stat(filepath.Join(base, "evil.txt")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dataDir, "evil.txt")); !os.IsNotExist(err) {
 		t.Fatal("outside file was created")
 	}
 	if res, _ := write.Call(ctx, json.RawMessage(`{"file_path":"sub/new.txt","content":"abc"}`), tc); res.IsError {
@@ -275,12 +296,45 @@ func TestBountyFileToolsAreConfinedToTaskWorkspace(t *testing.T) {
 	if res, _ := edit.Call(ctx, in, tc); !res.IsError {
 		t.Fatalf("Edit outside succeeded: %s", res.Flatten())
 	}
-	// Outside target of a symlink also cannot be edited through the link.
+	// Outside target of a symlink also cannot be read/edited through the link.
 	in, _ = json.Marshal(map[string]any{"file_path": "leak", "old_string": "OUTSIDE", "new_string": "HACKED"})
 	if res, _ := edit.Call(ctx, in, tc); !res.IsError {
 		t.Fatalf("Edit through escaping symlink succeeded: %s", res.Flatten())
 	}
 	if b, _ := os.ReadFile(outside); string(b) != "OUTSIDE-WORKDIR-SECRET" {
 		t.Fatalf("outside secret modified: %q", b)
+	}
+	// Oversized sparse file must be rejected without loading it.
+	if res, _ := read.Call(ctx, json.RawMessage(`{"file_path":"large.bin"}`), tc); !res.IsError || !strings.Contains(strings.ToLower(res.Flatten()), "size limit") {
+		t.Fatalf("oversized Read not rejected: %s", res.Flatten())
+	}
+	if res, _ := edit.Call(ctx, json.RawMessage(`{"file_path":"large.bin","old_string":"x","new_string":"y"}`), tc); !res.IsError {
+		t.Fatalf("oversized Edit not rejected: %s", res.Flatten())
+	}
+	// CRITICAL: the WorkingDir itself (tasks/7/i1) is writable by sandboxed code;
+	// swapping it for a symlink to / or another task must NOT let os.Root escape.
+	rootReal := root + ".real"
+	if err := os.Rename(root, rootReal); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/", root); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := read.Call(ctx, json.RawMessage(`{"file_path":"etc/passwd"}`), tc); !res.IsError {
+		t.Fatalf("Read escaped through WorkingDir symlink to /: %s", res.Flatten())
+	}
+	if res, _ := ls.Call(ctx, json.RawMessage(`{"path":"."}`), tc); !res.IsError {
+		t.Fatalf("LS escaped through WorkingDir symlink to /: %s", res.Flatten())
+	}
+	_ = os.Remove(root)
+	if err := os.Symlink("../../8/i1", root); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := read.Call(ctx, json.RawMessage(`{"file_path":"secret.txt"}`), tc); !res.IsError {
+		t.Fatalf("Read escaped through WorkingDir relative symlink to other task: %s", res.Flatten())
+	}
+	_ = os.Remove(root)
+	if err := os.Rename(rootReal, root); err != nil {
+		t.Fatal(err)
 	}
 }

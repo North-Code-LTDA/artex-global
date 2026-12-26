@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -353,6 +354,76 @@ func workspaceRelativePath(rootPath, raw string) (string, error) {
 	return rel, nil
 }
 
+const maxConfinedFileBytes = 8 << 20
+
+var errConfinedFileTooLarge = errors.New("file exceeds confined workspace size limit")
+
+// workspaceAnchor derives the trusted, non-renameable task/session root
+// (data/tasks/<taskID> or data/sessions/<sessionID>) and the workspace path
+// beneath it. Opening the task/session root (not tc.WorkingDir directly) is
+// essential: tc.WorkingDir (tasks/<id>/i<n>) is itself writable by the task's
+// sandboxed children and could be swapped for a symlink; parent task dirs are
+// not writable by sandboxed code.
+func workspaceAnchor(workingDir string) (string, string, error) {
+	clean := filepath.Clean(workingDir)
+	if !filepath.IsAbs(clean) {
+		return "", "", errors.New("task workspace is not absolute")
+	}
+	trimmed := strings.Trim(clean, string(os.PathSeparator))
+	if trimmed == "" {
+		return "", "", errors.New("task workspace is invalid")
+	}
+	parts := strings.Split(trimmed, string(os.PathSeparator))
+	idx := -1
+	for i := len(parts) - 1; i >= 0; i-- {
+		if parts[i] == "tasks" || parts[i] == "sessions" {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 || idx+1 >= len(parts) {
+		return "", "", errors.New("task workspace is outside tasks/sessions roots")
+	}
+	anchor := string(os.PathSeparator) + filepath.Join(parts[:idx+2]...)
+	wsRel := "."
+	if idx+2 < len(parts) {
+		wsRel = filepath.Join(parts[idx+2:]...)
+	}
+	if wsRel == ".." || strings.HasPrefix(wsRel, ".."+string(os.PathSeparator)) || filepath.IsAbs(wsRel) {
+		return "", "", errors.New("invalid task workspace")
+	}
+	return anchor, wsRel, nil
+}
+
+func anchoredWorkspacePath(wsRel, rel string) string {
+	if wsRel == "." || wsRel == "" {
+		return rel
+	}
+	if rel == "." || rel == "" {
+		return wsRel
+	}
+	return filepath.Join(wsRel, rel)
+}
+
+func readConfinedLimited(root *os.Root, rel string) ([]byte, error) {
+	if info, err := root.Stat(rel); err == nil && info.Size() > maxConfinedFileBytes {
+		return nil, errConfinedFileTooLarge
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxConfinedFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxConfinedFileBytes {
+		return nil, errConfinedFileTooLarge
+	}
+	return data, nil
+}
+
 func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
 	if !RequiresSandbox(RunInfoFrom(ctx).EngagementMode) {
 		return t.CoreTool.Call(ctx, input, tc)
@@ -361,10 +432,24 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 		return actool.Errorf("Error: task workspace is unavailable"), nil
 	}
 	rootPath := filepath.Clean(tc.WorkingDir)
-	if !filepath.IsAbs(rootPath) {
-		return actool.Errorf("Error: task workspace is not absolute"), nil
+	anchor, wsRel, aerr := workspaceAnchor(rootPath)
+	if aerr != nil {
+		return actool.Errorf("Error: " + aerr.Error()), nil
 	}
-	root, err := os.OpenRoot(rootPath)
+	// Reject a symlink at the trusted anchor itself. Parent tasks/sessions
+	// directories are root-owned and not writable by sandboxed code.
+	st, lerr := os.Lstat(anchor)
+	if lerr != nil || st.Mode()&os.ModeSymlink != 0 || !st.IsDir() {
+		return actool.Errorf("Error: task workspace anchor is not a real directory"), nil
+	}
+	// The parent tasks/sessions directory must also be a real directory not
+	// writable by group/other (so sandboxed code cannot rename the task root).
+	parent := filepath.Dir(anchor)
+	pst, perr := os.Lstat(parent)
+	if perr != nil || pst.Mode()&os.ModeSymlink != 0 || !pst.IsDir() || pst.Mode().Perm()&0o022 != 0 {
+		return actool.Errorf("Error: task workspace parent is not a trusted directory"), nil
+	}
+	root, err := os.OpenRoot(anchor)
 	if err != nil {
 		return actool.Errorf("Error: task workspace unavailable: " + err.Error()), nil
 	}
@@ -386,6 +471,7 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 		if rerr != nil {
 			return actool.Errorf("Error: " + rerr.Error()), nil
 		}
+		rel = anchoredWorkspacePath(wsRel, rel)
 		info, serr := root.Stat(rel)
 		if serr != nil {
 			return actool.Errorf(fmt.Sprintf("Error reading %s: %v", in.FilePath, serr)), nil
@@ -393,7 +479,7 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 		if info.IsDir() {
 			return actool.Errorf(fmt.Sprintf("Error: %s is a directory, not a file. Use LS to list its contents.", in.FilePath)), nil
 		}
-		data, rerr := root.ReadFile(rel)
+		data, rerr := readConfinedLimited(root, rel)
 		if rerr != nil {
 			return actool.Errorf(fmt.Sprintf("Error reading %s: %v", in.FilePath, rerr)), nil
 		}
@@ -452,6 +538,10 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 		if rerr != nil {
 			return actool.Errorf("Error: " + rerr.Error()), nil
 		}
+		if len(in.Content) > maxConfinedFileBytes {
+			return actool.Errorf("Error: content exceeds confined workspace size limit"), nil
+		}
+		rel = anchoredWorkspacePath(wsRel, rel)
 		existed := false
 		if info, err := root.Stat(rel); err == nil {
 			if info.IsDir() {
@@ -492,7 +582,11 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 		if rerr != nil {
 			return actool.Errorf("Error: " + rerr.Error()), nil
 		}
-		data, err := root.ReadFile(rel)
+		if len(in.NewString) > maxConfinedFileBytes {
+			return actool.Errorf("Error: new content exceeds confined workspace size limit"), nil
+		}
+		rel = anchoredWorkspacePath(wsRel, rel)
+		data, err := readConfinedLimited(root, rel)
 		if err != nil {
 			return actool.Errorf(fmt.Sprintf("Error reading %s: %v", in.FilePath, err)), nil
 		}
@@ -529,6 +623,7 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 		if rerr != nil {
 			return actool.Errorf("Error: " + rerr.Error()), nil
 		}
+		rel = anchoredWorkspacePath(wsRel, rel)
 		f, err := root.Open(rel)
 		if err != nil {
 			return actool.Errorf(fmt.Sprintf("Error listing %s: %v", in.Path, err)), nil
