@@ -24,4 +24,13 @@
   `db -run TestCampaignSchemaLegacyMigrationAndIdempotency` PASS.
 - Frontend: `tsc`, biome 0 erros, vitest 9 arquivos/33 testes, check:i18n 6 locales
   (3661 chaves), build:static 32 rotas, check-web-cjk 0 Han.
-- Suítes completas/QA/reviewer/deploy: (preencher).
+- Rodada inicial `b18ebb5`: suítes completas `db` 134.3s, `evidence` 24.0s, `agent`
+  20.3s, pkgs/redteam/artexctl ok, `server` ok 258.3s (`p7run_server`); QA FAIL (bloqueador
+  `auth`) e reviewer REQUEST_CHANGES (gates/no-touch/segredos/Markdown).
+- Rodada `0d18ba3`: QA FAIL e reviewer REQUEST_CHANGES (POST técnica ainda mutava plano
+  concluído com budget folga; CIDR no-touch bypass; chave `pass`). Testes/domínio/API
+  focados verdes; regressão focada P4/P4.1/P5/P6 ok; migração legada ok.
+- Rodada `e2c3f56`: `createRedTeamTechnique` usa `redteamEditablePlan` + teste em plano
+  concluído com budget default; CIDR no-touch parse antes de path/overlap; `pass/cred/
+  creds` na regex; testes de domínio/API adicionados; rodada final QA/reviewer e suíte
+  completa `./server` em `p7v3_server` (preencher resultados finais).
