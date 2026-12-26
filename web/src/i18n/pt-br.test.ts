@@ -90,12 +90,7 @@ describe("pt-BR locale", () => {
       }
       if (a && b && typeof a === "object" && typeof b === "object") {
         for (const key of Object.keys(a as Record<string, unknown>)) {
-          walk(
-            (a as Record<string, unknown>)[key],
-            (b as Record<string, unknown>)[key],
-            `${path}.${key}`,
-            out,
-          );
+          walk((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key], `${path}.${key}`, out);
         }
       }
     };

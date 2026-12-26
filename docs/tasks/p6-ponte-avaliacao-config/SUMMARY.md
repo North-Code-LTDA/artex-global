@@ -1,6 +1,9 @@
 # SUMMARY — P6: Ponte OpenCode/API/MCP/CLI, avaliação local, config-as-code e pt-BR
 
-Status: implementado e com suítes completas verdes; aguardando QA independente/reviewer e deploy incremental.
+Status: **concluído, validado (QA independente PASS + reviewer APPROVE) e deployado**
+em `/opt/artex` em 2026-12-26 (commit de código `25fe71140586`, imagem
+`ghcr.io/north-code-ltda/artex-global:sha-25fe71140586`, backup
+`/opt/artex/backups/20261226T040451Z`, anterior `sha-65b2621dfa58`).
 
 ## Entregue
 - **Tokens de API escopados (`api_tokens`/`api_token_audit`):**
@@ -75,6 +78,23 @@ Status: implementado e com suítes completas verdes; aguardando QA independente/
   pré-existentes); `npm run check:i18n` 3577 chaves em 6 locales OK; `vitest` 9 arquivos/
   33 testes PASS (inclui paridade de placeholders/ICU/tags nos 5 namespaces + p6Bridge);
   `npm run build:static` 32 rotas OK; `check-web-cjk.py` 0 Han.
+- Rodadas QA/reviewer: QA inicial `c7e0c46` PASS; reviewer `c7e0c46` REQUEST_CHANGES
+  (bypass de escopo no export legado, PAT por query/cookie, config export CLI, quotas
+  de skills, payout/TTL) → `44d9643` → QA PASS; reviewer `44d9643` REQUEST_CHANGES
+  (nome de skill não validado antes de Lstat/WalkDir na quota) → `25fe711` → QA delta
+  PASS + reviewer final **APPROVE**. Suíte completa final `./server` **ok 249.5s**
+  (`p6v3_server`).
+
+## Deploy incremental (2026-12-26)
+- Comando: `./scripts/deploy-prod.sh deploy sha-25fe71140586`.
+- Backup: `/opt/artex/backups/20261226T040451Z` (anterior `sha-65b2621dfa58`).
+- Rollback: `./scripts/deploy-prod.sh rollback /opt/artex/backups/20261226T040451Z`.
+- Smoke: health=`sha-25fe71140586`; `/` 200; rotas novas/existentes sem auth 401
+  (`/api/api-tokens`, `/api/config/export`, `/api/eval/suites`, `/api/campaigns/1/findings`,
+  `POST /api/mcp-server`); DB `agent_prompts=12`, `findings=0`, `campaign_enabled=true`,
+  tabelas P6 `api_tokens`/`api_token_audit`/`eval_runs` presentes (3); `artex` +
+  `artex-sandbox-1` running na imagem nova, sockets 600, caps/rede/tmpfs preservados,
+  postgres/`artex_pgdata` não recriados, logs limpos; nenhuma campanha real iniciada.
 
 ## Limitações / residuais
 - Tokens de API têm escopos funcionais globais (sem vínculo por programa/campanha);

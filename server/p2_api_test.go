@@ -19,7 +19,7 @@ import (
 )
 
 func TestP2SafeJoinAndSlug(t *testing.T) {
-	root := t.TempDir()
+	root := testTempDir(t)
 	if _, err := safeJoin(root, "..", "etc"); err == nil {
 		t.Fatal("safeJoin allowed parent traversal")
 	}
@@ -43,8 +43,8 @@ func TestP2SafeJoinAndSlug(t *testing.T) {
 }
 
 func TestP2ExportSymlinkSafety(t *testing.T) {
-	root := t.TempDir()
-	outside := t.TempDir()
+	root := testTempDir(t)
+	outside := testTempDir(t)
 	link := filepath.Join(root, "link")
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func TestP2ExportSymlinkSafety(t *testing.T) {
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Fatalf("symlink escaped root and wrote outside: %v", entries)
 	}
-	rootLink := filepath.Join(t.TempDir(), "rootlink")
+	rootLink := filepath.Join(testTempDir(t), "rootlink")
 	if err := os.Symlink("/", rootLink); err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestP2ExportSymlinkSafety(t *testing.T) {
 }
 
 func TestP2APIMemorySubmissionsAndDownloads(t *testing.T) {
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -158,7 +158,7 @@ func TestP2APIMemorySubmissionsAndDownloads(t *testing.T) {
 
 	serverCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	s := New(serverCtx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	s := New(serverCtx, m, testTempDir(t), testTempDir(t), testTempDir(t))
 	s.setPassHash("p2-test-hash")
 	token, err := signJWT(s.signingKey("p2-test-hash"))
 	if err != nil {
@@ -407,7 +407,7 @@ func TestP2APIMemorySubmissionsAndDownloads(t *testing.T) {
 	if rr.Code != 400 {
 		t.Fatalf("relative export_dir expected 400, got %d %s", rr.Code, rr.Body.String())
 	}
-	exportRoot := t.TempDir()
+	exportRoot := testTempDir(t)
 	mustSetSetting(settingExportDir, exportRoot)
 	rr = do("POST", fmt.Sprintf("/api/findings/%d/export", rec.FindingID), token, nil)
 	if rr.Code != 200 {

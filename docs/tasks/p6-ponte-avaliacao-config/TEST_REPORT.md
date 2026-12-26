@@ -31,6 +31,23 @@
   sem escrita fora, config export/import, eval suites/runs/run, erro sem token.
 - `web/src/i18n/pt-br.test.ts`: inclui chaves `p6Bridge.*` no teste de tradução pt-BR.
 
+## Deploy incremental (2026-12-26)
+- `./scripts/deploy-prod.sh deploy sha-25fe71140586`: backup em
+  `/opt/artex/backups/20261226T040451Z` (anterior `sha-65b2621dfa58`).
+- Containers `artex-artex-1` e `artex-sandbox-1` recriados na imagem
+  `ghcr.io/north-code-ltda/artex-global:sha-25fe71140586`; `artex-postgres-1` preservado
+  (healthy, sem recreate; `artex_pgdata` intacto).
+- Smoke: `/api/health` = `sha-25fe71140586`; `/` 200; `/api/settings`, `/api/tasks`,
+  `/api/api-tokens`, `/api/config/export`, `/api/eval/suites`,
+  `/api/campaigns/1/findings` e `POST /api/mcp-server` sem auth = 401; banco com
+  `agent_prompts=12`, `findings=0`, `campaign_enabled=true` e tabelas P6
+  (`api_tokens`, `api_token_audit`, `eval_runs`) = 3; sockets sandbox 600, caps exatas,
+  rede `artex_sandbox_net` interna, logs sem panic/fatal/migration failed; sandbox
+  `listening on /run/artex-sandbox/runner.sock`.
+- Rollback: `./scripts/deploy-prod.sh rollback /opt/artex/backups/20261226T040451Z`
+  (restaura `sha-65b2621dfa58`, compose/override e sobe `artex`/`sandbox` sem órfãos).
+- Nenhuma campanha/tarefa real foi iniciada; escopo/autorização formais seguem gate.
+
 ## Resultados locais (DBs frescos em `artex-p6-pg`)
 - `go build ./...` / `go vet ./...`: OK.
 - `go test ./server -run '^TestP6' -count=1 -v`: PASS (10.1s).

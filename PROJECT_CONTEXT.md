@@ -345,3 +345,48 @@
 - **Próximo passo:** Lote 3 — **P6** (ponte/API/MCP/CLI, avaliação/feedback, config-as-code
   e pt-BR restante) e depois **P7** (camada red team); programação/estado em
   `docs/tasks/LOTE_PROGRAM.md`.
+
+## Estado atual (2026-12-26 — P6 em produção; Lote 3 em andamento)
+- **Produção `/opt/artex`:** imagem ativa
+  `ghcr.io/north-code-ltda/artex-global:sha-25fe71140586` (anterior
+  `sha-65b2621dfa58`), backup `/opt/artex/backups/20261226T040451Z`, rollback
+  `./scripts/deploy-prod.sh rollback /opt/artex/backups/20261226T040451Z`.
+  Containers `artex-artex-1` + `artex-sandbox-1` na imagem nova (rede
+  `artex_sandbox_net` interna, caps exatas, tmpfs noexec, sockets 600); postgres
+  preservado (`artex_pgdata` intacto). `/api/health` = `sha-25fe71140586`; `/` 200;
+  `/api/settings`, `/api/tasks`, `/api/api-tokens`, `/api/config/export`,
+  `/api/eval/suites`, `/api/campaigns/1/findings` e `POST /api/mcp-server` sem auth 401;
+  DB `agent_prompts=12`, `findings=0`, `campaign_enabled=true`, tabelas P6
+  (`api_tokens`, `api_token_audit`, `eval_runs`) presentes; logs limpos;
+  `ARTEX_SELFUPDATE_DISABLED=1`.
+- **P6 entregue:** tokens de API escopados (`artex_pat_`, SHA-256, TTL 60s–30d, escopos
+  explícitos default-deny, revogação/auditoria, somente Bearer header); rotas novas
+  `/api/campaigns/{id}/findings|tasks` e `/api/programs/{id}/findings`; MCP JSON-RPC
+  `POST /api/mcp-server` com ferramentas e escopo por ferramenta; CLI host `cmd/artexctl`
+  (`go build ./cmd/artexctl`) com download/export atômico 0600 sob
+  `/srv/work/bugbounty/<programa>/<campanha>/` (default), quotas/anti traversal/symlink;
+  config-as-code export/import JSON (prompts/templates de relatório/skills, quotas
+  100 skills/16 MiB, staging/rollback); avaliação local offline juice-shop/dvwa com
+  `authorize_local=true`, target loopback, métricas precision/recall/F1 e feedback de
+  submissões; painel `P6BridgePanel` em System → Settings; pt-BR completo de
+  `taskDetail`/`agentEditor`/`llmPage`/`notifyPage`/`approval` e namespace `p6Bridge` nos
+  6 locales (3577 chaves).
+- **Validação:** QA PASS (`c7e0c46`, `44d9643`, `25fe711`); reviewer REQUEST_CHANGES r1/r2
+  → APPROVE final `25fe711`; suíte completa `./server` ok 249.5s (`p6v3_server`), `db`
+  158.4s, `evidence` 17.5s, `agent` 13.4s, demais pacotes/`cmd/artexctl` ok; frontend
+  `tsc`/biome 0 erros/vitest 33/`check:i18n` 3577/6/build:static 32 rotas/CJK 0.
+  Evidências em `docs/tasks/p6-ponte-avaliacao-config/{SUMMARY,TEST_REPORT,REVIEW}.md`.
+- **Residuais aceitos P6:** escopos globais sem multi-tenant por programa/campanha;
+  auditoria sem GC; config-as-code sem transação única entre DB e skills (validação
+  prévia completa); MCP sem SSE/streaming; `artexctl` fora da imagem (binário host);
+  harness de avaliação offline (não sobe containers nem envia tráfego ao alvo); pt-BR
+  dos 5 namespaces exigidos completo, demais namespaces ainda com inglês residual;
+  `p2_api_test` cleanup ajustado com `testTempDir` (test-only). P4.1/P1.3 e P5 residuais
+  permanecem registrados no `LOTE_PROGRAM`.
+- **Gate de campanha real:** nenhuma campanha/tarefa real contra alvos AUVP/terceiros
+  foi iniciada; escopo/autorização formais em `/srv/work/bugbounty/<programa>/<campanha>/`
+  e aprovação humana continuam obrigatórios.
+- **Próximo passo:** **P7** — camada red team (modo `redteam` funcional, ATT&CK mapping,
+  fases recon→acesso inicial→pivot→objetivo, grafo credenciais/pivôs/loot, RoE/no-touch/
+  deconfliction/janelas/OPSEC/cleanup/relatório, orçamento/guard/budget, testes
+  isolados/UI mínima, reaproveitando P0–P6).
