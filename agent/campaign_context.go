@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -14,11 +15,39 @@ import (
 )
 
 // Byte limits and explicit truncation/omission markers for bounty campaign
-// execution context blocks (SPEC RF-17 / PLAN §4.2).
-const (
-	CampaignPlannerContextMaxBytes = 6000
-	CampaignWorkerContextMaxBytes  = 4000
+// execution context blocks (SPEC RF-17 / PLAN §4.2). Defaults are generous and
+// can be overridden by the operator capability profile.
+var (
+	campaignContextLimitsMu        sync.RWMutex
+	CampaignPlannerContextMaxBytes = 24000
+	CampaignWorkerContextMaxBytes  = 16000
+)
 
+// SetCampaignContextLimits updates the effective campaign context byte limits.
+func SetCampaignContextLimits(plannerBytes, workerBytes int) {
+	campaignContextLimitsMu.Lock()
+	defer campaignContextLimitsMu.Unlock()
+	if plannerBytes > 0 {
+		CampaignPlannerContextMaxBytes = plannerBytes
+	}
+	if workerBytes > 0 {
+		CampaignWorkerContextMaxBytes = workerBytes
+	}
+}
+
+func plannerCampaignContextLimit() int {
+	campaignContextLimitsMu.RLock()
+	defer campaignContextLimitsMu.RUnlock()
+	return CampaignPlannerContextMaxBytes
+}
+
+func workerCampaignContextLimit() int {
+	campaignContextLimitsMu.RLock()
+	defer campaignContextLimitsMu.RUnlock()
+	return CampaignWorkerContextMaxBytes
+}
+
+const (
 	CampaignSectionOmittedMarker = "[seção omitida: limite de contexto]"
 	CampaignListTruncatedFmt     = "[truncado: %d itens omitidos]"
 
@@ -210,7 +239,7 @@ func resolveSafeTestAccounts(data CampaignContextData) []db.TestAccount {
 
 // BuildPlannerCampaignContext builds the deterministic campaign context block
 // injected into the planner's per-round user input (never system prompt), capped
-// at CampaignPlannerContextMaxBytes (6,000 bytes).
+// at CampaignPlannerContextMaxBytes (default 24,000 bytes).
 //
 // Returns "" for pentest, redteam, empty, or unknown engagement modes even when
 // campaign fields are populated.
@@ -224,7 +253,7 @@ func resolveSafeTestAccounts(data CampaignContextData) []db.TestAccount {
 //  6. [RUBRICA]        — severity rubric
 //  7. [CONTAS DE TESTE]— strict whitelist (label/identifier/role/notes only)
 func BuildPlannerCampaignContext(data CampaignContextData) string {
-	return buildPlannerCampaignContextWithLimit(data, CampaignPlannerContextMaxBytes)
+	return buildPlannerCampaignContextWithLimit(data, plannerCampaignContextLimit())
 }
 
 func buildPlannerCampaignContextWithLimit(data CampaignContextData, maxBytes int) string {
@@ -305,7 +334,7 @@ func buildPlannerCampaignContextWithLimit(data CampaignContextData, maxBytes int
 
 // BuildWorkerCampaignContext builds the deterministic campaign policy summary
 // injected into the worker's system prompt BEFORE the intent block, capped at
-// CampaignWorkerContextMaxBytes (4,000 bytes).
+// CampaignWorkerContextMaxBytes (default 16,000 bytes).
 //
 // Returns "" for pentest, redteam, empty, or unknown engagement modes even when
 // campaign fields are populated.
@@ -318,7 +347,7 @@ func buildPlannerCampaignContextWithLimit(data CampaignContextData, maxBytes int
 //  5. [CONTAS DE TESTE]— strict whitelist (label/identifier/role/notes only)
 //  6. [RUBRICA]        — severity rubric
 func BuildWorkerCampaignContext(data CampaignContextData) string {
-	return buildWorkerCampaignContextWithLimit(data, CampaignWorkerContextMaxBytes)
+	return buildWorkerCampaignContextWithLimit(data, workerCampaignContextLimit())
 }
 
 func buildWorkerCampaignContextWithLimit(data CampaignContextData, maxBytes int) string {

@@ -1884,6 +1884,15 @@ CREATE INDEX IF NOT EXISTS idx_eval_runs_campaign ON eval_runs(campaign_id, id D
 -- P7 — Red team: plano/fases, ATT&CK, grafo credenciais/pivôs/loot, limpeza
 -- Additive and idempotent.
 -- =====================================================================
+CREATE TABLE IF NOT EXISTS capability_audit (
+    id BIGSERIAL PRIMARY KEY,
+    actor TEXT NOT NULL DEFAULT 'admin',
+    action TEXT NOT NULL,
+    detail JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_capability_audit_created ON capability_audit(id DESC);
+
 CREATE TABLE IF NOT EXISTS redteam_plans (
     task_id        BIGINT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
     phase          TEXT NOT NULL DEFAULT 'recon' CHECK (phase IN ('recon','initial_access','pivot','objective')),

@@ -425,7 +425,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 			campaignBlock = "\n\n" + blk
 		}
 	}
-	if mode == db.EngagementModeBounty && p.toolchainContextFn != nil {
+	if p.toolchainContextFn != nil {
 		if blk := strings.TrimSpace(p.toolchainContextFn(ctx)); blk != "" {
 			campaignBlock += "\n\n" + blk
 		}

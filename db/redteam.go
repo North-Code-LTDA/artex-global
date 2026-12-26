@@ -82,12 +82,28 @@ type RedTeamCleanupItem struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+var defaultRedTeamBudget = RedTeamBudget{MaxActions: 500, MaxTechniques: 200, MaxFindings: 100}
+
+// SetDefaultRedTeamBudget overrides the default red-team plan budget (wired
+// from the operator capability profile).
+func SetDefaultRedTeamBudget(b RedTeamBudget) {
+	if b.MaxActions > 0 {
+		defaultRedTeamBudget.MaxActions = b.MaxActions
+	}
+	if b.MaxTechniques > 0 {
+		defaultRedTeamBudget.MaxTechniques = b.MaxTechniques
+	}
+	if b.MaxFindings > 0 {
+		defaultRedTeamBudget.MaxFindings = b.MaxFindings
+	}
+}
+
 func defaultRedTeamPlan(taskID int64) *RedTeamPlan {
 	return &RedTeamPlan{
 		TaskID: taskID, Phase: "recon", Status: "active",
 		Objectives: []string{}, RoE: RedTeamRoE{NoTouch: []string{}},
 		OpSec:  RedTeamOpSec{Level: "medium", EvidenceRedaction: true, CleanupRequired: true},
-		Budget: RedTeamBudget{MaxActions: 50, MaxTechniques: 20, MaxFindings: 10},
+		Budget: defaultRedTeamBudget,
 	}
 }
 

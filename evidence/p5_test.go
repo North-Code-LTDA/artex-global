@@ -198,8 +198,9 @@ func TestAutoBindVerificationAndDiscoveryTraffic(t *testing.T) {
 		seedP5Exchange(t, fx.tr, fmt.Sprintf("noise-%03d", i), now.Add(-72*time.Hour-time.Duration(i)*time.Second),
 			fx.host, "GET", "https://"+fx.host+"/api/users/1", reqHead, respHead, nil, []byte("old"))
 	}
-	// 7 exact matching exchanges in the verification window -> capped at 5.
-	for i := 0; i < 7; i++ {
+	// More than MaxAutoBindPerFinding exact matching exchanges in the
+	// verification window -> capped at the generous configurable default.
+	for i := 0; i < MaxAutoBindPerFinding+3; i++ {
 		seedP5Exchange(t, fx.tr, fmt.Sprintf("match-%d", i), now.Add(-time.Duration(30+i)*time.Second),
 			fx.host, "GET", fmt.Sprintf("https://%s/api/users/1?access_token=urlSecret%d", fx.host, i),
 			reqHead, respHead, []byte("id=1"), []byte(fmt.Sprintf(`{"email":"u%d@example.com","token":"bodySecret%d"}`, i, i)))
@@ -531,8 +532,8 @@ func TestAutoBindMultiHostDeterministicAndRecordGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	hosts := []string{fx.host, "second-" + fx.host}
-	// 3 candidates per host with explicit chronological timestamps; cap 5 means
-	// the deterministic earliest five are selected regardless of map order.
+	// 3 candidates per host with explicit chronological timestamps; all six are
+	// selected deterministically regardless of map order (generous default cap).
 	for i := 0; i < 3; i++ {
 		for hIdx, host := range hosts {
 			id := fmt.Sprintf("mh-%d-%d", hIdx, i)
@@ -542,13 +543,12 @@ func TestAutoBindMultiHostDeterministicAndRecordGate(t *testing.T) {
 		}
 	}
 	added, err := fx.store.AutoBindFindingTraffic(ctx, fx.findingID)
-	if err != nil || added != MaxAutoBindPerFinding {
+	if err != nil || added != 6 {
 		t.Fatalf("multi-host auto-bind added=%d err=%v", added, err)
 	}
 	list, _ := fx.pg.GetFindingTraffic(ctx, fx.findingID)
-	// Expected earliest five timestamps (largest offsets): mh-0-0(120s), mh-1-0(119s),
-	// mh-0-1(118s), mh-1-1(117s), mh-0-2(116s); mh-1-2(115s) is the deterministic 6th omitted.
-	want := []string{"mh-0-0", "mh-1-0", "mh-0-1", "mh-1-1", "mh-0-2"}
+	// Expected chronological order (earliest/largest offset first).
+	want := []string{"mh-0-0", "mh-1-0", "mh-0-1", "mh-1-1", "mh-0-2", "mh-1-2"}
 	if len(list.Bindings) != len(want) {
 		t.Fatalf("bindings=%d want %d", len(list.Bindings), len(want))
 	}

@@ -52,7 +52,7 @@ func TestP7RedTeamPlanATTACKGraphCleanupBudgetReport(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	if view.Plan.Phase != "recon" || view.Plan.Status != "active" || view.Plan.Budget.MaxActions != 50 || view.Usage.Actions != 0 {
+	if view.Plan.Phase != "recon" || view.Plan.Status != "active" || view.Plan.Budget.MaxActions != 500 || view.Usage.Actions != 0 {
 		t.Fatalf("default plan wrong: %+v", view)
 	}
 	// Phase/RoE/OPSEC/budget update.

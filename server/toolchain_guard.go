@@ -63,9 +63,6 @@ func bountyDirectToolchainInvocation(tool string, input json.RawMessage) (string
 	if strings.Contains(cmd, "ARTEX_TOOL_TOKEN") {
 		return "ARTEX_TOOL_TOKEN", true
 	}
-	if strings.Contains(cmd, "/opt/artex-tools/bin") {
-		return "toolchain-bin-dir", true
-	}
 	sc := &shellScanner{
 		banned:     rawToolchainBinaries,
 		vars:       map[string]string{},

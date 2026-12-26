@@ -153,8 +153,9 @@ type Engine struct {
 
 	// deepDiveMu guards the per-task at-most-one active deep-dive intent reservation
 	// (P4A: no unbounded parallel deep dives/subagents). Non-deep-dive work is untouched.
-	deepDiveMu     sync.Mutex
-	deepDiveActive map[string]int64
+	deepDiveFeatureFn func(mode string) bool
+	deepDiveMu        sync.Mutex
+	deepDiveActive    map[string]int64
 
 	plannerRound sync.Map // taskID -> int, planner round counter (for UI round separators)
 
@@ -1440,14 +1441,43 @@ func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
 	}
 }
 
+func (e *Engine) SetDeepDiveFeatureResolver(fn func(mode string) bool) {
+	if e != nil {
+		e.deepDiveFeatureFn = fn
+	}
+}
+
 func (e *Engine) deepDiveFlagOn() bool {
-	return e != nil && e.m != nil && e.m.pg != nil && e.m.pg.GetBool(settingDeepDiveEnabled, false)
+	if e == nil || e.m == nil || e.m.pg == nil {
+		return false
+	}
+	v, ok, err := e.m.pg.GetSetting(settingDeepDiveEnabled)
+	if err != nil {
+		return false
+	}
+	if !ok {
+		return true
+	}
+	return v == "true" || v == "1"
+}
+
+func (e *Engine) deepDiveFlagOnTask(t *Task) bool {
+	if e != nil && e.deepDiveFeatureFn != nil && t != nil {
+		return e.deepDiveFeatureFn(t.lifecycleSnapshot().EngagementMode)
+	}
+	return e.deepDiveFlagOn()
 }
 
 // reserveDetachedDeepDive enforces the one-active-deep-dive-per-task limit for
 // intents resumed outside the worker pool (human message path).
 func (e *Engine) reserveDetachedDeepDive(taskID string, node *db.Node) (bool, error) {
-	if node == nil || !e.deepDiveFlagOn() || !intentRequestsDeepDive(node) {
+	enabled := e.deepDiveFlagOn()
+	if e != nil && e.deepDiveFeatureFn != nil && e.m != nil {
+		if t, ok := e.m.Task(taskID); ok {
+			enabled = e.deepDiveFeatureFn(t.lifecycleSnapshot().EngagementMode)
+		}
+	}
+	if node == nil || !enabled || !intentRequestsDeepDive(node) {
 		return false, nil
 	}
 	e.deepDiveMu.Lock()
@@ -1462,7 +1492,7 @@ func (e *Engine) reserveDetachedDeepDive(taskID string, node *db.Node) (bool, er
 func (e *Engine) claimNext(t *Task, name string) *db.Node {
 	e.deepDiveMu.Lock()
 	defer e.deepDiveMu.Unlock()
-	deepDiveFlag := e.deepDiveFlagOn()
+	deepDiveFlag := e.deepDiveFlagOnTask(t)
 	fr, _ := t.Store.Frontier(20)
 	for _, in := range fr {
 		wantsDeepDive := deepDiveFlag && intentRequestsDeepDive(in)

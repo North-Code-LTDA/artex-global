@@ -613,6 +613,9 @@ func exclusionMatches(ex db.PolicyExclusion, host, path, rawURL string, ips []ne
 	return false
 }
 
+// CheckWindow validates an engagement testing window (no-op when unrestricted).
+func CheckWindow(w db.PolicyWindow, now time.Time) error { return checkWindow(w, now) }
+
 func checkWindow(w db.PolicyWindow, now time.Time) error {
 	if w.StartAt != "" {
 		t, err := time.Parse(time.RFC3339, w.StartAt)

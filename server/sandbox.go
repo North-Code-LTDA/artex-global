@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/sandbox"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -174,13 +175,14 @@ func (s *Server) sandboxExecHook(ctx context.Context, req agent.SandboxExecReque
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
-	if timeout > 10*time.Minute {
-		timeout = 10 * time.Minute
+	maxTimeout := time.Duration(s.capabilityLimitValue(CapLimitSandboxMaxTimeout, db.EngagementModeBounty)) * time.Second
+	if maxTimeout <= 0 {
+		maxTimeout = 30 * time.Minute
+	}
+	if timeout > maxTimeout {
+		timeout = maxTimeout
 	}
 	ttl := timeout + 60*time.Second
-	if ttl > 15*time.Minute {
-		ttl = 15 * time.Minute
-	}
 	if ttl < 60*time.Second {
 		ttl = 60 * time.Second
 	}

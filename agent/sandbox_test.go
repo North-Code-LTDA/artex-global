@@ -232,7 +232,7 @@ func TestBountyFileToolsAreConfinedToTaskWorkspace(t *testing.T) {
 	if err := os.WriteFile(large, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(large, maxConfinedFileBytes+1); err != nil {
+	if err := os.Truncate(large, int64(maxConfinedFileBytes)+1); err != nil {
 		t.Fatal(err)
 	}
 	tools := prepareBaseToolsForMode(db.EngagementModeBounty, actool.DefaultTools())

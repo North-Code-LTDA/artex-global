@@ -66,7 +66,7 @@ func (s *Server) toolchainAllowedPassive(tool string) []string {
 }
 
 // toolchainAuthorize is the wrapper's pre-flight gate: it validates the task,
-// mode, wrapper name, target scope/exclusions and passive datasource allowlist
+// mode-specific capability profile, wrapper name, target scope/exclusions and passive datasource allowlist
 // without executing anything. It never creates assets.
 func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 	deny := func(reason string) {
@@ -85,10 +85,6 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.requireToolTokenFor(w, r, req.TaskID, req.IntentID, r.Header.Get("X-ARTEX-Tool-Token")) {
-		return
-	}
-	if !s.bountyToolchainEnabledBool() {
-		deny("bounty toolchain is disabled (bounty_toolchain_enabled=false or campaign_enabled=false)")
 		return
 	}
 	if s.m == nil || s.m.pg == nil || s.m.pg.GetBool(settingEgressKillSwitch, false) {
@@ -114,12 +110,13 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 		deny("task not found")
 		return
 	}
-	if task.EngagementMode != db.EngagementModeBounty {
-		deny("bounty tool wrappers are only allowed for bounty tasks")
+	mode := task.EngagementMode
+	if !s.toolchainEnabledForMode(mode) {
+		deny("toolchain is disabled for this mode/engagement (toolchain=false, campaign/scope prerequisite or kill switch)")
 		return
 	}
-	if action == "active" && !s.bountyActiveToolsEnabledBool() {
-		deny("active tool wrappers are disabled (bounty_active_tools_enabled=false): " + tool)
+	if action == "active" && !s.activeToolsEnabledForMode(mode) {
+		deny("active tool wrappers are disabled for this mode/engagement: " + tool)
 		return
 	}
 	data, err := s.m.pg.LoadTaskEgressPolicy(req.TaskID)
@@ -132,6 +129,10 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pol := egress.BuildPolicy(data, s.egressResolver)
+	if err := egress.CheckWindow(pol.Window, time.Now().UTC()); err != nil {
+		deny(err.Error())
+		return
+	}
 	target := req.Target
 	if target == "" || len(target) > 2048 || target != strings.TrimSpace(target) || strings.ContainsAny(target, "\r\n\t\x00") {
 		deny("invalid target")
@@ -177,8 +178,8 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 			deny(err.Error())
 			return
 		}
-		// Conservative active DNS rate (queries/sec) returned to the wrapper.
-		resp["rate_limit"] = 5
+		// DNS rate (queries/sec) from the effective capability profile.
+		resp["rate_limit"] = s.capabilityLimitInt(CapLimitToolchainDNSRate, mode)
 	default: // http, active
 		u, err := url.Parse(target)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
@@ -314,10 +315,7 @@ func (s *Server) toolchainIngest(w http.ResponseWriter, r *http.Request) {
 	if !s.requireToolTokenFor(w, r, req.TaskID, req.IntentID, r.Header.Get("X-ARTEX-Tool-Token")) {
 		return
 	}
-	if !s.bountyToolchainEnabledBool() {
-		writeErr(w, http.StatusForbidden, "bounty toolchain is disabled")
-		return
-	}
+
 	tool := strings.ToLower(strings.TrimSpace(req.Tool))
 	if _, ok := toolchainWrappers[tool]; !ok {
 		writeErr(w, http.StatusBadRequest, "unsupported tool wrapper")
@@ -344,8 +342,8 @@ func (s *Server) toolchainIngest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "task not found")
 		return
 	}
-	if task.EngagementMode != db.EngagementModeBounty {
-		writeErr(w, http.StatusForbidden, "toolchain ingest requires a bounty task")
+	if !s.toolchainEnabledForMode(task.EngagementMode) {
+		writeErr(w, http.StatusForbidden, "toolchain is disabled for this mode/engagement")
 		return
 	}
 	data, err := s.m.pg.LoadTaskEgressPolicy(req.TaskID)

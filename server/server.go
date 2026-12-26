@@ -262,6 +262,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
 		verificationWake: make(chan struct{}, 1)}
+	s.applyCapabilityHooks()
+	s.engine.SetDeepDiveFeatureResolver(s.deepDiveEnabledForMode)
 	s.egressEngine = egress.NewEngine()
 	m.SetEgressCheck(s.checkEgress)
 	proxyDir := dataDir
@@ -1134,6 +1136,8 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	mux.HandleFunc("GET /api/capabilities", s.getCapabilities)
+	mux.HandleFunc("PUT /api/capabilities", s.putCapabilities)
 	// 漏洞 IM 推送。渠道是「多实例 + 各自过滤规则」的资源，因此独立成一组
 	// REST 接口，而不是塞进扁平的 /api/settings 键值里。
 	mux.HandleFunc("GET /api/notify/meta", s.notifyMeta)
@@ -3706,6 +3710,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"bounty_toolchain_enabled":    s.bountyToolchainEnabledBool(),
 		"bounty_active_tools_enabled": s.bountyActiveToolsEnabledBool(),
 		"bounty_passive_datasources":  strings.Join(s.passiveDatasources(), ","),
+		"capability_profiles":         s.loadCapabilityOverrides(),
 	}
 }
 
@@ -3828,6 +3833,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.FindingVerificationEnabled != nil {
+		s.clearCapabilityFeatureOverrides(CapFeatureFindingVerification)
 		if err := s.m.pg.SetBool(db.SettingFindingVerificationEnabled, *req.FindingVerificationEnabled); err != nil {
 			writeErr(w, 500, err.Error())
 			return
@@ -3841,24 +3847,28 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.DeepDiveEnabled != nil {
+		s.clearCapabilityFeatureOverrides(CapFeatureDeepDive)
 		if err := s.m.pg.SetBool(settingDeepDiveEnabled, *req.DeepDiveEnabled); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
 	}
 	if req.ReconIngestEnabled != nil {
+		s.clearCapabilityFeatureOverrides(CapFeatureReconIngest)
 		if err := s.m.pg.SetBool(settingReconIngestEnabled, *req.ReconIngestEnabled); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
 	}
 	if req.BountyToolchainEnabled != nil {
+		s.clearCapabilityFeatureOverrides(CapFeatureToolchain)
 		if err := s.m.pg.SetBool(settingBountyToolchainEnabled, *req.BountyToolchainEnabled); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
 	}
 	if req.BountyActiveToolsEnabled != nil {
+		s.clearCapabilityFeatureOverrides(CapFeatureActiveTools)
 		if err := s.m.pg.SetBool(settingBountyActiveToolsEnabled, *req.BountyActiveToolsEnabled); err != nil {
 			writeErr(w, 500, err.Error())
 			return

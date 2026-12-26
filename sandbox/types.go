@@ -25,8 +25,8 @@ const (
 	DefaultWorkRootSess  = "/app/data/sessions"
 	DefaultCARuntimePath = "/tmp/artex-egress-ca.pem"
 
-	maxCommandTimeout = 10 * time.Minute
-	maxOutputBytes    = 4 << 20
+	maxCommandTimeout = 30 * time.Minute
+	maxOutputBytes    = 16 << 20
 )
 
 // Grant is the one-shot per-run capability written by ARTEX (mode 0600) into

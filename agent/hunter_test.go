@@ -60,14 +60,17 @@ func TestDeepDivePolicyBounds(t *testing.T) {
 	if p.EffectiveTurns(20) != 40 {
 		t.Fatalf("turns base 20 should double: %d", p.EffectiveTurns(20))
 	}
-	if p.EffectiveTurns(30) != 48 {
-		t.Fatalf("turns base 30 should cap at 48: %d", p.EffectiveTurns(30))
+	if p.EffectiveTurns(30) != 60 {
+		t.Fatalf("turns base 30 should double to 60: %d", p.EffectiveTurns(30))
+	}
+	if p.EffectiveTurns(100) != defaultDeepDiveMaxTurns {
+		t.Fatalf("turns base 100 should cap at default max %d: %d", defaultDeepDiveMaxTurns, p.EffectiveTurns(100))
 	}
 	if p.EffectiveTurns(0) != defaultDeepDiveMaxTurns {
 		t.Fatalf("unlimited base should become bounded cap: %d", p.EffectiveTurns(0))
 	}
-	if p.EffectiveTurns(100) != 100 {
-		t.Fatalf("deep dive must never shrink an already larger budget: %d", p.EffectiveTurns(100))
+	if p.EffectiveTurns(500) != 500 {
+		t.Fatalf("deep dive must never shrink an already larger budget: %d", p.EffectiveTurns(500))
 	}
 	hard := DeepDivePolicy{Enabled: true, MaxTurns: 999, MaxDuration: 24 * time.Hour}.Normalized()
 	if hard.MaxTurns != hardDeepDiveMaxTurns || hard.MaxDuration != hardDeepDiveMaxDuration {

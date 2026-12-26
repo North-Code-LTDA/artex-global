@@ -370,18 +370,21 @@ func TestCampaignContextByteLimitsTruncationUTF8AndOmissionMarkers(t *testing.T)
 		}
 	}
 
-	// Explicit list truncation and section omission markers must appear under overflow.
+	// Explicit list truncation markers appear in the generous default output;
+	// section omission under a tighter explicit limit is exercised below.
 	if !strings.Contains(plannerOut, "[truncado:") || !strings.Contains(plannerOut, "itens omitidos]") {
-		t.Fatalf("planner overflow should contain explicit list truncation marker:\n%s", plannerOut)
-	}
-	if !strings.Contains(plannerOut, CampaignSectionOmittedMarker) {
-		t.Fatalf("planner overflow should contain explicit section omission marker %q:\n%s", CampaignSectionOmittedMarker, plannerOut)
+		t.Fatalf("planner output should contain explicit list truncation marker:\n%s", plannerOut)
 	}
 	if !strings.Contains(workerOut, "[truncado:") || !strings.Contains(workerOut, "itens omitidos]") {
-		t.Fatalf("worker overflow should contain explicit list truncation marker:\n%s", workerOut)
+		t.Fatalf("worker output should contain explicit list truncation marker:\n%s", workerOut)
 	}
-	if !strings.Contains(workerOut, CampaignSectionOmittedMarker) {
-		t.Fatalf("worker overflow should contain explicit section omission marker %q:\n%s", CampaignSectionOmittedMarker, workerOut)
+	tightPlanner := buildPlannerCampaignContextWithLimit(data, 6000)
+	tightWorker := buildWorkerCampaignContextWithLimit(data, 4000)
+	if len(tightPlanner) > 6000 || !utf8.ValidString(tightPlanner) || !strings.Contains(tightPlanner, CampaignSectionOmittedMarker) {
+		t.Fatalf("tight planner overflow should omit sections with marker: len=%d", len(tightPlanner))
+	}
+	if len(tightWorker) > 4000 || !utf8.ValidString(tightWorker) || !strings.Contains(tightWorker, CampaignSectionOmittedMarker) {
+		t.Fatalf("tight worker overflow should omit sections with marker: len=%d", len(tightWorker))
 	}
 
 	// Deterministic across repeated invocations even with heavy truncation.

@@ -165,9 +165,18 @@ func TestP2APIMemorySubmissionsAndDownloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.campaignEnabledFlag.Store(false)
+	// This P2 legacy submission-flow test exercises pre-verification behavior;
+	// explicitly opt out of the default-on P3 verification gate.
+	prevVer, hadVer, _ := m.pg.GetSetting(db.SettingFindingVerificationEnabled)
+	_ = m.pg.SetBool(db.SettingFindingVerificationEnabled, false)
 	t.Cleanup(func() {
 		s.campaignEnabledFlag.Store(false)
 		_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1`, settingExportDir)
+		if hadVer {
+			_ = m.pg.SetSetting(db.SettingFindingVerificationEnabled, prevVer)
+		} else {
+			_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1`, db.SettingFindingVerificationEnabled)
+		}
 	})
 
 	mux := http.NewServeMux()

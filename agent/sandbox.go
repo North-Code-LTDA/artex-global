@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -91,7 +92,7 @@ func newSandboxBashTool(base actool.CoreTool) actool.CoreTool {
 func (t *sandboxBashTool) Name() string { return "Bash" }
 
 func (t *sandboxBashTool) Description() string {
-	desc := "Executes a shell command inside the isolated bounty sandbox. There is no direct network route: HTTP(S) must go through the platform's pinned egress proxy (HTTP(S)_PROXY is injected automatically). Background tasks are disabled; use timeout_ms (max 600000)."
+	desc := "Executes a shell command inside the isolated bounty sandbox. There is no direct network route: HTTP(S) must go through the platform's pinned egress proxy (HTTP(S)_PROXY is injected automatically). Background tasks are disabled; use timeout_ms (bounded by the server sandbox timeout ceiling)."
 	if t.base != nil && strings.TrimSpace(t.base.Description()) != "" {
 		desc = t.base.Description() + "\n\n[P4.1 sandbox] Runs in the isolated bounty sidecar (no direct network; pinned proxy only; run_in_background disabled)."
 	}
@@ -110,7 +111,7 @@ func (t *sandboxBashTool) InputSchema() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"command":    map[string]any{"type": "string", "description": "The shell command to execute."},
-			"timeout_ms": map[string]any{"type": "integer", "description": "Timeout in ms (default 120000, max 600000)."},
+			"timeout_ms": map[string]any{"type": "integer", "description": "Timeout in ms (default 120000, bounded by the server sandbox timeout ceiling)."},
 		},
 		"required": []any{"command"},
 	}
@@ -148,16 +149,17 @@ func (t *sandboxBashTool) Call(ctx context.Context, input json.RawMessage, tc *a
 		return actool.Errorf("Error: command is required"), nil
 	}
 	if in.RunInBackground {
-		return actool.Errorf("Error: run_in_background is disabled in the isolated bounty sandbox; pass timeout_ms (max 600000) and run synchronously"), nil
+		return actool.Errorf("Error: run_in_background is disabled in the isolated bounty sandbox; pass timeout_ms (bounded by server profile) and run synchronously"), nil
 	}
 	if SandboxExec == nil {
 		return actool.Errorf("Error: bounty sandbox is unavailable (fail-closed); no command was executed"), nil
 	}
 	timeout := 120 * time.Second
+	maxTimeout := SandboxMaxTimeout()
 	if in.TimeoutMS > 0 {
 		timeout = time.Duration(in.TimeoutMS) * time.Millisecond
-		if timeout > 600*time.Second {
-			timeout = 600 * time.Second
+		if timeout > maxTimeout {
+			timeout = maxTimeout
 		}
 	}
 	req := SandboxExecRequest{
@@ -355,7 +357,50 @@ func workspaceRelativePath(rootPath, raw string) (string, error) {
 	return rel, nil
 }
 
-const maxConfinedFileBytes = 8 << 20
+var (
+	sandboxLimitsMu      sync.RWMutex
+	maxConfinedFileBytes = 64 << 20
+)
+
+// SetConfinedFileLimit updates the confined workspace file size threshold.
+func SetConfinedFileLimit(limit int64) {
+	sandboxLimitsMu.Lock()
+	defer sandboxLimitsMu.Unlock()
+	if limit > 0 {
+		maxConfinedFileBytes = int(limit)
+	}
+}
+
+func confinedFileLimit() int {
+	sandboxLimitsMu.RLock()
+	defer sandboxLimitsMu.RUnlock()
+	return maxConfinedFileBytes
+}
+
+// ConfinedFileLimit reports the effective confined workspace file size limit.
+func ConfinedFileLimit() int { return confinedFileLimit() }
+
+var (
+	sandboxTimeoutMu     sync.RWMutex
+	sandboxMaxRunTimeout = 30 * time.Minute
+)
+
+// SetSandboxMaxTimeout updates the per-command sandbox timeout ceiling from the
+// operator capability profile (the sidecar still enforces its own hard bound).
+func SetSandboxMaxTimeout(d time.Duration) {
+	sandboxTimeoutMu.Lock()
+	defer sandboxTimeoutMu.Unlock()
+	if d > 0 {
+		sandboxMaxRunTimeout = d
+	}
+}
+
+// SandboxMaxTimeout reports the effective sandbox per-command timeout ceiling.
+func SandboxMaxTimeout() time.Duration {
+	sandboxTimeoutMu.RLock()
+	defer sandboxTimeoutMu.RUnlock()
+	return sandboxMaxRunTimeout
+}
 
 var errConfinedFileTooLarge = errors.New("file exceeds confined workspace size limit")
 
@@ -421,21 +466,21 @@ func readConfinedLimited(root *os.Root, rel string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("not a regular file")
 	}
-	if info.Size() > maxConfinedFileBytes {
+	if info.Size() > int64(confinedFileLimit()) {
 		return nil, errConfinedFileTooLarge
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxConfinedFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, int64(confinedFileLimit())+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxConfinedFileBytes {
+	if len(data) > confinedFileLimit() {
 		return nil, errConfinedFileTooLarge
 	}
 	return data, nil
 }
 
 func writeConfinedRegular(root *os.Root, rel string, data []byte) error {
-	if len(data) > maxConfinedFileBytes {
+	if len(data) > confinedFileLimit() {
 		return errConfinedFileTooLarge
 	}
 	// O_NONBLOCK + Fstat regular-file check avoids blocking on FIFOs/opening
@@ -579,7 +624,7 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 		if rerr != nil {
 			return actool.Errorf("Error: " + rerr.Error()), nil
 		}
-		if len(in.Content) > maxConfinedFileBytes {
+		if len(in.Content) > confinedFileLimit() {
 			return actool.Errorf("Error: content exceeds confined workspace size limit"), nil
 		}
 		rel = anchoredWorkspacePath(wsRel, rel)
@@ -629,7 +674,7 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 		if rerr != nil {
 			return actool.Errorf("Error: " + rerr.Error()), nil
 		}
-		if len(in.NewString) > maxConfinedFileBytes {
+		if len(in.NewString) > confinedFileLimit() {
 			return actool.Errorf("Error: new content exceeds confined workspace size limit"), nil
 		}
 		rel = anchoredWorkspacePath(wsRel, rel)
@@ -650,7 +695,7 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 			replN = int64(count)
 		}
 		newSize := int64(len(content)) - replN*int64(len(in.OldString)) + replN*int64(len(in.NewString))
-		if newSize < 0 || newSize > int64(maxConfinedFileBytes) {
+		if newSize < 0 || newSize > int64(confinedFileLimit()) {
 			return actool.Errorf("Error: edited content exceeds confined workspace size limit"), nil
 		}
 		var updated string
@@ -659,7 +704,7 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 		} else {
 			updated = strings.Replace(content, in.OldString, in.NewString, 1)
 		}
-		if len(updated) > maxConfinedFileBytes {
+		if len(updated) > confinedFileLimit() {
 			return actool.Errorf("Error: edited content exceeds confined workspace size limit"), nil
 		}
 		if err := writeConfinedRegular(root, rel, []byte(updated)); err != nil {

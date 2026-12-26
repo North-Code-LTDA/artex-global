@@ -13,11 +13,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/egress"
 )
 
@@ -87,10 +87,6 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusServiceUnavailable, "database unavailable")
 		return
 	}
-	if !s.bountyToolchainEnabledBool() {
-		fail(http.StatusForbidden, "bounty toolchain is disabled")
-		return
-	}
 	if s.m.pg.GetBool(settingEgressKillSwitch, false) {
 		fail(http.StatusForbidden, "egress kill switch is active")
 		return
@@ -101,17 +97,22 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "unsupported tool wrapper")
 		return
 	}
-	if action == "active" && !s.bountyActiveToolsEnabledBool() {
-		fail(http.StatusForbidden, "active tool wrappers are disabled (bounty_active_tools_enabled=false): "+tool)
-		return
-	}
 	task, err := s.m.pg.GetTask(req.TaskID)
 	if err != nil {
 		fail(http.StatusInternalServerError, err.Error())
 		return
 	}
-	if task == nil || task.EngagementMode != db.EngagementModeBounty {
-		fail(http.StatusForbidden, "bounty tool wrappers are only allowed for bounty tasks")
+	if task == nil {
+		fail(http.StatusNotFound, "task not found")
+		return
+	}
+	mode := task.EngagementMode
+	if !s.toolchainEnabledForMode(mode) {
+		fail(http.StatusForbidden, "toolchain is disabled for this mode/engagement")
+		return
+	}
+	if action == "active" && !s.activeToolsEnabledForMode(mode) {
+		fail(http.StatusForbidden, "active tool wrappers are disabled for this mode/engagement: "+tool)
 		return
 	}
 	data, err := s.m.pg.LoadTaskEgressPolicy(req.TaskID)
@@ -124,27 +125,19 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pol := egress.BuildPolicy(data, s.egressResolver)
+	if err := egress.CheckWindow(pol.Window, time.Now().UTC()); err != nil {
+		fail(http.StatusForbidden, err.Error())
+		return
+	}
 	target := req.Target
 	if target == "" || len(target) > 2048 || target != strings.TrimSpace(target) || strings.ContainsAny(target, "\r\n\t\x00") {
 		fail(http.StatusBadRequest, "invalid target")
 		return
 	}
-	timeoutSec := req.Timeout
-	if timeoutSec <= 0 {
-		timeoutSec = 120
-	}
-	if timeoutSec < 5 {
-		timeoutSec = 5
-	}
-	if timeoutSec > 300 {
-		timeoutSec = 300
-	}
-	if tool == "sqlmap" && timeoutSec > 240 {
-		timeoutSec = 240
-	}
+	timeoutSec := s.toolchainTimeoutSeconds(mode, tool, req.Timeout)
 
 	// Build argv + env per tool with strict validated inputs.
-	args, stdin, proxyNeeded, err := s.buildToolchainArgv(r.Context(), tool, action, pol, req, target)
+	args, stdin, proxyNeeded, err := s.buildToolchainArgv(r.Context(), tool, action, pol, req, target, mode)
 	if err != nil {
 		fail(http.StatusForbidden, err.Error())
 		return
@@ -231,8 +224,16 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
-	stdout := &cappedBuffer{max: toolchainMaxOutput}
-	stderr := &cappedBuffer{max: 256 << 10}
+	maxOutput := s.capabilityLimitInt(CapLimitToolchainOutputBytes, mode)
+	if maxOutput <= 0 {
+		maxOutput = toolchainMaxOutput
+	}
+	stderrMax := s.capabilityLimitInt(CapLimitToolchainStderrBytes, mode)
+	if stderrMax <= 0 {
+		stderrMax = 1 << 20
+	}
+	stdout := &cappedBuffer{max: maxOutput}
+	stderr := &cappedBuffer{max: stderrMax}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	runErr := cmd.Run()
@@ -250,8 +251,8 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 	if tool == "ffuf" && ffufOut != "" {
 		if raw, rerr := os.ReadFile(ffufOut); rerr == nil {
 			outStr = string(raw)
-			if len(outStr) > toolchainMaxOutput {
-				outStr = outStr[:toolchainMaxOutput]
+			if len(outStr) > maxOutput {
+				outStr = outStr[:maxOutput]
 			}
 		}
 	}
@@ -271,10 +272,42 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// toolchainTimeoutSeconds resolves the effective per-run wrapper timeout from
+// the capability profile, applying high sanity bounds and the sqlmap cap.
+func (s *Server) toolchainTimeoutSeconds(mode, tool string, requested int) int {
+	timeoutSec := requested
+	if timeoutSec <= 0 {
+		timeoutSec = s.capabilityLimitInt(CapLimitToolchainDefaultTimeout, mode)
+	}
+	if timeoutSec <= 0 {
+		timeoutSec = 300
+	}
+	if timeoutSec < 5 {
+		timeoutSec = 5
+	}
+	maxTimeout := s.capabilityLimitInt(CapLimitToolchainMaxTimeout, mode)
+	if maxTimeout <= 0 {
+		maxTimeout = 1800
+	}
+	if timeoutSec > maxTimeout {
+		timeoutSec = maxTimeout
+	}
+	if tool == "sqlmap" {
+		sqlmapMax := s.capabilityLimitInt(CapLimitToolchainSqlmapTimeout, mode)
+		if sqlmapMax <= 0 {
+			sqlmapMax = 1200
+		}
+		if timeoutSec > sqlmapMax {
+			timeoutSec = sqlmapMax
+		}
+	}
+	return timeoutSec
+}
+
 // buildToolchainArgv validates tool-specific inputs against policy/allowlists
 // and returns argv (with placeholders), optional stdin, and whether the pinned
 // proxy must be injected.
-func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, pol *egress.Policy, req toolchainExecRequest, target string) ([]string, string, bool, error) {
+func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, pol *egress.Policy, req toolchainExecRequest, target, mode string) ([]string, string, bool, error) {
 	switch tool {
 	case "subfinder":
 		host, err := passiveTargetHost(target)
@@ -334,7 +367,11 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 		if flags == nil {
 			return nil, "", false, errors.New("invalid record type")
 		}
-		args := append([]string{"-silent", "-json", "-rate-limit", "5"}, flags...)
+		rate := s.capabilityLimitInt(CapLimitToolchainDNSRate, mode)
+		if rate <= 0 {
+			rate = 20
+		}
+		args := append([]string{"-silent", "-json", "-rate-limit", strconv.Itoa(rate)}, flags...)
 		return args, host + "\n", false, nil
 	case "httpx":
 		u, err := parseToolchainHTTPURL(target)
@@ -357,8 +394,12 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 		if depth <= 0 {
 			depth = 2
 		}
-		if depth > 3 {
-			depth = 3
+		maxDepth := s.capabilityLimitInt(CapLimitToolchainMaxDepth, mode)
+		if maxDepth <= 0 {
+			maxDepth = 5
+		}
+		if depth > maxDepth {
+			depth = maxDepth
 		}
 		return []string{"-u", target, "-jsonl", "-silent", "-proxy", "{{PROXY_URL}}", "-d", fmt.Sprintf("%d", depth)}, "", true, nil
 	case "ffuf":

@@ -13,8 +13,9 @@ import (
 	"time"
 )
 
-// P4 feature flags. All default OFF: existing installations keep exactly the
-// legacy behavior until an operator explicitly enables a capability.
+// P4 feature flags. Capacity features default ON when their prerequisite
+// (campaign/scope/RoE) exists; an explicit operator false (legacy setting or
+// capability profile override) or the egress kill switch disables them.
 const (
 	settingDeepDiveEnabled          = "deep_dive_enabled"
 	settingReconIngestEnabled       = "recon_ingest_enabled"
@@ -36,22 +37,47 @@ var knownPassiveDatasources = map[string]bool{
 }
 
 func (s *Server) deepDiveEnabledBool() bool {
-	return s != nil && s.m != nil && s.m.pg != nil && s.m.pg.GetBool(settingDeepDiveEnabled, false)
+	return s.capabilityFeatureEnabled(CapFeatureDeepDive, "bounty")
 }
 
 func (s *Server) reconIngestEnabledBool() bool {
-	return s != nil && s.m != nil && s.m.pg != nil && s.m.pg.GetBool(settingReconIngestEnabled, false)
+	return s.capabilityFeatureEnabled(CapFeatureReconIngest, "bounty")
 }
 
 func (s *Server) bountyToolchainEnabledBool() bool {
-	// The toolchain is a campaign/bounty capability: campaign_enabled is a hard
-	// prerequisite (same contract as the UI), fail-closed.
-	return s != nil && s.campaignEnabled() && s.m != nil && s.m.pg != nil &&
-		s.m.pg.GetBool(settingBountyToolchainEnabled, false)
+	return s.capabilityFeatureEnabled(CapFeatureToolchain, "bounty")
 }
 
 func (s *Server) bountyActiveToolsEnabledBool() bool {
-	return s != nil && s.m != nil && s.m.pg != nil && s.m.pg.GetBool(settingBountyActiveToolsEnabled, false)
+	return s.capabilityFeatureEnabled(CapFeatureActiveTools, "bounty")
+}
+
+func (s *Server) deepDiveEnabledForMode(mode string) bool {
+	return s.capabilityFeatureEnabled(CapFeatureDeepDive, mode)
+}
+
+func (s *Server) toolchainEnabledForMode(mode string) bool {
+	return s.capabilityFeatureEnabled(CapFeatureToolchain, mode)
+}
+
+func (s *Server) activeToolsEnabledForMode(mode string) bool {
+	return s.capabilityFeatureEnabled(CapFeatureActiveTools, mode)
+}
+
+// settingBoolDefaultTrue reads a legacy boolean feature setting with a
+// default-true/missing contract while remaining fail-closed on DB errors.
+func (s *Server) settingBoolDefaultTrue(key string) bool {
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return false
+	}
+	v, ok, err := s.m.pg.GetSetting(key)
+	if err != nil {
+		return false
+	}
+	if !ok {
+		return true
+	}
+	return v == "true" || v == "1"
 }
 
 func (s *Server) passiveDatasources() []string {

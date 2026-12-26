@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Autumn-27/artex/db"
@@ -15,36 +16,80 @@ import (
 // receive. The feature is disabled unless Enabled is true (server reads the
 // default-off deep_dive_enabled setting on every run).
 type DeepDivePolicy struct {
-	Enabled     bool
-	MaxTurns    int
-	MaxDuration time.Duration
+	Enabled         bool
+	DefaultTurns    int
+	MaxTurns        int
+	DefaultDuration time.Duration
+	MaxDuration     time.Duration
 }
 
-const (
-	defaultDeepDiveMaxTurns    = 48
-	hardDeepDiveMaxTurns       = 64
-	defaultDeepDiveMaxDuration = 20 * time.Minute
-	hardDeepDiveMaxDuration    = 30 * time.Minute
+var (
+	deepDiveLimitsMu           sync.RWMutex
+	defaultDeepDiveMaxTurns    = 160
+	hardDeepDiveMaxTurns       = 320
+	defaultDeepDiveMaxDuration = 60 * time.Minute
+	hardDeepDiveMaxDuration    = 4 * time.Hour
 )
+
+// SetDeepDiveHardLimits updates the effective deep-dive sanity bounds from the
+// operator capability profile. Values must stay positive; defaults never exceed
+// the hard bound after the update.
+func SetDeepDiveHardLimits(maxTurns int, maxDuration time.Duration) {
+	deepDiveLimitsMu.Lock()
+	defer deepDiveLimitsMu.Unlock()
+	if maxTurns > 0 {
+		hardDeepDiveMaxTurns = maxTurns
+	}
+	if maxDuration > 0 {
+		hardDeepDiveMaxDuration = maxDuration
+	}
+	if defaultDeepDiveMaxTurns > hardDeepDiveMaxTurns {
+		defaultDeepDiveMaxTurns = hardDeepDiveMaxTurns
+	}
+	if defaultDeepDiveMaxDuration > hardDeepDiveMaxDuration {
+		defaultDeepDiveMaxDuration = hardDeepDiveMaxDuration
+	}
+}
 
 // DefaultDeepDivePolicy returns bounded defaults for the given flag state.
 func DefaultDeepDivePolicy(enabled bool) DeepDivePolicy {
-	return DeepDivePolicy{Enabled: enabled, MaxTurns: defaultDeepDiveMaxTurns, MaxDuration: defaultDeepDiveMaxDuration}
+	deepDiveLimitsMu.RLock()
+	defer deepDiveLimitsMu.RUnlock()
+	return DeepDivePolicy{
+		Enabled: enabled, DefaultTurns: defaultDeepDiveMaxTurns, MaxTurns: defaultDeepDiveMaxTurns,
+		DefaultDuration: defaultDeepDiveMaxDuration, MaxDuration: defaultDeepDiveMaxDuration,
+	}
 }
 
 // Normalized clamps policy caps to safe hard limits.
 func (p DeepDivePolicy) Normalized() DeepDivePolicy {
+	deepDiveLimitsMu.RLock()
+	defTurns, hardTurns := defaultDeepDiveMaxTurns, hardDeepDiveMaxTurns
+	defDur, hardDur := defaultDeepDiveMaxDuration, hardDeepDiveMaxDuration
+	deepDiveLimitsMu.RUnlock()
 	if p.MaxTurns <= 0 {
-		p.MaxTurns = defaultDeepDiveMaxTurns
+		p.MaxTurns = defTurns
 	}
-	if p.MaxTurns > hardDeepDiveMaxTurns {
-		p.MaxTurns = hardDeepDiveMaxTurns
+	if p.MaxTurns > hardTurns {
+		p.MaxTurns = hardTurns
 	}
 	if p.MaxDuration <= 0 {
-		p.MaxDuration = defaultDeepDiveMaxDuration
+		p.MaxDuration = defDur
 	}
-	if p.MaxDuration > hardDeepDiveMaxDuration {
-		p.MaxDuration = hardDeepDiveMaxDuration
+	if p.MaxDuration > hardDur {
+		p.MaxDuration = hardDur
+	}
+	if p.DefaultTurns <= 0 {
+		p.DefaultTurns = defTurns
+	}
+	if p.DefaultTurns > p.MaxTurns {
+		p.DefaultTurns = p.MaxTurns
+	}
+	if p.DefaultDuration <= 0 {
+		p.DefaultDuration = defDur
+	}
+	if p.DefaultDuration > p.MaxDuration {
+		p.DefaultDuration = p.MaxDuration
 	}
 	return p
 }
@@ -54,7 +99,7 @@ func (p DeepDivePolicy) Normalized() DeepDivePolicy {
 func (p DeepDivePolicy) EffectiveTurns(base int) int {
 	p = p.Normalized()
 	if base <= 0 {
-		return p.MaxTurns
+		return p.DefaultTurns
 	}
 	ext := base * 2
 	if base+8 > ext {
@@ -74,7 +119,7 @@ func (p DeepDivePolicy) EffectiveTurns(base int) int {
 func (p DeepDivePolicy) EffectiveDuration(base time.Duration) time.Duration {
 	p = p.Normalized()
 	if base <= 0 {
-		return p.MaxDuration
+		return p.DefaultDuration
 	}
 	ext := base * 2
 	if base+5*time.Minute > ext {

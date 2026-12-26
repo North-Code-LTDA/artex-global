@@ -171,7 +171,7 @@ func (s *Server) settingFindingVerificationEnabled() bool {
 	if s == nil || s.m == nil || s.m.pg == nil {
 		return false
 	}
-	return s.campaignEnabled() && s.m.pg.GetBool(db.SettingFindingVerificationEnabled, false)
+	return s.capabilityFeatureEnabled(CapFeatureFindingVerification, "bounty")
 }
 
 func (s *Server) kickVerificationDispatcher() {

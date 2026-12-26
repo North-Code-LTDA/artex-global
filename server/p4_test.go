@@ -178,9 +178,23 @@ func TestP4SettingsFlagsDefaultOffAndPassiveDatasources(t *testing.T) {
 	f := newP4Fixture(t)
 	payload := f.s.settingsPayload()
 	for _, key := range []string{"deep_dive_enabled", "recon_ingest_enabled", "bounty_toolchain_enabled", "bounty_active_tools_enabled"} {
-		if payload[key] != false {
-			t.Fatalf("%s must default false, got %v", key, payload[key])
+		if payload[key] != true {
+			t.Fatalf("%s must default true when campaign prerequisite exists, got %v", key, payload[key])
 		}
+	}
+	// Explicit operator false disables a capability (default-on contract).
+	recDisable := httptest.NewRecorder()
+	f.s.putSettings(recDisable, p4JSONRequest(t, http.MethodPut, "/api/settings", map[string]any{"deep_dive_enabled": false, "bounty_active_tools_enabled": false}))
+	if recDisable.Code != 200 {
+		t.Fatalf("putSettings disable: %d %s", recDisable.Code, recDisable.Body.String())
+	}
+	if payload = f.s.settingsPayload(); payload["deep_dive_enabled"] != false || payload["bounty_active_tools_enabled"] != false || payload["bounty_toolchain_enabled"] != true {
+		t.Fatalf("explicit false override not reflected: %v", payload)
+	}
+	recRestore := httptest.NewRecorder()
+	f.s.putSettings(recRestore, p4JSONRequest(t, http.MethodPut, "/api/settings", map[string]any{"deep_dive_enabled": true, "bounty_active_tools_enabled": true}))
+	if recRestore.Code != 200 {
+		t.Fatalf("putSettings restore: %d %s", recRestore.Code, recRestore.Body.String())
 	}
 	if payload["bounty_passive_datasources"] != "" {
 		t.Fatalf("passive datasources must default empty, got %v", payload["bounty_passive_datasources"])
@@ -518,10 +532,12 @@ func TestP4ToolchainAuthorizeIngestRawBypassAndNoAutoFindings(t *testing.T) {
 	if out["allowed"] != false {
 		t.Fatalf("out-of-scope target must deny: %v", out)
 	}
-	// Active tools default off; opt-in allows.
+	// Active tools default ON now; explicit false still denies.
+	_ = f.pg.SetBool(settingEgressKillSwitch, false)
+	_ = f.pg.SetBool(settingBountyActiveToolsEnabled, false)
 	_, out = f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "ffuf", "target": "https://" + f.host + "/"}, token)
 	if out["allowed"] != false {
-		t.Fatalf("active tool must default deny: %v", out)
+		t.Fatalf("explicit active-tools false must deny: %v", out)
 	}
 	_ = f.pg.SetBool(settingBountyActiveToolsEnabled, true)
 	_, out = f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "ffuf", "target": "https://" + f.host + "/"}, token)

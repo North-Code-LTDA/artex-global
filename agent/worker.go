@@ -491,7 +491,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			sysBody += "\n\n" + campBlock
 		}
 	}
-	if mode == db.EngagementModeBounty && w.toolchainContextFn != nil {
+	if w.toolchainContextFn != nil {
 		if tcBlock := strings.TrimSpace(w.toolchainContextFn(ctx)); tcBlock != "" {
 			sysBody += "\n\n" + tcBlock
 		}
@@ -536,7 +536,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if !sandboxed {
 		bashEnv = proxyEnv(w.proxyAddr, w.proxyCACert)
 	}
-	if mode == db.EngagementModeBounty && w.toolchainEnvFn != nil {
+	if w.toolchainEnvFn != nil {
 		tcEnv := w.toolchainEnvFn(taskID, intent.ID, mode)
 		for _, kv := range tcEnv {
 			if strings.HasPrefix(kv, "ARTEX_TOOL_TOKEN=") {

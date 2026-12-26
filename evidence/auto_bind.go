@@ -15,7 +15,21 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-const MaxAutoBindPerFinding = 5
+var (
+	MaxAutoBindPerFinding  = 25
+	AutoBindPrefilterLimit = 10000
+)
+
+// SetAutoBindLimits updates the deterministic auto-bind volume protections from
+// the operator capability profile.
+func SetAutoBindLimits(perFindingCap, prefilterLimit int) {
+	if perFindingCap > 0 {
+		MaxAutoBindPerFinding = perFindingCap
+	}
+	if prefilterLimit > 0 {
+		AutoBindPrefilterLimit = prefilterLimit
+	}
+}
 
 // AutoBindEnabled gates the automatic discovery/verification binding hook used
 // by Store.Record. The server wires it to the campaign feature flag so legacy
@@ -174,9 +188,9 @@ FROM finding_verifications WHERE finding_id=$1 AND finished_at IS NOT NULL ORDER
 				rows, qerr := trafficDB.QueryContext(ctx, `SELECT id, ts, host, url FROM exchanges
 WHERE ts >= ? AND ts <= ? AND lower(host) = ?
   AND (url LIKE ? ESCAPE '\' OR url LIKE ? ESCAPE '\' OR url LIKE ? ESCAPE '\' OR url LIKE ? ESCAPE '\')
-ORDER BY ts ASC, id ASC LIMIT 2000`,
+ORDER BY ts ASC, id ASC LIMIT ?`,
 					w.start.Unix(), w.end.Unix(), host,
-					likePatterns[0], likePatterns[1], likePatterns[2], likePatterns[3])
+					likePatterns[0], likePatterns[1], likePatterns[2], likePatterns[3], AutoBindPrefilterLimit)
 				if qerr != nil {
 					// Traffic capture is an external SQLite index; failure to read it
 					// must not break finding/verification flows.

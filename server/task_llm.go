@@ -626,9 +626,15 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	wk.SetConstraintInject(s.constraintInjectWorker) // 操作约束注入 worker(可配置,默认开)
 	wk.SetEngagementMode(engagementMode)
 	wk.SetDeepDivePolicy(func() agent.DeepDivePolicy {
-		return agent.DefaultDeepDivePolicy(s.deepDiveEnabledBool())
+		mode := engagementMode()
+		p := agent.DefaultDeepDivePolicy(s.deepDiveEnabledForMode(mode))
+		p.DefaultTurns = s.capabilityLimitInt(CapLimitDeepDiveDefaultTurns, mode)
+		p.MaxTurns = s.capabilityLimitInt(CapLimitDeepDiveMaxTurns, mode)
+		p.DefaultDuration = time.Duration(s.capabilityLimitValue(CapLimitDeepDiveDefaultDuration, mode)) * time.Second
+		p.MaxDuration = time.Duration(s.capabilityLimitValue(CapLimitDeepDiveMaxDuration, mode)) * time.Second
+		return p
 	})
-	wk.SetToolchainContext(func(context.Context) string { return s.toolchainPromptBlock() })
+	wk.SetToolchainContext(func(context.Context) string { return s.toolchainPromptBlock(engagementMode()) })
 	wk.SetToolchainEnv(func(taskID, intentID int64, mode string) []string {
 		return s.toolchainEnv(taskID, intentID, mode)
 	})
@@ -651,8 +657,8 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	pl.SetWebSearch(s.webSearchFor("planner"))
 	pl.SetConstraintInject(s.constraintInjectPlanner) // 操作约束注入 planner(可配置,默认开)
 	pl.SetEngagementMode(engagementMode)
-	pl.SetDeepDiveEnabled(func() bool { return s.deepDiveEnabledBool() })
-	pl.SetToolchainContext(func(context.Context) string { return s.toolchainPromptBlock() })
+	pl.SetDeepDiveEnabled(func() bool { return s.deepDiveEnabledForMode(engagementMode()) })
+	pl.SetToolchainContext(func(context.Context) string { return s.toolchainPromptBlock(engagementMode()) })
 	pl.SetCampaignContext(func(context.Context) string {
 		if s.m == nil || s.m.pg == nil || taskNum <= 0 {
 			return ""

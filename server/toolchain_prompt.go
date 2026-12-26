@@ -5,11 +5,11 @@ import (
 	"strings"
 )
 
-// toolchainPromptBlock is appended (bounty only) when the wrapper toolchain is
-// enabled. It describes only the structured wrappers, never raw non-proxied
+// toolchainPromptBlock is appended when the wrapper toolchain is enabled for the
+// task engagement mode. It describes only the structured wrappers, never raw non-proxied
 // tools; browser/Playwright remain disabled in bounty (P1.2 gate).
-func (s *Server) toolchainPromptBlock() string {
-	if !s.bountyToolchainEnabledBool() {
+func (s *Server) toolchainPromptBlock(mode string) string {
+	if !s.toolchainEnabledForMode(mode) {
 		return ""
 	}
 	passive := s.passiveDatasources()
@@ -17,8 +17,8 @@ func (s *Server) toolchainPromptBlock() string {
 	if len(passive) > 0 {
 		passiveText = strings.Join(passive, ", ")
 	}
-	activeText := "默认关闭（需服务端开启 bounty_active_tools_enabled）"
-	if s.bountyActiveToolsEnabledBool() {
+	activeText := "默认关闭（需服务端开启 active tools 能力）"
+	if s.activeToolsEnabledForMode(mode) {
 		activeText = "已开启，但仍受范围/guard/代理/速率/时间窗约束"
 	}
 	return fmt.Sprintf(`【赏金工具链包装器（服务端已启用 bounty_toolchain_enabled）】
@@ -35,7 +35,7 @@ func (s *Server) toolchainPromptBlock() string {
 // wrapper/proxy credentials are issued per run by the sandbox broker and are
 // never placed in the worker environment (env/BashEnv/transcript).
 func (s *Server) toolchainEnv(taskID, intentID int64, mode string) []string {
-	if mode != "bounty" || !s.bountyToolchainEnabledBool() || taskID <= 0 {
+	if !s.toolchainEnabledForMode(mode) || taskID <= 0 {
 		return nil
 	}
 	env := []string{
