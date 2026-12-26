@@ -179,12 +179,17 @@ smoke() {
     # the same service name/sandbox socket checks above stay mandatory).
     if grep -q 'artex-p11-sandbox' "$COMPOSE_FILE" 2>/dev/null; then
       sopts="$(docker inspect -f '{{range .HostConfig.SecurityOpt}}{{.}} {{end}}' artex-sandbox-1 2>/dev/null || true)"
-      for opt in 'seccomp=unconfined' 'apparmor=artex-p11-sandbox' 'systempaths=unconfined'; do
+      for opt in 'seccomp=unconfined' 'apparmor=artex-p11-sandbox'; do
         case "$sopts" in
           *"$opt"*) ;;
           *) die "smoke: sandbox sem security_opt P11 ($opt)" ;;
         esac
       done
+      # systempaths=unconfined is consumed by Docker into empty masked/readonly
+      # path lists (it is not a persisted SecurityOpt string).
+      if [ "$(docker inspect -f '{{json .HostConfig.MaskedPaths}}' artex-sandbox-1 2>/dev/null || true)" != "[]" ]; then
+        die "smoke: sandbox com maskedPaths default (systempaths=unconfined ausente)"
+      fi
       aa="$(docker exec artex-sandbox-1 cat /proc/self/attr/current 2>/dev/null || true)"
       case "$aa" in
         *artex-p11-sandbox*) ;;
