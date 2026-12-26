@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/guard"
@@ -28,6 +29,7 @@ type MainAgent struct {
 	window           int                                    // context window in tokens (for compaction)
 	windowFn         func() int                             // optional dynamic task-chain minimum
 	maxTurns         int                                    // max agent turns per run (0 = unlimited)
+	runTimeout       time.Duration                          // wall-clock run budget (0 = unlimited)
 	proxyAddr        string                                 // recording proxy for WebFetch (empty = direct)
 	proxyCACert      string                                 // recording proxy's CA cert path (HTTPS verify)
 	webSearch        WebSearchOpts                          // web_search tool backend selection (off by default)
@@ -100,6 +102,9 @@ func (m *MainAgent) SetWebSearch(o WebSearchOpts) { m.webSearch = o }
 // tool inject a mid-run course-correction into a running work (nil = tool off).
 func (m *MainAgent) SetSteerWork(fn func(intentID int64, msg string) error) { m.steerWork = fn }
 
+// SetRunTimeout configures the main-agent per-turn wall-clock budget (0=unlimited).
+func (m *MainAgent) SetRunTimeout(d time.Duration) { m.runTimeout = d }
+
 // mainAgentDefaultTmpl is the built-in EDITABLE body (段 [A]) of the main agent
 // prompt, seeded into agent_prompts. Goal is a {{.Goal}} template var; the 中间
 // 产物输出规约 tail is code-owned (artifactSpec), appended after rendering.
@@ -144,6 +149,11 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 	// 本任务的工作目录 <workDir>/tasks/<taskID>，先建好。
 	mainDir := ensureRunDir(m.workDir, taskID, 0)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, mainDir)
+	sessionID := fmt.Sprintf("exp%d-main", ts.ID())
+	if mainSeg > 0 {
+		sessionID = fmt.Sprintf("exp%d-main-s%d", ts.ID(), mainSeg)
+	}
+	ctx = transcript.WithSessionID(ctx, sessionID)
 	sysBody := mainAgentSystem(goal, m.workDir, mainDir)
 	if IsRedTeamMode(mode) {
 		if rtBlock := m.redteamContext(ctx); rtBlock != "" {
@@ -177,6 +187,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 		WorkingDir:             mainDir, // 本任务工作目录 <workDir>/tasks/<taskID>
 		ToolOutputDir:          cmdOutDir(mainDir),
 		MaxTurns:               m.maxTurns,                             // 0 = unlimited (configurable in agent management)
+		MaxDuration:            m.runTimeout,                           // 0 = unlimited (configurable in agent management)
 		Compaction:             compactionConfig(m.compactionWindow()), // long chats stay within the window
 		Todos:                  actool.NewTodoStore(),                  // 会话级临时待办（TodoWrite），纯规划用，退出即丢
 		// 命中预算(步数)→ SDK 跑收尾:向用户输出一句进展总结。Prompt 与收尾轮数可后台编辑(默认 10 轮)。
@@ -193,10 +204,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 		opts.Transcript = m.tx
 		// Segment 0 keeps the legacy "exp%d-main" name so existing transcripts still
 		// load; each new session (seg>=1) gets its own file for a clean context.
-		opts.SessionID = fmt.Sprintf("exp%d-main", ts.ID())
-		if mainSeg > 0 {
-			opts.SessionID = fmt.Sprintf("exp%d-main-s%d", ts.ID(), mainSeg)
-		}
+		opts.SessionID = sessionID
 	}
 	// 实验功能:开启后由 noa 接管上下文压缩(归档集中在 <workDir>/noa/<SessionID> 下,持久)。
 	// session id 与 transcript 同规则(分段感知),使归档与恢复对齐。

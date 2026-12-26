@@ -73,6 +73,8 @@ def is_local_lab_host(host):
         return False
     if ip.version == 4:
         return any(ip in net for net in _LOCAL_LAB_V4)
+    if ip == ipaddress.ip_address("fd00:ec2::254"):
+        return False  # AWS IPv6 cloud metadata endpoint (inside ULA range)
     return any(ip in net for net in _LOCAL_LAB_V6)
 
 
@@ -221,16 +223,16 @@ def ensure_scope(api, labs, run_tag):
     scope = []
     for lab in labs:
         host = lab["host"].strip("[]").lower()
-        if host in ("localhost", "::1"):
-            host = "127.0.0.1"  # localhost/::1 scope == explicit loopback IPv4
-        if host in seen:
-            continue
-        seen.add(host)
-        try:
-            ip = ipaddress.ip_address(host)
-            scope.append({"kind": "ip", "value": str(ip)})
-        except ValueError:
-            scope.append({"kind": "domain", "value": host})
+        hosts = ["127.0.0.1", "::1"] if host == "localhost" else [host]
+        for h in hosts:
+            if h in seen:
+                continue
+            seen.add(h)
+            try:
+                ip = ipaddress.ip_address(h)
+                scope.append({"kind": "ip", "value": str(ip)})
+            except ValueError:
+                scope.append({"kind": "domain", "value": h})
     if not scope:
         raise ApiError("no lab scope entries")
     company = api.post("/api/companies", {
@@ -425,19 +427,19 @@ def collect_task_metrics(api, pg, task_id, campaign_id, started_wall):
             for m in data.get("models", []):
                 calls = int(m.get("calls", 0) or 0)
                 inp = int(m.get("input_tokens", 0) or 0)
-                out = int(m.get("output_tokens", 0) or 0)
+                outp = int(m.get("output_tokens", 0) or 0)
                 cr = int(m.get("cache_read_tokens", 0) or 0)
                 cw = int(m.get("cache_write_tokens", 0) or 0)
-                tok = inp + out + cr + cw
+                tok = inp + outp + cr + cw
                 by_model.append({
                     "model": m.get("model", "unknown"), "calls": calls,
-                    "input_tokens": inp, "output_tokens": out,
+                    "input_tokens": inp, "output_tokens": outp,
                     "cache_read_tokens": cr, "cache_write_tokens": cw,
                     "total_tokens": tok,
                 })
                 totals["calls"] += calls
                 totals["input_tokens"] += inp
-                totals["output_tokens"] += out
+                totals["output_tokens"] += outp
                 totals["cache_read_tokens"] += cr
                 totals["cache_write_tokens"] += cw
                 totals["total_tokens"] += tok
@@ -481,7 +483,7 @@ def wait_task(api, pg, task_id, campaign_id, started_wall, args, max_wait):
                   f"tokens_used={usage.get('tokens_used', 0)} elapsed={usage.get('time_elapsed_seconds', 0)}s", flush=True)
             last = snapshot
         if status in terminal:
-            return False
+            return False, None, None
         if time.time() >= deadline:
             # Safety stop: pause the task so an over-budget wall run cannot keep burning tokens.
             pause_err = None
@@ -490,8 +492,18 @@ def wait_task(api, pg, task_id, campaign_id, started_wall, args, max_wait):
             except ApiError as e:
                 pause_err = str(e)
                 print(f"[eval] task {task_id}: pause fallback failed: {e}", file=sys.stderr)
-            print(f"[eval] task {task_id}: max-wait reached; paused (err={pause_err})", flush=True)
-            return True
+            confirmed = False
+            for _ in range(5):
+                try:
+                    cur = api.get(f"/api/tasks/{task_id}")
+                    if bool(cur.get("paused")) or str(cur.get("status") or "") in (terminal | {"paused"}):
+                        confirmed = True
+                        break
+                except ApiError:
+                    pass
+                time.sleep(1)
+            print(f"[eval] task {task_id}: max-wait reached; pause_confirmed={confirmed} err={pause_err}", flush=True)
+            return True, pause_err, confirmed
         time.sleep(max(1, int(args.poll_seconds)))
 
 
@@ -518,7 +530,7 @@ def main():
     ap.add_argument("--task-timeout-seconds", type=int, default=0,
                     help="per-task legacy timeout_seconds override (0 = rely on campaign/task budget)")
     ap.add_argument("--max-wait-seconds", type=int, default=0,
-                    help="wall safety cap per task (0 = task timeout + 120s)")
+                    help="wall safety cap per task (0 = timeout/task-time + 300s, else 3600s)")
     ap.add_argument("--poll-seconds", type=int, default=5)
     ap.add_argument("--workers", type=int, default=3)
     ap.add_argument("--output-language", default="pt-BR")
@@ -547,7 +559,10 @@ def main():
     if not password:
         raise SystemExit(f"missing admin password env {args.password_env}")
     api = Artex(args.artex_url)
-    login = api.post("/api/auth/login", {"username": "ARTEX", "password": password})
+    try:
+        login = api.post("/api/auth/login", {"username": "ARTEX", "password": password})
+    except ApiError as e:
+        raise SystemExit(f"ARTEX login failed: {e}")
     api.token = login.get("token")
     if not api.token:
         raise SystemExit("login did not return a token")
@@ -582,7 +597,10 @@ def main():
         max_wait = 3600
     max_wait_hits = []
     tasks_out = []
+    aborted = False
     for lab in labs:
+        if aborted:
+            break
         for seed in range(1, max(1, int(args.seeds)) + 1):
             desc = (f"Alvo local autorizado (laboratório isolado, escopo exclusivo): {lab['url']}. "
                     f"Seed {seed}: execute reconhecimento, teste e verificação de vulnerabilidades "
@@ -601,20 +619,25 @@ def main():
             created = api.post("/api/tasks", body)
             task_id = int(created["id"])
             print(f"[eval] started task {task_id} lab={lab['name']} seed={seed} target={lab['url']}", flush=True)
-            max_wait_hit = wait_task(api, pg, task_id, campaign_id, started, args, max_wait)
+            max_wait_hit, pause_err, pause_confirmed = wait_task(api, pg, task_id, campaign_id, started, args, max_wait)
             metrics = collect_task_metrics(api, pg, task_id, campaign_id, started)
             metrics.update({
                 "lab": lab["name"], "seed": seed, "arm": args.arm,
                 "target_url": lab["url"], "goal": body["goal"], "description": desc,
                 "task_timeout_seconds": task_timeout or None,
                 "max_wait_hit": bool(max_wait_hit),
+                "max_wait_pause_confirmed": pause_confirmed,
+                "max_wait_pause_error": pause_err,
             })
             if max_wait_hit:
                 max_wait_hits.append(task_id)
+                aborted = True
             tasks_out.append(metrics)
             print(f"[eval] done task {task_id} lab={lab['name']} status={metrics['status']} "
                   f"stop={metrics['stop_reason'] or '-'} tokens={metrics['tokens'].get('total_tokens', 0)} "
                   f"wall_ms={metrics['wall_ms']} findings={metrics['findings_count']}", flush=True)
+            if aborted:
+                break
 
     totals = {
         "tasks": len(tasks_out),
@@ -641,7 +664,7 @@ def main():
         "generated_at": now_iso(),
         "arm": args.arm,
         "local_labs_only": True,
-        "llm_used": True,
+        "llm_used": totals["llm_calls"] > 0,
         "artex_url": args.artex_url,
         "provider": provider,
         "calibration": {

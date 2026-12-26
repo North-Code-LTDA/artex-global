@@ -657,6 +657,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 		return buildWorkerCampaignContextForTask(s.m.pg, taskNum)
 	})
 	pl := agent.NewPlanner(plannerRuntime, "task-router", s.m.dir, tx, plannerRuntime.CompactionWindow(), s.agentMaxTurns("planner"))
+	pl.SetRunTimeout(time.Duration(s.agentRunSeconds("planner")) * time.Second)
 	pl.SetGuard(t.Guard)
 	pl.SetFindingRecorder(s.evidenceStore())
 	pl.SetCompactionWindowResolver(plannerRuntime.CompactionWindow)
@@ -697,6 +698,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	// 同模型,随任务 LLM 链解析),压缩用 Complete 一次性生成 body。
 	pl.SetCompactor(agent.NewCompactor(plannerRuntime, "task-router"))
 	main := agent.NewMainAgent(mainRuntime, "task-router", s.m.dir, tx, mainRuntime.CompactionWindow(), s.agentMaxTurns("mainagent"))
+	main.SetRunTimeout(time.Duration(s.agentRunSeconds("mainagent")) * time.Second)
 	main.SetGuard(t.Guard)
 	main.SetEngagementMode(engagementMode)
 	main.SetFindingRecorder(s.evidenceStore())

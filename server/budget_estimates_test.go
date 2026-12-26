@@ -2,8 +2,10 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 )
@@ -97,8 +99,9 @@ func TestP13BudgetTelemetryAggregationAndEstimator(t *testing.T) {
 	if err := pg.EnsureLLMUsageTable(); err != nil {
 		t.Fatalf("ensure llm_usage: %v", err)
 	}
-	worker := "p13-telemetry-worker"
-	taskKey := "p13-telemetry-task"
+	suffix := time.Now().UnixNano()
+	worker := fmt.Sprintf("p13-telemetry-worker-%d", suffix)
+	taskKey := fmt.Sprintf("p13-telemetry-task-%d", suffix)
 	if _, err := pg.Exec(`DELETE FROM llm_usage WHERE worker=$1 OR task_id=$2`, worker, taskKey); err != nil {
 		t.Fatal(err)
 	}
@@ -119,8 +122,11 @@ VALUES ($1,$2,'m','p',1000,100000,5000,80000,0,'ok'),
 	if err != nil {
 		t.Fatalf("telemetry after insert: %v", err)
 	}
-	if after.Calls-base.Calls != 2 || after.TotalTokens-base.TotalTokens != 555000 {
-		t.Fatalf("telemetry delta wrong: calls=%d tokens=%d", after.Calls-base.Calls, after.TotalTokens-base.TotalTokens)
+	if after.Calls-base.Calls < 2 || after.TotalTokens-base.TotalTokens < 555000 {
+		t.Fatalf("telemetry delta wrong (concurrent rows possible): calls=%d tokens=%d", after.Calls-base.Calls, after.TotalTokens-base.TotalTokens)
+	}
+	if after.P50TaskTokens < 0 || after.P90TaskTokens < after.P50TaskTokens || after.P90TaskTokens < 555000 {
+		t.Fatalf("P50/P90 task tokens invalid: p50=%v p90=%v", after.P50TaskTokens, after.P90TaskTokens)
 	}
 	var got *db.LLMWorkerUsage
 	for i := range after.ByWorker {
@@ -143,7 +149,19 @@ VALUES ($1,$2,'m','p',1000,100000,5000,80000,0,'ok'),
 	if resp.Baseline["source"] != "llm_usage_with_generous_floors" {
 		t.Fatalf("baseline source=%v want llm_usage_with_generous_floors", resp.Baseline["source"])
 	}
-	if resp.Baseline["input_tokens_per_call"].(int64) < 150000 {
-		t.Fatalf("estimator did not raise input floor from telemetry: %v", resp.Baseline)
+	gotFloor := resp.Baseline["input_tokens_per_call"].(int64)
+	if gotFloor < 32768 {
+		t.Fatalf("estimator input floor below generous minimum: %v", resp.Baseline)
+	}
+	if resp.Telemetry == nil || resp.Telemetry.Calls <= 0 {
+		t.Fatalf("estimator telemetry missing: %+v", resp.Telemetry)
+	}
+	promptAvg := (resp.Telemetry.InputTokens + resp.Telemetry.CacheReadTokens + resp.Telemetry.CacheWriteTokens) / resp.Telemetry.Calls
+	wantFloor := int64(32768)
+	if promptAvg > wantFloor {
+		wantFloor = promptAvg
+	}
+	if gotFloor != wantFloor {
+		t.Fatalf("estimator input floor=%d want %d (prompt tokens include cache; telemetry=%+v)", gotFloor, wantFloor, resp.Telemetry)
 	}
 }

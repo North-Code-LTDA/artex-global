@@ -36,7 +36,7 @@ curl -fsS http://127.0.0.1:8787/api/capabilities   # (autenticado) perfil + budg
 - Conferir versão/imagem ativa, logs recentes sem panic/fatal, sockets 0600 em
   `/opt/artex/run/sandbox/` e perfil AppArmor `artex-p11-sandbox` carregado no sandbox.
 - Conferir `/api/budget/estimates` responde 200 com `calibration_preset` (1B/100M/3h,
-  deep-dive 50M/2h, `max_cost_usd=0`, `pricing_required=false`).
+  referência deep-dive 50M/2h com tempo configurável, `max_cost_usd=0`, `pricing_required=false`).
 
 ## 3. Flags de settings (`PUT /api/settings`, admin JWT)
 Checklist mínimo:
@@ -123,7 +123,8 @@ Checklist mínimo:
 ## 9. Exportação CLI (`artexctl`, host)
 ```bash
 # `artexctl` é o CLI Go do host (ex.: go run ./cmd/artexctl ou binário instalado).
-# criar API token com escopo mínimo na UI/API e exportar sem echo/histórico:
+# criar API token com escopos `read` + `evidence:read` (+ `config:read` para config export)
+# na UI/API e exportar sem echo/histórico; use tokens separados por finalidade se preferir:
 read -rs ARTEX_API_TOKEN && export ARTEX_API_TOKEN
 export ARTEX_URL=http://127.0.0.1:8787
 # (opcional) export ARTEX_BOUNTY_ROOT=/srv/work/bugbounty
@@ -135,6 +136,10 @@ artexctl evidence download --finding <finding_id> --bundle <version> --program <
 artexctl config export --file /tmp/artex-config.json
 unset ARTEX_API_TOKEN
 ```
+- Escopos do API token por comando: `programs/campaigns/findings list|get` → `read`;
+  `export campaign|finding` e `evidence download` → `read` + `evidence:read`;
+  `config export|import` → `config:read`/`config:write`; `eval suites|runs|run` →
+  `eval:read`/`eval:write`; mutações de tasks/redteam → `tasks:write`/`redteam:write`.
 - Downloads são atômicos `0600` sob `ARTEX_BOUNTY_ROOT/<programa>/<campanha>/` (64 MiB,
   anti-traversal/symlink); nunca sobrescreve sem `--force`.
 - Exportações/relatórios exigem revisão humana antes de submeter (PII/segredos redigidos,

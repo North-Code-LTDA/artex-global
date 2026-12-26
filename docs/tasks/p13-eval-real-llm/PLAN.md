@@ -5,7 +5,8 @@
    - `Budget`/`TaskBudget` aceitam tudo zerado = ilimitado (sem cap USD/pricing obrigatórios;
      `max_cost_usd>0` continua exigindo pricing quando o operador definir).
    - UI de campanhas sem defaults `3600s/1M`; campos vazios/0 = ilimitado; preset de
-     calibração P13 aplicável (1B total, 100M/3h por task, deep-dive 50M/2h, sem USD).
+     calibração P13 aplicável (1B total, 100M/3h por task; referência deep-dive 50M/2h com
+     teto de tempo configurável, sem USD cap).
    - Estimador `GET /api/budget/estimates` + `budget_estimates` em `GET /api/capabilities`:
      fórmula por papel/feature + telemetria `llm_usage` + presets generosos por modo +
      preset de calibração explícito; UI (`CapabilityProfilesPanel`) e 6 locales.
@@ -22,7 +23,8 @@
      (`llm_usage`), ferramentas/feature activity, findings/verificação, tokens/tempo.
    - Smoke inicial: 3 tasks (Juice Shop, DVWA, WebGoat — 1 seed cada) em stack temporária
      isolada com provider copiado server-side de produção (sem expor segredo); resultados
-     e recalibração em `EVAL_RESULTS.md`/`BUDGET_CALIBRATION.md`.
+     e recalibração em `EVAL_RESULTS.md`/`BUDGET_CALIBRATION.md` (resultados
+     versionados em `smoke-results.*`, `legacy-results.*`, `EVAL_RESULTS.md`).
 4. **Runbook AUVP**
    - `RUNBOOK_AUVP.md` de pré-voo (Program/Policy/Campaign/escopo, flags, capabilities,
      kill switch, orçamento, monitoramento, exportação CLI e rollback), sem iniciar

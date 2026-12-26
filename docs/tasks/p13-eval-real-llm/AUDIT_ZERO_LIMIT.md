@@ -22,7 +22,7 @@ host/segredos. Nenhuma campanha real/AUVP foi iniciada.
   exige pricing real informado; `max_cost_usd=0`/pricing vazio = sem teto USD.
 - `default_task_budget`, overrides por task (`campaign_task_budget`) e `default_stagnation`
   continuam configuráveis; estagnação é opt-in do operador (não bloqueia por default).
-- Calibração P13 é preset explícito (1B total, 100M/3h task, deep-dive 50M/2h, sem USD);
+- Calibração P13 é preset explícito (1B total, 100M/3h task, referência deep-dive 50M/2h, sem USD);
   `BudgetGuardProvider` reserva/settle em `llm_usage` e `campaign_budget_state`; se 1B for
   insuficiente o operador para o eval e pede autorização.
 - Estimador não impõe limites: apenas exibe fórmula/presets generosos/telemetria.

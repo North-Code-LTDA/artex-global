@@ -103,3 +103,58 @@ Arquivos: `docs/tasks/p10-redteam-runtime-toolchain/eval-real-results.json` e
   container ao final.
 - E2E cobre UI real em Chromium headless, não matriz cross-browser nem
   acessibilidade/visual pixel-diff.
+
+---
+
+## P13 — Eval real com LLM (`real_llm_eval.py` + `build_legacy_config.py`)
+
+Harness para avaliar o ARTEX com LLM real **somente contra labs locais isolados**
+(Juice Shop/DVWA/WebGoat etc.), usando a API pública de uma instância descartável
+(ex.: stack temporária em `/tmp/artex-p13-eval`, nunca a produção). Não imprime nem
+persiste senha/token/segredo do provider; a senha admin é lida de
+`ARTEX_ADMIN_PASSWORD` (env).
+
+### Segurança
+- `--artex-url` precisa ser loopback e sem userinfo/query/fragment.
+- `--lab name=url` aceita apenas loopback, RFC1918 (10/8, 172.16/12, 192.168/16)
+  e IPv6 ULA (`fc00::/7`); rejeita link-local/metadata (`169.254.0.0/16`,
+  `fd00:ec2::254`, `fe80::/10`), públicos e credenciais embutidas.
+- Budgets de campanha/tarefa são tokens (sem cap USD/pricing; `max_cost_usd=0`);
+  a calibração P13 é preset/guarda explícito: 1B tokens totais, 100M tokens/3h por
+  task, referência deep-dive 50M/2h (tempo 2h ajustado via capabilities no eval).
+- O harness grava `--out` JSON e `--report-md` com tokens/tempo por papel
+  (`llm_usage`), ferramentas/feature activity (`activity`/ledgers), findings e
+  telemetria; `max_wait_hit` aborta a execução e retorna exit não-zero.
+
+### Smoke real (3 labs, 1 seed cada)
+```bash
+# stack descartável com imagem P13 e provider copiado server-side de produção
+# (nunca ecoar/gravar segredo; ver docs/tasks/p13-eval-real-llm/RUNBOOK_AUVP.md)
+ARTEX_ADMIN_PASSWORD="$(grep '^ARTEX_ADMIN_PASSWORD=' /tmp/artex-p13-eval/.env | cut -d= -f2-)" \
+python3 scripts/eval/real_llm_eval.py \
+  --artex-url http://127.0.0.1:18787 \
+  --pg-container artex-p13-eval-postgres-1 \
+  --lab juice=http://172.31.240.11:3000 \
+  --lab dvwa=http://172.31.240.12:80 \
+  --lab webgoat=http://172.31.240.13:8080/WebGoat/ \
+  --arm new-smoke --task-timeout-seconds 480 \
+  --out docs/tasks/p13-eval-real-llm/smoke-results.json \
+  --report-md docs/tasks/p13-eval-real-llm/smoke-results.md
+```
+
+### Braço legado / matriz A/B
+`build_legacy_config.py` gera um bundle config-as-code (schema 1) com prompts e skills
+do commit ancestral confiável (default `3a7e7a5`, pré-P9), rodando um dumper Go em
+checkout temporário com ambiente sanitizado, `GOPROXY=off` e timeout; rejeita symlinks
+e limites do import; inclui `reporter`/`verifier`/`retester` e **não** envia
+`report_templates` para preservar os templates existentes.
+```bash
+python3 scripts/eval/build_legacy_config.py --repo . --commit 3a7e7a5 \
+  --out /tmp/artex-legacy-config.json
+# na stack descartável: substituir skills por skills do commit legado, importar o
+# bundle via POST /api/config/import (admin), reiniciar/recrear artex e rodar:
+python3 scripts/eval/real_llm_eval.py ... --arm legacy \
+  --out docs/tasks/p13-eval-real-llm/legacy-results.json \
+  --report-md docs/tasks/p13-eval-real-llm/legacy-results.md
+```
+Resultados consolidados e limitações em `docs/tasks/p13-eval-real-llm/EVAL_RESULTS.md`.

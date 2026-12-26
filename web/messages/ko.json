@@ -4638,8 +4638,8 @@
       "defaultPolicy": "기본 정책",
       "unlimited": "무제한",
       "byRole": "역할별",
-      "calibrationTitle": "P13 보정 가드(명시적 프리셋)",
-      "calibrationSummary": "총 {total} 토큰 · 작업당 {task} 토큰 / {time}초 · 딥다이브 {deepTokens} 토큰 / {deepTime}초 · USD 한도 없음",
+      "calibrationTitle": "P13 보정(명시적 프리셋)",
+      "calibrationSummary": "총 {total} 토큰 · 작업당 {task} 토큰 / {time}초 · 딥다이브 참고 {deepTokens} 토큰 / {deepTime}초 · USD 한도 없음",
       "telemetry": "텔레메트리: 호출 {calls}회 / 작업 {tasks}개 · 평균 {avg} 토큰/호출",
       "formula": "공식",
       "policy": "정책"

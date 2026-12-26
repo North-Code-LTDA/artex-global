@@ -92,7 +92,11 @@ func (s *Server) budgetEstimatesResponse(ctx context.Context) *budgetEstimatesRe
 	inputPerCall, outputPerCall := budgetInputFloor, budgetOutputFloor
 	source := "fallback_conservative"
 	if telemetry.Calls > 0 {
-		avgIn := telemetry.InputTokens / telemetry.Calls
+		// Cache-read/write tokens are prompt tokens from the provider's point of
+		// view (BudgetGuard settles all four buckets), so include them in the
+		// per-call input average.
+		promptTokens := telemetry.InputTokens + telemetry.CacheReadTokens + telemetry.CacheWriteTokens
+		avgIn := promptTokens / telemetry.Calls
 		avgOut := telemetry.OutputTokens / telemetry.Calls
 		if avgIn > inputPerCall {
 			inputPerCall = avgIn
@@ -121,7 +125,7 @@ func (s *Server) budgetEstimatesResponse(ctx context.Context) *budgetEstimatesRe
 		MaxCostUSD:          0,
 		PricingRequired:     false,
 		PricingEmptyAllowed: true,
-		Note:                "Explicit P13 evaluation guard: 1B total tokens, 100M tokens/3h per task/run, deep-dive 50M tokens/2h; no USD cap/pricing; stop and ask for authorization if 1B is insufficient.",
+		Note:                "Explicit P13 evaluation preset: 1B total tokens, 100M tokens/3h per task/run, deep-dive reference 50M tokens/2h (task time configurable; 50M is a monitoring reference, not a separate token counter); no USD cap/pricing; stop and ask for authorization if 1B is insufficient.",
 	}
 
 	baseCalls := map[string]int64{
@@ -232,7 +236,7 @@ func (s *Server) budgetEstimatesResponse(ctx context.Context) *budgetEstimatesRe
 		}
 	}
 	return &budgetEstimatesResponse{
-		Formula:           fmt.Sprintf("tokens_task ~= (base_role_calls + sum(feature_calls for enabled features) + deep_dive_default_turns) * tokens_per_call * mode_multiplier; tokens_per_call = max(%d, avg_input/call) + max(%d, avg_output/call); campaign/task caps are applied only when >0 (0 = unlimited).", budgetInputFloor, budgetOutputFloor),
+		Formula:           fmt.Sprintf("tokens_task ~= (base_role_calls + sum(feature_calls for enabled features) + deep_dive_default_turns) * tokens_per_call * mode_multiplier; tokens_per_call = max(%d, (input+cache_read+cache_write)/calls) + max(%d, output/calls); campaign/task caps are applied only when >0 (0 = unlimited).", budgetInputFloor, budgetOutputFloor),
 		Policy:            "Budgets are optional and configurable. All-zero/empty campaign/task caps mean unlimited; max_cost_usd/pricing may stay empty (no USD cap). Hard caps only restrict when the operator sets positive values; the P13 calibration preset is an explicit evaluation guard, not a default. Monitor real provider consumption in the provider panel.",
 		Provider:          providerName,
 		DefaultPreset:     defaultPreset,
@@ -251,7 +255,7 @@ func (s *Server) budgetEstimatesResponse(ctx context.Context) *budgetEstimatesRe
 			"planner: 6 rounds x 3 calls/round (18 calls); worker: 8 intents x 8 calls (64); verification: 8 calls; reporter: 2; goals/compaction/other: 4; estimated_calls_per_task is not multiplied by mode_multiplier (the multiplier applies to tokens).",
 			"Feature deltas (calls/task): recon_ingest +4 worker; toolchain +16 worker; active_tools +8 worker; finding_verification +8 verification; non_proxy_tools +4 worker; web_search +6 worker; mcp_tools +8 worker; raw_sockets +4 worker; network_sessions +4 worker; deep_dive = deep_dive_default_turns configured for the mode.",
 			"Mode multipliers: bounty 1.00, pentest 1.15, redteam 1.25.",
-			"Fallback floors are deliberately generous when telemetry is empty or small: 32768 input + 3072 output tokens/call.",
+			"Fallback floors are deliberately generous when telemetry is empty or small: 32768 prompt (input + cache_read + cache_write) + 3072 output tokens/call; telemetry averages include cache tokens in prompt tokens.",
 			"Estimates are planning guidance; actual usage is recorded in llm_usage and enforced only by operator-configured budget caps.",
 		},
 	}

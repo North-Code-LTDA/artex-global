@@ -4638,8 +4638,8 @@
       "defaultPolicy": "Política predeterminada",
       "unlimited": "ilimitado",
       "byRole": "Por rol",
-      "calibrationTitle": "Guarda de calibración P13 (preset explícito)",
-      "calibrationSummary": "{total} tokens totales · {task} tokens / {time}s por tarea · deep-dive {deepTokens} tokens / {deepTime}s · sin límite USD",
+      "calibrationTitle": "Calibración P13 (preset explícito)",
+      "calibrationSummary": "{total} tokens totales · {task} tokens / {time}s por tarea · referencia deep-dive {deepTokens} tokens / {deepTime}s · sin límite USD",
       "telemetry": "Telemetría: {calls} llamadas / {tasks} tareas · promedio {avg} tokens/llamada",
       "formula": "Fórmula",
       "policy": "Política"

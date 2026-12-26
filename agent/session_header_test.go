@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Autumn-27/norma/llm"
 	"github.com/Autumn-27/norma/transcript"
 )
 
@@ -62,5 +64,24 @@ func TestSessionHeaderSkippedWhenNoSessionID(t *testing.T) {
 	}
 	if got := base.seen.Header.Get("x-session-id"); got != "" {
 		t.Fatalf("x-session-id = %q, want empty when no session id on context", got)
+	}
+}
+
+func TestChatAgentAlwaysCarriesSessionIDForProviders(t *testing.T) {
+	var seen string
+	prov := captureUsageProvider{stream: func(ctx context.Context, yield func(llm.StreamEvent, error) bool) {
+		seen = transcript.SessionIDFrom(ctx)
+		if !yield(llm.StreamEvent{Type: llm.SETextDelta, Text: "OK"}, nil) {
+			return
+		}
+		yield(llm.StreamEvent{Type: llm.SEMessageDelta, StopReason: "end_turn"}, nil)
+	}}
+	ca := NewChatAgent(prov, "test", t.TempDir(), nil, 10000)
+	ca = ca.CloneForRun(ChatRunOptions{DisableTranscript: true})
+	if _, err := ca.Chat(context.Background(), "verifier", "verify-session-42", "hi", 1, 5*time.Second, false, nil); err != nil {
+		t.Fatalf("chat with transcript disabled: %v", err)
+	}
+	if seen != "verify-session-42" {
+		t.Fatalf("provider session id=%q, want verify-session-42 (verifier/open-code header requirement)", seen)
 	}
 }

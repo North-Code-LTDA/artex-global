@@ -1861,35 +1861,42 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 	// streaming, session header and key); only fields explicitly supplied in the
 	// request override the stored values.
 	if req.ProfileID != nil {
-		if p, err := s.m.pg.ProfileByID(*req.ProfileID); err == nil && p != nil {
-			if strings.TrimSpace(req.Provider) == "" {
-				req.Provider = p.Format
-			}
-			if strings.TrimSpace(req.Model) == "" {
-				req.Model = p.Model
-			}
-			if strings.TrimSpace(req.BaseURL) == "" {
-				req.BaseURL = p.BaseURL
-			}
-			if strings.TrimSpace(req.Proxy) == "" {
-				req.Proxy = p.Proxy
-			}
-			if strings.TrimSpace(req.APIKey) == "" {
-				req.APIKey = p.APIKey
-			}
-			if strings.TrimSpace(req.ThinkingType) == "" {
-				req.ThinkingType = p.ThinkingType
-			}
-			if strings.TrimSpace(req.ReasoningEffort) == "" {
-				req.ReasoningEffort = p.ReasoningEffort
-			}
-			if req.Streaming == nil {
-				stream := p.Streaming
-				req.Streaming = &stream
-			}
-			if strings.TrimSpace(req.SessionHeaderKey) == "" {
-				req.SessionHeaderKey = p.SessionHeaderKey
-			}
+		p, err := s.m.pg.ProfileByID(*req.ProfileID)
+		if err != nil {
+			writeErr(w, 500, "failed to load LLM profile")
+			return
+		}
+		if p == nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "LLM profile not found"})
+			return
+		}
+		if strings.TrimSpace(req.Provider) == "" {
+			req.Provider = p.Format
+		}
+		if strings.TrimSpace(req.Model) == "" {
+			req.Model = p.Model
+		}
+		if strings.TrimSpace(req.BaseURL) == "" {
+			req.BaseURL = p.BaseURL
+		}
+		if strings.TrimSpace(req.Proxy) == "" {
+			req.Proxy = p.Proxy
+		}
+		if strings.TrimSpace(req.APIKey) == "" {
+			req.APIKey = p.APIKey
+		}
+		if strings.TrimSpace(req.ThinkingType) == "" {
+			req.ThinkingType = p.ThinkingType
+		}
+		if strings.TrimSpace(req.ReasoningEffort) == "" {
+			req.ReasoningEffort = p.ReasoningEffort
+		}
+		if req.Streaming == nil {
+			stream := p.Streaming
+			req.Streaming = &stream
+		}
+		if strings.TrimSpace(req.SessionHeaderKey) == "" {
+			req.SessionHeaderKey = p.SessionHeaderKey
 		}
 	}
 	cfg := agent.ConfigFrom(req.Provider, req.Model, req.BaseURL, req.APIKey, req.Proxy)

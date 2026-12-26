@@ -183,6 +183,10 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	ri := RunInfoFrom(ctx)
 	ri.SessionID = sessionID
 	ctx = WithRunInfo(ctx, ri)
+	// Always expose the session id on ctx for providers that require a session
+	// header (e.g. OpenCode Go x-opencode-session), even when transcript
+	// persistence is disabled (verifier clean runs).
+	ctx = transcript.WithSessionID(ctx, sessionID)
 	sandboxed := RequiresSandbox(ri.EngagementMode)
 	base := prepareBaseToolsForMode(ri.EngagementMode, actool.DefaultTools())
 	if IsRedTeamMode(ri.EngagementMode) && c.redteamStore != nil && ri.TaskID > 0 {

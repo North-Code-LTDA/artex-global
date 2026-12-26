@@ -4638,8 +4638,8 @@
       "defaultPolicy": "Default policy",
       "unlimited": "unlimited",
       "byRole": "By role",
-      "calibrationTitle": "P13 calibration guard (explicit preset)",
-      "calibrationSummary": "{total} total tokens · {task} tokens / {time}s per task · deep-dive {deepTokens} tokens / {deepTime}s · no USD cap",
+      "calibrationTitle": "P13 calibration (explicit preset)",
+      "calibrationSummary": "{total} total tokens · {task} tokens / {time}s per task · deep-dive reference {deepTokens} tokens / {deepTime}s · no USD cap",
       "telemetry": "Telemetry: {calls} calls / {tasks} tasks · avg {avg} tokens/call",
       "formula": "Formula",
       "policy": "Policy"

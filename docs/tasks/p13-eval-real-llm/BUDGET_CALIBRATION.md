@@ -22,7 +22,8 @@
 
 ## Fórmula do estimador (`GET /api/budget/estimates`)
 ```
-tokens_por_chamada = max(32768, avg_input_por_call) + max(3072, avg_output_por_call)
+tokens_por_chamada = max(32768, (input+cache_read+cache_write)_por_call)
+                     + max(3072, output_por_call)
 base_chamadas_task = planner 18 (6 rodadas x 3) + worker 64 (8 intents x 8)
                    + verification 8 + reporter 2 + outros 4
 chamadas_task(mode) = base + Σ deltas das features habilitadas no perfil do modo
@@ -37,8 +38,9 @@ multiplicadores de modo: bounty 1.00, pentest 1.15, redteam 1.25.
 ```
 - Telemetria: `db.BudgetTelemetry` agrega `llm_usage` (calls, input/output/cache, tarefas
   distintas, P50/P90 tokens por task e por worker); com telemetria vazia usa pisos
-  conservadores 32768 input + 3072 output por chamada. Os pisos nunca encolhem abaixo dos
-  defaults (presets generosos).
+  conservadores 32768 prompt + 3072 output por chamada. Tokens de cache (`cache_read` +
+  `cache_write`) entram no numerador de prompt tokens por chamada (o BudgetGuard settle
+  todos os quatro buckets). Os pisos nunca encolhem abaixo dos defaults (presets generosos).
 - Preset por modo: `campaign_max_tokens >= max(1B, 30x tokens_task(mode) arredondado
   para 100M)`; `task_max_tokens >= max(100M, 10x tokens_task(mode) arredondado para 10M)`;
   time task 10800s; deep-dive 50M/7200s (referência); `max_cost_usd=0`.

@@ -4638,8 +4638,8 @@
       "defaultPolicy": "默认策略",
       "unlimited": "不限制",
       "byRole": "按角色",
-      "calibrationTitle": "P13 校准保护（显式预设）",
-      "calibrationSummary": "总计 {total} Token · 每任务 {task} Token / {time}秒 · 深度挖掘 {deepTokens} Token / {deepTime}秒 · 无 USD 上限",
+      "calibrationTitle": "P13 校准（显式预设）",
+      "calibrationSummary": "总计 {total} Token · 每任务 {task} Token / {time}秒 · 深度挖掘参考 {deepTokens} Token / {deepTime}秒 · 无 USD 上限",
       "telemetry": "遥测：{calls} 次调用 / {tasks} 个任务 · 平均 {avg} Token/调用",
       "formula": "公式",
       "policy": "策略"
