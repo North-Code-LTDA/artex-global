@@ -24,12 +24,19 @@ ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH:-amd64}" GOBIN=/out \
     go install github.com/tomnomnom/waybackurls@v0.1.0
 
+# P4.1/P1.3: pinned nuclei templates embedded at build time (hash-verified).
+FROM debian:bookworm-slim AS nuclei-templates
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl tar gzip \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/toolchain/install-nuclei-templates.sh /tmp/install-nuclei-templates.sh
+RUN chmod +x /tmp/install-nuclei-templates.sh && /tmp/install-nuclei-templates.sh /out
+
 FROM python:3.12-slim-bookworm
 ARG TARGETARCH
 # 상용 도구: ripgrep / curl / vim 에 더해 recon 에 자주 쓰는 도구 묶음(필요에 따라 추가·삭제).
 # Node 는 NodeSource 에서 20.x 를 설치한다: bookworm 기본 apt nodejs 는 18 이고, Playwright 는 >=20 을 요구한다.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates ripgrep curl wget vim git jq unzip \
+      ca-certificates ripgrep curl wget vim git jq unzip iptables \
       dnsutils iputils-ping netcat-openbsd inetutils-telnet whois nmap \
     && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
@@ -52,6 +59,7 @@ COPY --from=bounty-tools /opt/sqlmap /opt/sqlmap
 COPY --from=wayback-builder /out/waybackurls /opt/artex-tools/bin/waybackurls
 COPY scripts/toolchain/artex-bounty-tool /usr/local/bin/artex-bounty-tool
 COPY scripts/toolchain/wordlists/ /usr/share/artex/wordlists/
+COPY --from=nuclei-templates /out /opt/nuclei-templates
 RUN ln -sf /opt/sqlmap/sqlmap.py /opt/artex-tools/bin/sqlmap \
     && chmod 0755 /usr/local/bin/artex-bounty-tool /opt/artex-tools/bin/* /opt/sqlmap/sqlmap.py
 WORKDIR /app

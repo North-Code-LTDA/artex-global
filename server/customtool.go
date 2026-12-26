@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
@@ -157,6 +158,9 @@ type testToolReq struct {
 // pgTestCustomTool executes an exec spec once and returns its raw output + error
 // flag, so the editor can debug a tool before saving it. Per-kind timeouts still
 // apply from the exec spec (with defaults); the outer ceiling is a hard backstop.
+// P4.1 note: this is an authenticated admin dry-run endpoint without a campaign
+// task/policy context; agent calls to custom tools are sandboxed/proxied above.
+// It remains an explicit admin-only local capability (not reachable by agents).
 func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -349,6 +353,24 @@ func (s *Server) runCommandTool(ctx context.Context, execRaw json.RawMessage, pa
 		return actool.Errorf("command 为空"), nil
 	}
 	cmd := renderTemplate(spec.Command, params, shellQuote)
+	timeout := timeoutOr(spec.TimeoutMs, 120000)
+	if agent.RequiresSandbox(agent.RunInfoFrom(ctx).EngagementMode) {
+		workDir := s.m.dir
+		if tc != nil && tc.WorkingDir != "" {
+			workDir = tc.WorkingDir
+		}
+		var env []string
+		if tc != nil {
+			env = tc.Env
+		}
+		res, err := s.sandboxExecHook(ctx, agent.SandboxExecRequest{
+			Tool: "custom_command", Command: cmd, WorkingDir: workDir, Timeout: timeout, Env: env,
+		})
+		if err != nil {
+			return actool.Errorf("sandbox custom command failed (fail-closed): " + err.Error()), nil
+		}
+		return formatSandboxToolResult(tc, res, timeout), nil
+	}
 	// 复用 Bash 也在用的底层 run(经 Bash CoreTool.Call):自动继承安全 floor/超时/
 	// 代理 env/输出溢出。工具与 Bash 平级、共用底层,不经过 Bash 这个工具让模型调。
 	bashIn, _ := json.Marshal(map[string]any{"command": cmd})
@@ -380,7 +402,30 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 		}
 		sessionEnv = tc.Env
 	}
-	body, err := execPython(ctx, interp, key, spec.Code, params, workDir, sessionEnv, timeoutOr(spec.TimeoutMs, 120000))
+	timeout := timeoutOr(spec.TimeoutMs, 120000)
+	if agent.RequiresSandbox(agent.RunInfoFrom(ctx).EngagementMode) {
+		tmp, err := writePythonTemp(key, spec.Code, workDir)
+		if err != nil {
+			return actool.Errorf(err.Error()), nil
+		}
+		defer os.Remove(tmp)
+		var env []string
+		for k, v := range params {
+			if sv, ok := scalarStr(v); ok {
+				env = append(env, "TOOL_"+strings.ToUpper(k)+"="+sv)
+			}
+		}
+		pj, _ := json.Marshal(params)
+		res, err := s.sandboxExecHook(ctx, agent.SandboxExecRequest{
+			Tool: "custom_script", Command: shellQuote(interp) + " " + shellQuote(tmp),
+			WorkingDir: workDir, Timeout: timeout, Env: env, Stdin: pj,
+		})
+		if err != nil {
+			return actool.Errorf("sandbox custom script failed (fail-closed): " + err.Error()), nil
+		}
+		return formatSandboxToolResult(tc, res, timeout), nil
+	}
+	body, err := execPython(ctx, interp, key, spec.Code, params, workDir, sessionEnv, timeout)
 	if err != nil {
 		return actool.Errorf(err.Error()), nil
 	}
@@ -390,7 +435,7 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 // execPython writes the code to a temp .py under workDir/.tools, runs it via interp
 // with the params JSON on stdin + scalar params mirrored to TOOL_<NAME> env, and
 // returns combined stdout+stderr (with a timeout/exit note). Standalone + testable.
-func execPython(ctx context.Context, interp, key, code string, params map[string]any, workDir string, sessionEnv []string, timeout time.Duration) (string, error) {
+func writePythonTemp(key, code, workDir string) (string, error) {
 	toolsDir := filepath.Join(workDir, ".tools")
 	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
 		return "", err
@@ -400,12 +445,24 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 		return "", err
 	}
 	tmp := f.Name()
-	defer os.Remove(tmp)
 	if _, err := f.WriteString(code); err != nil {
-		f.Close()
+		_ = f.Close()
+		_ = os.Remove(tmp)
 		return "", err
 	}
-	f.Close()
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	return tmp, nil
+}
+
+func execPython(ctx context.Context, interp, key, code string, params map[string]any, workDir string, sessionEnv []string, timeout time.Duration) (string, error) {
+	tmp, err := writePythonTemp(key, code, workDir)
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp)
 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -446,7 +503,25 @@ func (s *Server) runHTTPTool(ctx context.Context, execRaw json.RawMessage, param
 	if spec.Body != "" {
 		bodyReader = strings.NewReader(renderTemplate(spec.Body, params, identity))
 	}
-	runCtx, cancel := context.WithTimeout(ctx, timeoutOr(spec.TimeoutMs, 30000))
+	timeout := timeoutOr(spec.TimeoutMs, 30000)
+	if agent.RequiresSandbox(agent.RunInfoFrom(ctx).EngagementMode) {
+		var bodyBytes []byte
+		if spec.Body != "" {
+			bodyBytes = []byte(renderTemplate(spec.Body, params, identity))
+		}
+		headers := map[string]string{}
+		for k, v := range spec.Headers {
+			headers[k] = renderTemplate(v, params, identity)
+		}
+		status, respBody, err := s.bountyHTTPRequest(ctx, method, rawURL, headers, bodyBytes, timeout)
+		if err != nil {
+			return actool.Errorf("请求失败 (pinned egress proxy, fail-closed): " + err.Error()), nil
+		}
+		out := map[string]any{"status": status, "body": string(respBody)}
+		b, _ := json.Marshal(out)
+		return actool.Text(actool.Capture(tc, string(b))), nil
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(runCtx, method, rawURL, bodyReader)
 	if err != nil {
@@ -455,7 +530,7 @@ func (s *Server) runHTTPTool(ctx context.Context, execRaw json.RawMessage, param
 	for k, v := range spec.Headers {
 		req.Header.Set(k, renderTemplate(v, params, identity))
 	}
-	client := &http.Client{Timeout: timeoutOr(spec.TimeoutMs, 30000)}
+	client := &http.Client{Timeout: timeout}
 	if tr := s.httpProxyTransport(spec); tr != nil {
 		client.Transport = tr
 	}

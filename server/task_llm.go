@@ -608,7 +608,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	proxyAddr, proxyCACert := s.m.ProxyAddr(), s.m.ProxyCACert()
 	if engagementMode() == db.EngagementModeBounty {
 		if taskNum > 0 {
-			if u, ca, ok := s.taskEgressProxyURL(taskNum); ok {
+			if u, ca, ok := s.taskEgressProxyBaseURL(taskNum); ok {
 				proxyAddr, proxyCACert = u, ca
 			} else {
 				// Fail closed: never fall back to an unguarded/direct path for bounty.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
@@ -48,6 +49,12 @@ func (s *Server) checkEgress(ctx context.Context, tool string, input json.RawMes
 	if tool == "WebSearch" || tool == "web_search" {
 		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=web_search_not_allowed", taskID, tool)
 		return false, "egress: web search is not permitted by the campaign egress policy", nil
+	}
+	if ltool := strings.ToLower(strings.TrimSpace(tool)); strings.HasPrefix(ltool, "mcp__") ||
+		strings.HasPrefix(ltool, "browser") || strings.Contains(ltool, "browser") ||
+		strings.HasPrefix(ltool, "playwright") || strings.Contains(ltool, "playwright") {
+		log.Printf("[egress] BLOCK task_id=%d tool=%s reason=nonproxy_network_tool_disabled", taskID, tool)
+		return false, "egress: non-proxied network tools (MCP/browser/Playwright) are disabled in bounty mode", nil
 	}
 	if rawTool, ok := bountyDirectToolchainInvocation(tool, input); ok {
 		reason := "egress: direct invocation of bundled recon tool " + rawTool + " is not allowed in bounty mode; use the structured artex-bounty-tool wrapper"

@@ -317,7 +317,10 @@ func ensureRunDir(base string, taskID, intentID int64) string {
 	if intentID > 0 {
 		dir = filepath.Join(dir, "i"+strconv.FormatInt(intentID, 10))
 	}
-	_ = os.MkdirAll(dir, 0o755)
+	// P4.1: task/session workspaces are created 0700 (root-owned in the ARTEX
+	// container); the sandbox sidecar prepares its own task dir to 0770 with a
+	// per-task GID, blocking cross-task reads from sandboxed code.
+	_ = os.MkdirAll(dir, 0o700)
 	return dir
 }
 
@@ -454,6 +457,10 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if deepDive {
 		base = append(base, tsx.hunterStateTool())
 	}
+	// P4.1/P1.3: bounty runs execute Bash/WebFetch only through the isolated
+	// sandbox/pinned-proxy hooks (never the local SDK shell/network tools).
+	sandboxed := RequiresSandbox(mode)
+	base = prepareBaseToolsForMode(mode, base)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), IntentID: intent.ID, EngagementMode: mode})
 	tools, def, cleanup := AugmentTools(ctx, "worker", base)
 	defer cleanup()
@@ -525,14 +532,22 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask("worker", []string{"Bash"}, clamped)
 	}
-	bashEnv := proxyEnv(w.proxyAddr, w.proxyCACert)
+	var bashEnv []string
+	if !sandboxed {
+		bashEnv = proxyEnv(w.proxyAddr, w.proxyCACert)
+	}
 	if mode == db.EngagementModeBounty && w.toolchainEnvFn != nil {
 		tcEnv := w.toolchainEnvFn(taskID, intent.ID, mode)
-		bashEnv = append(bashEnv, tcEnv...)
 		for _, kv := range tcEnv {
 			if strings.HasPrefix(kv, "ARTEX_TOOL_TOKEN=") {
 				toolToken = strings.TrimPrefix(kv, "ARTEX_TOOL_TOKEN=")
+				if sandboxed {
+					// P1.3: wrapper/proxy credentials are broker-issued per run;
+					// never pass the worker token through BashEnv/transcript.
+					continue
+				}
 			}
+			bashEnv = append(bashEnv, kv)
 		}
 	}
 	opts := agentcore.Options{
@@ -543,9 +558,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		DeferredTools:   def.Deferred,
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
-		// WebFetch 走记录代理，其 HTTP 与 curl 一样被留痕；载入代理 CA 让经 MITM
-		// 重签的 HTTPS 证书能【正常校验通过】（而非关掉校验）。proxy 空则直连。
-		EnableWebFetch: true,
+		// Bounty uses the sandboxed WebFetch tool (pinned proxy, no direct retry);
+		// legacy modes keep the SDK WebFetch through the recording proxy.
+		EnableWebFetch: !sandboxed,
 		WebFetchProxy:  w.proxyAddr,
 		WebFetchCACert: w.proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
@@ -561,7 +576,10 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		// Bash 子命令的 HTTP 默认走记录代理 + 信任其 CA（工具无需 -x/-k）。
 		BashEnv:    bashEnv,
 		WorkingDir: runDir,
-		MaxTurns:   effectiveTurns, // deep-dive extends (bounded); otherwise w.maxTurns (0 = unlimited)
+		// Bounty sandbox has no background shell; disable SDK background tasks
+		// so no local TaskManager child process surface is exposed.
+		DisableBackgroundTasks: sandboxed,
+		MaxTurns:               effectiveTurns, // deep-dive extends (bounded); otherwise w.maxTurns (0 = unlimited)
 		// 墙钟预算,轮边界判,不打断半路;0 = 不限。有任务级 deadline 时夹逼到 min(自身预算,
 		// 距 deadline 剩余),让本 run 在任务到点时自然进收尾(见 taskclock.go)。
 		MaxDuration: maxDur,

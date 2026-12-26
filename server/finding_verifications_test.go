@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,6 +36,65 @@ type verificationFixture struct {
 	policy   *db.Policy
 	campaign *db.Campaign
 	host     string
+}
+
+// installTestSandboxStub emulates the sidecar broker for P3 tests that drive
+// verifier/reporter Bash calls against local httptest targets. Production code
+// always uses the sidecar/iptables runner; this test-only hook still issues and
+// revokes real egress proxy tokens and passes the same pinned-proxy env shape.
+func installTestSandboxStub(t *testing.T, s *Server) {
+	t.Helper()
+	oldExec, oldFetch := agent.SandboxExec, agent.SandboxFetch
+	agent.SandboxFetch = s.agentBountyFetch
+	agent.SandboxExec = func(ctx context.Context, req agent.SandboxExecRequest) (agent.SandboxExecResult, error) {
+		ri := agent.RunInfoFrom(ctx)
+		if ri.TaskID <= 0 || !agent.RequiresSandbox(ri.EngagementMode) {
+			return agent.SandboxExecResult{}, errors.New("test sandbox requires bounty task")
+		}
+		if s.m.pg.GetBool(settingEgressKillSwitch, false) {
+			return agent.SandboxExecResult{}, errors.New("egress kill switch is active")
+		}
+		tok, err := s.egressProxy.IssueToken(ri.TaskID, time.Minute)
+		if err != nil {
+			return agent.SandboxExecResult{}, err
+		}
+		defer s.egressProxy.RevokeToken(tok)
+		proxyURL := "http://task:" + tok + "@" + s.egressProxy.Addr()
+		env := []string{
+			"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+			"HOME=" + t.TempDir(),
+			"HTTP_PROXY=" + proxyURL, "HTTPS_PROXY=" + proxyURL, "ALL_PROXY=" + proxyURL,
+			"http_proxy=" + proxyURL, "https_proxy=" + proxyURL, "all_proxy=" + proxyURL,
+			"NO_PROXY=", "no_proxy=",
+			"SSL_CERT_FILE=" + s.egressProxy.CAFile(), "CURL_CA_BUNDLE=" + s.egressProxy.CAFile(),
+		}
+		timeout := req.Timeout
+		if timeout <= 0 {
+			timeout = 120 * time.Second
+		}
+		cctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		cmd := exec.CommandContext(cctx, "/bin/bash", "-c", req.Command)
+		if req.WorkingDir != "" {
+			cmd.Dir = req.WorkingDir
+		}
+		cmd.Env = env
+		out, runErr := cmd.CombinedOutput()
+		res := agent.SandboxExecResult{Output: string(out)}
+		if runErr == nil {
+			res.ExitCode = 0
+		} else if cctx.Err() == context.DeadlineExceeded {
+			res.ExitCode, res.TimedOut = -1, true
+		} else if ee, ok := runErr.(*exec.ExitError); ok {
+			res.ExitCode = ee.ExitCode()
+		} else {
+			res.ExitCode, res.Error = -1, runErr.Error()
+		}
+		return res, nil
+	}
+	t.Cleanup(func() {
+		agent.SandboxExec, agent.SandboxFetch = oldExec, oldFetch
+	})
 }
 
 func saveSettingForTest(t *testing.T, d *db.DB, key string) {
@@ -113,6 +173,7 @@ func newVerificationFixture(t *testing.T) *verificationFixture {
 	f.s = New(f.ctx, m, dataDir, dataDir, dataDir)
 	f.m = m
 	f.s.egressResolver = fakeEgressResolver{f.host: {net.ParseIP("127.0.0.1")}}
+	installTestSandboxStub(t, f.s)
 	t.Cleanup(func() {
 		f.cancel()
 		waitVerificationIdle(t, f.s)

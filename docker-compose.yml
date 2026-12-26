@@ -18,9 +18,6 @@ services:
     # 이 포크가 릴리스 태그(v*)마다 GitHub Container Registry 에 발행하는 이미지입니다
     # (.github/workflows/release.yml 의 docker 잡). 상류 autumn27/artex 는 Docker Hub 에서 내려갔습니다.
     image: ghcr.io/north-code-ltda/artex-global:${ARTEX_TAG:?set ARTEX_TAG to an immutable sha-<12> image tag}
-    depends_on:
-      postgres:
-        condition: service_healthy
     environment:
       ARTEX_PG_DSN: postgres://${POSTGRES_USER:-artex}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-artex}?sslmode=disable
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
@@ -41,6 +38,9 @@ services:
       ARTEX_LANG: ${ARTEX_LANG:-}
       # Fork production: never let the UI/selfupdate fetch upstream releases.
       ARTEX_SELFUPDATE_DISABLED: ${ARTEX_SELFUPDATE_DISABLED:-1}
+      # P4.1/P1.3: sandbox sidecar broker (Unix sockets/grants 0600, shared dir).
+      ARTEX_SANDBOX_DIR: /run/artex-sandbox
+      ARTEX_SANDBOX_SOCKET: /run/artex-sandbox/runner.sock
     ports:
       # 기본값은 호스트의 127.0.0.1 에만 게시합니다. 다른 기기에서 직접 접속하려면 .env 에
       # ARTEX_BIND=0.0.0.0 을 두되, 그 전에 반드시 초기 설정(관리자 비밀번호)을 마치고
@@ -54,7 +54,58 @@ services:
       # 프로젝트 루트의 skills 를 컨테이너에 마운트합니다(이미지에 내장된 /app/skills 를 덮어씁니다).
       # skill 을 고치면 이미지를 다시 빌드할 필요 없이, 컨테이너가 호스트의 이 파일을 그대로 읽습니다.
       - ./skills:/app/skills
+      # Sandbox broker directory: runner.sock, egress-proxy.sock and one-shot
+      # grants (all root-only 0600/0700). Never mount the campaigns tree here.
+      - ./run/sandbox:/run/artex-sandbox
+    networks:
+      - default
+      - sandbox_net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      sandbox:
+        condition: service_started
     restart: unless-stopped
+
+  # P4.1/P1.3: isolated command execution sidecar. Attached ONLY to an internal
+  # Docker network (no internet route). Commands run under unique unprivileged
+  # UIDs restricted by iptables to their per-run loopback proxy/API forwarders;
+  # raw toolchain binaries are hidden (tmpfs) and only the trusted ARTEX server
+  # executes them. It never receives database/LLM secrets.
+  sandbox:
+    image: ghcr.io/north-code-ltda/artex-global:${ARTEX_TAG:?set ARTEX_TAG to an immutable sha-<12> image tag}
+    entrypoint: ["/app/artex"]
+    command: ["sandbox-runner", "-socket", "/run/artex-sandbox/runner.sock"]
+    environment:
+      HOME: /tmp
+    volumes:
+      - ./run/sandbox:/run/artex-sandbox
+      - ./data/tasks:/app/data/tasks
+      - ./data/sessions:/app/data/sessions
+    tmpfs:
+      - /opt/artex-tools/bin:size=1m
+      - /opt/sqlmap:size=1m
+    networks:
+      - sandbox_net
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - KILL
+      - NET_ADMIN
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512
+    restart: unless-stopped
+
+networks:
+  default:
+  sandbox_net:
+    internal: true
 
 volumes:
   pgdata:

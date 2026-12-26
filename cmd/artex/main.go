@@ -13,11 +13,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/artex/selfupdate"
 	"github.com/Autumn-27/artex/server"
 )
@@ -51,6 +53,9 @@ func main() {
 }
 
 func run() int {
+	if len(os.Args) > 1 && os.Args[1] == "sandbox-runner" {
+		return runSandboxRunner(os.Args[2:])
+	}
 	var (
 		addr    = flag.String("addr", "127.0.0.1:8787", "HTTP listen address (default accepts local connections only; use :8787 to serve other hosts)")
 		dataDir = flag.String("data", filepath.Join(config.BaseDir(), "data"), "data directory for SQLite stores (default: data/ next to the executable)")
@@ -158,4 +163,48 @@ func shutdownContext(signalCtx context.Context) (context.Context, context.Cancel
 		}
 	}()
 	return ctx, shutdown
+}
+
+// runSandboxRunner is the isolated sidecar entrypoint (`artex sandbox-runner`).
+// It listens on a 0600 Unix socket shared with the ARTEX container, enforces
+// per-run UID/iptables isolation, relays proxy/API traffic through loopback
+// forwarders and keeps credentials out of child environments.
+func runSandboxRunner(args []string) int {
+	fs := flag.NewFlagSet("sandbox-runner", flag.ContinueOnError)
+	socket := fs.String("socket", sandbox.DefaultSocketPath, "runner Unix socket path (0600)")
+	grants := fs.String("grants-dir", "", "per-run grant directory (default <socket-dir>/grants)")
+	egress := fs.String("egress-socket", "", "ARTEX egress proxy Unix socket (default <socket-dir>/egress-proxy.sock)")
+	api := fs.String("artex-api", sandbox.DefaultArtexAPIURL, "internal ARTEX API base URL")
+	roots := fs.String("work-roots", sandbox.DefaultWorkRootTasks+","+sandbox.DefaultWorkRootSess, "comma-separated shared workspace roots")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	cfg := sandbox.RunnerConfig{
+		SocketPath:   *socket,
+		GrantsDir:    *grants,
+		EgressSocket: *egress,
+		ArtexAPIURL:  *api,
+	}
+	if cfg.GrantsDir == "" {
+		cfg.GrantsDir = filepath.Join(filepath.Dir(cfg.SocketPath), "grants")
+	}
+	if cfg.EgressSocket == "" {
+		cfg.EgressSocket = filepath.Join(filepath.Dir(cfg.SocketPath), "egress-proxy.sock")
+	}
+	for _, r := range strings.Split(*roots, ",") {
+		if r = strings.TrimSpace(r); r != "" {
+			cfg.WorkRoots = append(cfg.WorkRoots, r)
+		}
+	}
+	runner, err := sandbox.NewRunner(cfg)
+	if err != nil {
+		log.Printf("[sandbox-runner] init failed: %v", err)
+		return 1
+	}
+	log.Printf("[sandbox-runner] listening on %s", cfg.SocketPath)
+	if err := runner.Run(context.Background()); err != nil {
+		log.Printf("[sandbox-runner] stopped: %v", err)
+		return 1
+	}
+	return 0
 }

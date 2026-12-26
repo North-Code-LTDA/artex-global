@@ -216,7 +216,10 @@ func isNonProxyNetworkTool(name string) bool {
 }
 
 func bountyAllowsNonProxyTools() bool {
-	return BountyAllowNonProxyTools != nil && BountyAllowNonProxyTools()
+	// P4.1/P1.3 hard gate: non-proxied network surfaces (MCP/browser/Playwright/
+	// web_search) stay disabled in bounty even if the legacy diagnostic setting
+	// is toggled, until pinned-proxy routing for them is implemented and tested.
+	return false
 }
 
 // bountyNonProxyToolsDisabled reports whether a run in mode must hide/disable

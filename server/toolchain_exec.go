@@ -1,0 +1,468 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/egress"
+)
+
+// Toolchain binary/dir locations in the ARTEX container. They are package vars
+// so tests can point at isolated fixtures. The sandbox sidecar hides these raw
+// binaries (tmpfs mount) and only exposes /api/toolchain/{authorize,exec,ingest}
+// through the per-run broker, so arbitrary agent code never executes them.
+var (
+	toolchainBinDir       = "/opt/artex-tools/bin"
+	toolchainWordlistDir  = "/usr/share/artex/wordlists"
+	toolchainTemplatesDir = "/opt/nuclei-templates"
+	toolchainMaxOutput    = 4 << 20
+)
+
+var toolchainWrapWordlistRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+var toolchainParamRe = regexp.MustCompile(`^[A-Za-z0-9_.\[\]-]{1,64}$`)
+
+type toolchainExecRequest struct {
+	TaskID      int64    `json:"task_id"`
+	IntentID    int64    `json:"intent_id,omitempty"`
+	Tool        string   `json:"tool"`
+	Target      string   `json:"target"`
+	Datasources []string `json:"datasources,omitempty"`
+	Depth       int      `json:"depth,omitempty"`
+	Record      string   `json:"record,omitempty"`
+	Wordlist    string   `json:"wordlist,omitempty"`
+	Param       string   `json:"param,omitempty"`
+	Timeout     int      `json:"timeout,omitempty"`
+}
+
+type cappedBuffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	remain := c.max - c.buf.Len()
+	if remain <= 0 {
+		return len(p), nil
+	}
+	if len(p) > remain {
+		_, _ = c.buf.Write(p[:remain])
+		return len(p), nil
+	}
+	_, _ = c.buf.Write(p)
+	return len(p), nil
+}
+
+// toolchainExec executes one pinned recon binary with a server-built argv
+// (never shell) after re-validating task mode, flags, scope/exclusions and
+// passive allowlist. HTTP/active tools receive a short-lived per-run egress
+// credential; the token is scrubbed from returned stdout/stderr.
+func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	var req toolchainExecRequest
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !s.requireToolTokenFor(w, r, req.TaskID, req.IntentID, r.Header.Get("X-ARTEX-Tool-Token")) {
+		return
+	}
+	fail := func(code int, msg string) { writeErr(w, code, msg) }
+	if s.m == nil || s.m.pg == nil {
+		fail(http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	if !s.bountyToolchainEnabledBool() {
+		fail(http.StatusForbidden, "bounty toolchain is disabled")
+		return
+	}
+	if s.m.pg.GetBool(settingEgressKillSwitch, false) {
+		fail(http.StatusForbidden, "egress kill switch is active")
+		return
+	}
+	tool := strings.ToLower(strings.TrimSpace(req.Tool))
+	action, ok := toolchainWrappers[tool]
+	if !ok {
+		fail(http.StatusBadRequest, "unsupported tool wrapper")
+		return
+	}
+	if action == "active" && !s.bountyActiveToolsEnabledBool() {
+		fail(http.StatusForbidden, "active tool wrappers are disabled (bounty_active_tools_enabled=false): "+tool)
+		return
+	}
+	task, err := s.m.pg.GetTask(req.TaskID)
+	if err != nil {
+		fail(http.StatusInternalServerError, err.Error())
+		return
+	}
+	if task == nil || task.EngagementMode != db.EngagementModeBounty {
+		fail(http.StatusForbidden, "bounty tool wrappers are only allowed for bounty tasks")
+		return
+	}
+	data, err := s.m.pg.LoadTaskEgressPolicy(req.TaskID)
+	if err != nil {
+		fail(http.StatusInternalServerError, err.Error())
+		return
+	}
+	if data == nil {
+		fail(http.StatusForbidden, "no campaign policy/scope available (fail-closed)")
+		return
+	}
+	pol := egress.BuildPolicy(data, s.egressResolver)
+	target := strings.TrimSpace(req.Target)
+	if target == "" || len(target) > 2048 {
+		fail(http.StatusBadRequest, "invalid target")
+		return
+	}
+	timeoutSec := req.Timeout
+	if timeoutSec <= 0 {
+		timeoutSec = 120
+	}
+	if timeoutSec < 5 {
+		timeoutSec = 5
+	}
+	if timeoutSec > 300 {
+		timeoutSec = 300
+	}
+	if tool == "sqlmap" && timeoutSec > 240 {
+		timeoutSec = 240
+	}
+
+	// Build argv + env per tool with strict validated inputs.
+	args, stdin, proxyNeeded, err := s.buildToolchainArgv(r.Context(), tool, action, pol, req, target)
+	if err != nil {
+		fail(http.StatusForbidden, err.Error())
+		return
+	}
+	tmpDir, err := os.MkdirTemp("", "artex-toolchain-")
+	if err != nil {
+		fail(http.StatusInternalServerError, "temp dir unavailable")
+		return
+	}
+	defer os.RemoveAll(tmpDir)
+
+	var proxyToken, proxyURL, caPath string
+	if proxyNeeded {
+		if s.egressProxy == nil {
+			fail(http.StatusServiceUnavailable, "pinned egress proxy unavailable (fail-closed)")
+			return
+		}
+		proxyToken, err = s.egressProxy.IssueToken(req.TaskID, time.Duration(timeoutSec+30)*time.Second)
+		if err != nil {
+			fail(http.StatusInternalServerError, "failed to issue egress credential")
+			return
+		}
+		defer s.egressProxy.RevokeToken(proxyToken)
+		proxyURL = "http://" + "task:" + proxyToken + "@" + s.egressProxy.Addr()
+		caPath = s.egressProxy.CAFile()
+	}
+	// Tools that write structured output to a file (ffuf) get a dedicated
+	// server-side path.
+	ffufOut := ""
+	if tool == "ffuf" {
+		ffufOut = filepath.Join(tmpDir, "ffuf.json")
+	}
+	upper := strings.ToUpper(tool)
+	finalArgs := make([]string, 0, len(args))
+	for _, a := range args {
+		a = strings.ReplaceAll(a, "{{PROXY_URL}}", proxyURL)
+		a = strings.ReplaceAll(a, "{{FFUF_OUT}}", ffufOut)
+		a = strings.ReplaceAll(a, "{{WORDLIST}}", req.Wordlist)
+		a = strings.ReplaceAll(a, "{{TMPDIR}}", tmpDir)
+		finalArgs = append(finalArgs, a)
+	}
+	bin := filepath.Join(toolchainBinDir, tool)
+	if tool == "sqlmap" {
+		if _, statErr := os.Stat("/opt/artex-tools/bin/sqlmap"); statErr == nil {
+			bin = "/opt/artex-tools/bin/sqlmap"
+		} else if _, statErr := os.Stat("/opt/sqlmap/sqlmap.py"); statErr == nil {
+			bin = "/opt/sqlmap/sqlmap.py"
+		}
+	}
+	if info, statErr := os.Stat(bin); statErr != nil || info.IsDir() {
+		fail(http.StatusServiceUnavailable, "tool binary not available")
+		return
+	}
+	env := []string{
+		"PATH=/opt/artex-tools/bin:/usr/local/bin:/usr/bin:/bin",
+		"HOME=" + tmpDir,
+		"TMPDIR=" + tmpDir,
+		"LANG=C.UTF-8",
+	}
+	if proxyNeeded {
+		pu := proxyURL
+		env = append(env,
+			"HTTP_PROXY="+pu, "HTTPS_PROXY="+pu, "ALL_PROXY="+pu,
+			"http_proxy="+pu, "https_proxy="+pu, "all_proxy="+pu,
+			"NO_PROXY=", "no_proxy=",
+			"SSL_CERT_FILE="+caPath, "CURL_CA_BUNDLE="+caPath,
+			"REQUESTS_CA_BUNDLE="+caPath, "NODE_EXTRA_CA_CERTS="+caPath,
+		)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(timeoutSec)*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, finalArgs...)
+	cmd.Dir = tmpDir
+	cmd.Env = env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = 2 * time.Second
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
+	stdout := &cappedBuffer{max: toolchainMaxOutput}
+	stderr := &cappedBuffer{max: 256 << 10}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	runErr := cmd.Run()
+	timedOut := ctx.Err() == context.DeadlineExceeded
+	exitCode := 0
+	if runErr != nil {
+		var ee *exec.ExitError
+		if errors.As(runErr, &ee) {
+			exitCode = ee.ExitCode()
+		} else {
+			exitCode = -1
+		}
+	}
+	outStr := stdout.buf.String()
+	if tool == "ffuf" && ffufOut != "" {
+		if raw, rerr := os.ReadFile(ffufOut); rerr == nil {
+			outStr = string(raw)
+			if len(outStr) > toolchainMaxOutput {
+				outStr = outStr[:toolchainMaxOutput]
+			}
+		}
+	}
+	errStr := stderr.buf.String()
+	if proxyToken != "" {
+		outStr = strings.ReplaceAll(outStr, proxyToken, "[REDACTED]")
+		errStr = strings.ReplaceAll(errStr, proxyToken, "[REDACTED]")
+	}
+	resp := map[string]any{
+		"ok": true, "tool": upper, "exit_code": exitCode, "timed_out": timedOut,
+		"stdout": outStr, "stderr": errStr,
+	}
+	if exitCode == -1 && !timedOut {
+		resp["ok"] = false
+		resp["error"] = "tool execution failed"
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// buildToolchainArgv validates tool-specific inputs against policy/allowlists
+// and returns argv (with placeholders), optional stdin, and whether the pinned
+// proxy must be injected.
+func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, pol *egress.Policy, req toolchainExecRequest, target string) ([]string, string, bool, error) {
+	switch tool {
+	case "subfinder":
+		host, err := passiveTargetHost(target)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if err := s.checkToolchainScope(ctx, pol, host, "", ""); err != nil {
+			return nil, "", false, err
+		}
+		sources := intersectStrings(s.toolchainAllowedPassive(tool), req.Datasources)
+		if len(sources) == 0 {
+			return nil, "", false, errors.New("no configured passive datasource for subfinder")
+		}
+		return []string{"-d", host, "-s", strings.Join(sources, ","), "-json", "-silent"}, "", false, nil
+	case "gau":
+		host, err := passiveTargetHost(target)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if err := s.checkToolchainScope(ctx, pol, host, "", ""); err != nil {
+			return nil, "", false, err
+		}
+		sources := intersectStrings(s.toolchainAllowedPassive("gau"), req.Datasources)
+		if len(sources) == 0 {
+			return nil, "", false, errors.New("no configured passive datasource for gau")
+		}
+		return []string{"--json", "--providers", strings.Join(sources, ","), "--threads", "2", host}, "", false, nil
+	case "waybackurls":
+		host, err := passiveTargetHost(target)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if err := s.checkToolchainScope(ctx, pol, host, "", ""); err != nil {
+			return nil, "", false, err
+		}
+		sources := intersectStrings(s.toolchainAllowedPassive("waybackurls"), req.Datasources)
+		if len(sources) == 0 {
+			return nil, "", false, errors.New("wayback datasource is not configured")
+		}
+		return []string{host}, "", false, nil
+	case "dnsx":
+		host := strings.ToLower(strings.TrimSpace(target))
+		if strings.Contains(host, "://") {
+			u, err := url.Parse(host)
+			if err != nil || u.Hostname() == "" {
+				return nil, "", false, errors.New("invalid DNS target")
+			}
+			host = u.Hostname()
+		}
+		if host == "" {
+			return nil, "", false, errors.New("invalid DNS target")
+		}
+		if err := s.checkToolchainScope(ctx, pol, host, "", ""); err != nil {
+			return nil, "", false, err
+		}
+		record := strings.ToLower(strings.TrimSpace(req.Record))
+		if record == "" {
+			record = "a"
+		}
+		flags := map[string][]string{
+			"a": {"-a"}, "aaaa": {"-aaaa"}, "cname": {"-cname"}, "mx": {"-mx"},
+			"txt": {"-txt"}, "ns": {"-ns"}, "all": {"-a", "-aaaa", "-cname", "-mx", "-txt", "-ns"},
+		}[record]
+		if flags == nil {
+			return nil, "", false, errors.New("invalid record type")
+		}
+		args := append([]string{"-silent", "-json", "-rate-limit", "5"}, flags...)
+		return args, host + "\n", false, nil
+	case "httpx":
+		u, err := parseToolchainHTTPURL(target)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if err := s.checkToolchainScope(ctx, pol, u.Hostname(), u.Path, target); err != nil {
+			return nil, "", false, err
+		}
+		return []string{"-u", target, "-json", "-silent", "-nc", "-proxy", "{{PROXY_URL}}"}, "", true, nil
+	case "katana":
+		u, err := parseToolchainHTTPURL(target)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if err := s.checkToolchainScope(ctx, pol, u.Hostname(), u.Path, target); err != nil {
+			return nil, "", false, err
+		}
+		depth := req.Depth
+		if depth <= 0 {
+			depth = 2
+		}
+		if depth > 3 {
+			depth = 3
+		}
+		return []string{"-u", target, "-jsonl", "-silent", "-proxy", "{{PROXY_URL}}", "-d", fmt.Sprintf("%d", depth)}, "", true, nil
+	case "ffuf":
+		u, err := parseToolchainHTTPURL(target)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if !strings.Contains(target, "FUZZ") {
+			return nil, "", false, errors.New("ffuf target must contain FUZZ")
+		}
+		if err := s.checkToolchainScope(ctx, pol, u.Hostname(), u.Path, target); err != nil {
+			return nil, "", false, err
+		}
+		wl := strings.TrimSpace(req.Wordlist)
+		if wl == "" {
+			wl = "common.txt"
+		}
+		if !toolchainWrapWordlistRe.MatchString(wl) || strings.Contains(wl, "..") {
+			return nil, "", false, errors.New("invalid wordlist name (basename only)")
+		}
+		base, err := filepath.EvalSymlinks(toolchainWordlistDir)
+		if err != nil {
+			return nil, "", false, errors.New("wordlist directory not installed")
+		}
+		wlPath, err := filepath.EvalSymlinks(filepath.Join(base, wl))
+		if err != nil || !strings.HasPrefix(wlPath, base+string(os.PathSeparator)) {
+			return nil, "", false, errors.New("wordlist not found")
+		}
+		if info, err := os.Stat(wlPath); err != nil || !info.Mode().IsRegular() {
+			return nil, "", false, errors.New("wordlist not found")
+		}
+		// Replace the placeholder with the validated absolute path via a safe
+		// placeholder token; the wordlist basename regex prevents traversal.
+		args := []string{"-u", target, "-w", filepath.Join(toolchainWordlistDir, wl), "-of", "json", "-o", "{{FFUF_OUT}}", "-x", "{{PROXY_URL}}", "-t", "2", "-s"}
+		return args, "", true, nil
+	case "nuclei":
+		u, err := parseToolchainHTTPURL(target)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if err := s.checkToolchainScope(ctx, pol, u.Hostname(), u.Path, target); err != nil {
+			return nil, "", false, err
+		}
+		if info, err := os.Stat(toolchainTemplatesDir); err != nil || !info.IsDir() {
+			return nil, "", false, errors.New("nuclei templates directory not installed")
+		}
+		return []string{"-u", target, "-jsonl", "-silent", "-nc", "-duc", "-proxy", "{{PROXY_URL}}", "-t", toolchainTemplatesDir}, "", true, nil
+	case "sqlmap":
+		u, err := parseToolchainHTTPURL(target)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if err := s.checkToolchainScope(ctx, pol, u.Hostname(), u.Path, target); err != nil {
+			return nil, "", false, err
+		}
+		args := []string{"-u", target, "--batch", "--proxy", "{{PROXY_URL}}", "--output-dir", "{{TMPDIR}}",
+			"--level", "1", "--risk", "1", "--threads", "1", "--timeout", "10", "--retries", "1"}
+		if p := strings.TrimSpace(req.Param); p != "" {
+			if !toolchainParamRe.MatchString(p) {
+				return nil, "", false, errors.New("invalid sqlmap parameter")
+			}
+			args = append(args, "-p", p)
+		}
+		return args, "", true, nil
+	default:
+		_ = action
+		return nil, "", false, errors.New("unsupported tool wrapper")
+	}
+}
+
+func parseToolchainHTTPURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return nil, errors.New("target must be an absolute http(s) URL without credentials")
+	}
+	return u, nil
+}
+
+func intersectStrings(allowed, requested []string) []string {
+	if len(allowed) == 0 {
+		return nil
+	}
+	if len(requested) == 0 {
+		out := append([]string(nil), allowed...)
+		return out
+	}
+	want := map[string]bool{}
+	for _, r := range requested {
+		r = strings.ToLower(strings.TrimSpace(r))
+		if r != "" {
+			want[r] = true
+		}
+	}
+	var out []string
+	for _, a := range allowed {
+		if want[a] {
+			out = append(out, a)
+		}
+	}
+	return out
+}

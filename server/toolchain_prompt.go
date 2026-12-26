@@ -30,19 +30,15 @@ func (s *Server) toolchainPromptBlock() string {
 包装器只输出结构化 JSON，并自动把范围内的资产/事实通过内部 API 写入任务图谱（越界项被拒绝并计数）。nuclei/ffuf/sqlmap 的命中只是线索：候选漏洞仍需你用 report_finding 上报（需真实可复现证据，之后由独立验证器验证，绝不自动确认）。浏览器/Playwright/MCP 在 bounty 模式保持禁用。`, passiveText, activeText)
 }
 
-// toolchainEnv returns the per-run environment for wrapper invocations. Empty
-// unless the task is in bounty mode and the toolchain flag is on. The token is
-// never logged; only the in-container tools receive it.
+// toolchainEnv returns the non-secret environment for wrapper invocations.
+// Empty unless the task is in bounty mode and the toolchain flag is on. P1.3:
+// wrapper/proxy credentials are issued per run by the sandbox broker and are
+// never placed in the worker environment (env/BashEnv/transcript).
 func (s *Server) toolchainEnv(taskID, intentID int64, mode string) []string {
 	if mode != "bounty" || !s.bountyToolchainEnabledBool() || taskID <= 0 {
 		return nil
 	}
-	token, err := s.toolTokenFor(taskID, intentID)
-	if err != nil || token == "" {
-		return nil
-	}
 	env := []string{
-		"ARTEX_TOOL_TOKEN=" + token,
 		fmt.Sprintf("ARTEX_TASK_ID=%d", taskID),
 		"ARTEX_ENGAGEMENT_MODE=" + mode,
 	}

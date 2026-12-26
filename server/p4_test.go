@@ -504,8 +504,11 @@ func TestP4ToolchainAuthorizeIngestRawBypassAndNoAutoFindings(t *testing.T) {
 	}
 	// HTTP wrapper allowed in scope, denied outside scope / excluding host.
 	_, out = f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://" + f.host + "/login"}, token)
-	if out["allowed"] != true || out["action"] != "http" || out["proxy_required"] != true || out["proxy_url"] == "" || !strings.HasPrefix(out["proxy_url"].(string), "http://task:") {
+	if out["allowed"] != true || out["action"] != "http" || out["proxy_required"] != true {
 		t.Fatalf("httpx in-scope authorize/proxy: %v", out)
+	}
+	if _, leaked := out["proxy_url"]; leaked {
+		t.Fatalf("toolchain authorize must not return proxy credentials: %v", out)
 	}
 	_, out = f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://excluded." + f.host + "/x"}, token)
 	if out["allowed"] != false {
@@ -712,8 +715,16 @@ func TestP4ToolchainAuthorizeIngestRawBypassAndNoAutoFindings(t *testing.T) {
 		{"curl-grep", "Bash", map[string]string{"command": "curl https://x | grep nuclei"}, false},
 		{"echo", "Bash", map[string]string{"command": "echo ok"}, false},
 		{"python-benign", "Bash", map[string]string{"command": `python3 -c 'print(1)'`}, false},
+		{"python-mention-benign", "Bash", map[string]string{"command": `python3 -c "print('nuclei templates')"`}, false},
+		{"node-mention-benign", "Bash", map[string]string{"command": `node -e "console.log('ffuf')"`}, false},
+		{"awk-mention-benign", "Bash", map[string]string{"command": `awk '{print "nuclei"}' notes.txt`}, false},
+		{"subst-grep-benign", "Bash", map[string]string{"command": `echo "$(grep nuclei notes.txt)"`}, false},
+		{"xargs-explicit-safe", "Bash", map[string]string{"command": `echo nuclei | xargs cat`}, false},
+		{"shell-pipe-mention-benign", "Bash", map[string]string{"command": `echo "nuclei report" | sh`}, false},
 		{"bash-c-benign", "Bash", map[string]string{"command": `bash -c "echo ok"`}, false},
 		{"grep-arg", "Bash", map[string]string{"command": "grep nuclei notes.txt"}, false},
+		{"python-exec-still-blocked", "Bash", map[string]string{"command": `python3 -c "import os; os.system('nuclei -u https://x')"`}, true},
+		{"awk-system-still-blocked", "Bash", map[string]string{"command": `awk 'BEGIN{system("subfinder -d x")}'`}, true},
 	}
 	for _, tc := range scannerTable {
 		raw, _ := json.Marshal(tc.in)

@@ -312,7 +312,7 @@ func (s *Server) verifierRuntime(taskID int64) (string, string, *guard.Guard, er
 	if err != nil || data == nil {
 		return "", "", nil, errors.New("verification policy/scope unavailable")
 	}
-	proxyURL, caPath, ok := s.taskEgressProxyURL(taskID)
+	proxyURL, caPath, ok := s.taskEgressProxyBaseURL(taskID)
 	if !ok {
 		return "", "", nil, errors.New("pinned egress proxy unavailable for verification")
 	}

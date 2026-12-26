@@ -7,7 +7,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -60,10 +59,19 @@ type ProxyExchange struct {
 
 // ProxyConfig configures NewProxy.
 type ProxyConfig struct {
-	CAFile            string
-	Authorizer        ProxyAuthorizer
-	OnExchange        func(ProxyExchange)
+	CAFile     string
+	Authorizer ProxyAuthorizer
+	OnExchange func(ProxyExchange)
+	// UnixSocket optionally exposes the same authenticated proxy on a local
+	// Unix domain socket (0600). The sandbox sidecar uses it so it never needs
+	// raw network access to the ARTEX container.
+	UnixSocket        string
 	UpstreamTLSConfig *tls.Config // optional test hook; verified against system roots by default
+}
+
+type proxyTokenGrant struct {
+	taskID  int64
+	expires time.Time // zero means no expiry (legacy per-task token)
 }
 
 // Proxy is a dedicated HTTP(S) MITM proxy for guarded task egress. It
@@ -73,6 +81,8 @@ type ProxyConfig struct {
 // cannot mistake a policy block for a transient proxy failure.
 type Proxy struct {
 	ln         net.Listener
+	unixLn     net.Listener
+	unixPath   string
 	srv        *http.Server
 	authorizer ProxyAuthorizer
 	onExchange func(ProxyExchange)
@@ -85,9 +95,9 @@ type Proxy struct {
 	leafs  map[string]*proxyLeaf
 	now    func() time.Time
 
-	tokMu      sync.Mutex
-	tokenTasks map[string]int64
-	taskTokens map[int64]string
+	tokMu       sync.Mutex
+	tokenGrants map[string]proxyTokenGrant
+	taskTokens  map[int64]string
 
 	closeOnce sync.Once
 	closed    chan struct{}
@@ -144,19 +154,48 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 		return nil, err
 	}
 	p := &Proxy{
-		ln:         ln,
-		authorizer: cfg.Authorizer,
-		onExchange: cfg.OnExchange,
-		caFile:     cfg.CAFile,
-		caCert:     caCert,
-		caKey:      caKey,
-		upstream:   cfg.UpstreamTLSConfig,
-		leafs:      map[string]*proxyLeaf{},
-		tokenTasks: map[string]int64{},
-		taskTokens: map[int64]string{},
-		closed:     make(chan struct{}),
-		conns:      map[net.Conn]struct{}{},
-		now:        time.Now,
+		ln:          ln,
+		authorizer:  cfg.Authorizer,
+		onExchange:  cfg.OnExchange,
+		caFile:      cfg.CAFile,
+		caCert:      caCert,
+		caKey:       caKey,
+		upstream:    cfg.UpstreamTLSConfig,
+		leafs:       map[string]*proxyLeaf{},
+		tokenGrants: map[string]proxyTokenGrant{},
+		taskTokens:  map[int64]string{},
+		closed:      make(chan struct{}),
+		conns:       map[net.Conn]struct{}{},
+		now:         time.Now,
+	}
+	if raw := strings.TrimSpace(cfg.UnixSocket); raw != "" {
+		if err := os.MkdirAll(filepath.Dir(raw), 0o700); err != nil {
+			_ = ln.Close()
+			return nil, err
+		}
+		if info, statErr := os.Lstat(raw); statErr == nil {
+			if info.Mode()&os.ModeSocket == 0 {
+				_ = ln.Close()
+				return nil, fmt.Errorf("egress proxy: Unix socket path %s exists and is not a socket", raw)
+			}
+			_ = os.Remove(raw)
+		} else if !os.IsNotExist(statErr) {
+			_ = ln.Close()
+			return nil, statErr
+		}
+		uln, uerr := net.Listen("unix", raw)
+		if uerr != nil {
+			_ = ln.Close()
+			return nil, uerr
+		}
+		if cerr := os.Chmod(raw, 0o600); cerr != nil {
+			_ = uln.Close()
+			_ = os.Remove(raw)
+			_ = ln.Close()
+			return nil, cerr
+		}
+		p.unixLn = uln
+		p.unixPath = raw
 	}
 	p.srv = &http.Server{
 		Handler:           http.HandlerFunc(p.serveHTTP),
@@ -166,11 +205,18 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 	}
-	go func() {
-		if err := p.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
-			log.Printf("[egress-proxy] serve: %v", err)
-		}
-	}()
+	listeners := []net.Listener{ln}
+	if p.unixLn != nil {
+		listeners = append(listeners, p.unixLn)
+	}
+	for _, l := range listeners {
+		l := l
+		go func() {
+			if err := p.srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, net.ErrClosed) {
+				log.Printf("[egress-proxy] serve: %v", err)
+			}
+		}()
+	}
 	return p, nil
 }
 
@@ -180,8 +226,17 @@ func (p *Proxy) Addr() string { return p.ln.Addr().String() }
 // CAFile returns the PEM CA path clients must trust.
 func (p *Proxy) CAFile() string { return p.caFile }
 
+func (p *Proxy) nowTime() time.Time {
+	if p.now != nil {
+		return p.now()
+	}
+	return time.Now()
+}
+
 // TaskProxyURL returns an authenticated proxy URL bound to taskID (stable per
-// task for the proxy lifetime). Credentials are for the local proxy only.
+// task for the proxy lifetime). Legacy helper for compatibility/tests; the
+// sandboxed bounty runtime uses short-lived per-run tokens issued by
+// IssueToken and revoked at run end.
 func (p *Proxy) TaskProxyURL(taskID int64) (string, error) {
 	if taskID <= 0 {
 		return "", errors.New("egress proxy: invalid task id")
@@ -196,19 +251,63 @@ func (p *Proxy) TaskProxyURL(taskID int64) (string, error) {
 		}
 		token = hex.EncodeToString(buf)
 		p.taskTokens[taskID] = token
-		p.tokenTasks[token] = taskID
+		p.tokenGrants[token] = proxyTokenGrant{taskID: taskID}
 	}
 	u := &url.URL{Scheme: "http", User: url.UserPassword("task", token), Host: p.Addr()}
 	return u.String(), nil
 }
 
-// ForgetTask evicts a task token (best-effort cleanup when a task is removed).
+// IssueToken creates a short-lived proxy credential bound to taskID. The token
+// is delivered only over the 0600 sandbox broker socket/grant file and revoked
+// when the run ends; it never enters worker env/transcripts.
+func (p *Proxy) IssueToken(taskID int64, ttl time.Duration) (string, error) {
+	if taskID <= 0 {
+		return "", errors.New("egress proxy: invalid task id")
+	}
+	if ttl <= 0 {
+		return "", errors.New("egress proxy: token ttl must be positive")
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	token := hex.EncodeToString(buf)
+	p.tokMu.Lock()
+	p.tokenGrants[token] = proxyTokenGrant{taskID: taskID, expires: p.nowTime().Add(ttl)}
+	p.tokMu.Unlock()
+	return token, nil
+}
+
+// RevokeToken invalidates one credential immediately.
+func (p *Proxy) RevokeToken(token string) {
+	if token == "" {
+		return
+	}
+	p.tokMu.Lock()
+	delete(p.tokenGrants, token)
+	if len(p.taskTokens) > 0 {
+		for taskID, tok := range p.taskTokens {
+			if tok == token {
+				delete(p.taskTokens, taskID)
+			}
+		}
+	}
+	p.tokMu.Unlock()
+}
+
+// ForgetTask evicts a task token and every short-lived grant for that task
+// (best-effort cleanup when a task is removed / kill switch).
 func (p *Proxy) ForgetTask(taskID int64) {
 	p.tokMu.Lock()
 	defer p.tokMu.Unlock()
 	if token := p.taskTokens[taskID]; token != "" {
 		delete(p.taskTokens, taskID)
-		delete(p.tokenTasks, token)
+		delete(p.tokenGrants, token)
+	}
+	for token, grant := range p.tokenGrants {
+		if grant.taskID == taskID {
+			delete(p.tokenGrants, token)
+		}
 	}
 }
 
@@ -220,6 +319,9 @@ func (p *Proxy) Close() {
 		p.wgMu.Unlock()
 		close(p.closed)
 		_ = p.srv.Close()
+		if p.unixPath != "" {
+			_ = os.Remove(p.unixPath)
+		}
 		p.connMu.Lock()
 		for c := range p.conns {
 			_ = c.Close()
@@ -267,22 +369,20 @@ func (p *Proxy) authenticate(r *http.Request) (int64, bool) {
 	if !ok || user != "task" || pass == "" {
 		return 0, false
 	}
+	now := p.nowTime()
 	p.tokMu.Lock()
-	taskID, ok := p.tokenTasks[pass]
+	grant, ok := p.tokenGrants[pass]
+	if ok && !grant.expires.IsZero() && !now.Before(grant.expires) {
+		delete(p.tokenGrants, pass)
+		ok = false
+	}
 	p.tokMu.Unlock()
-	if !ok || taskID <= 0 {
+	if !ok || grant.taskID <= 0 {
 		return 0, false
 	}
-	// Constant-time comparison with the mapped token (defensive; map lookup uses
-	// high-entropy random tokens).
-	var stored string
-	p.tokMu.Lock()
-	stored = p.taskTokens[taskID]
-	p.tokMu.Unlock()
-	if subtle.ConstantTimeCompare([]byte(stored), []byte(pass)) != 1 {
-		return 0, false
-	}
-	return taskID, true
+	// The map key is the full high-entropy token, so lookup requires an exact
+	// match; no secret is compared via a timing-sensitive branch on a prefix.
+	return grant.taskID, true
 }
 
 func (p *Proxy) serveHTTP(w http.ResponseWriter, r *http.Request) {

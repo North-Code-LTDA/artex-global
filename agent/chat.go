@@ -170,16 +170,17 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	// Per-session working directory: <workDir>/sessions/<sessionID>/
 	// Isolates file writes across conversations, mirroring how workers use i<intentID>/.
 	sessionWorkDir := filepath.Join(c.workDir, "sessions", sessionID)
-	_ = os.MkdirAll(sessionWorkDir, 0o755)
+	_ = os.MkdirAll(sessionWorkDir, 0o700)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, sessionWorkDir)
 
 	// Pure assistant: DefaultTools as the base; AugmentTools layers in the key's
 	// visible skills/MCP and lets the DB tools table filter/override. DefaultTools
 	// have no tools-table rows, so they always pass through.
-	base := actool.DefaultTools()
 	ri := RunInfoFrom(ctx)
 	ri.SessionID = sessionID
 	ctx = WithRunInfo(ctx, ri)
+	sandboxed := RequiresSandbox(ri.EngagementMode)
+	base := prepareBaseToolsForMode(ri.EngagementMode, actool.DefaultTools())
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()
 	if len(c.allowedTools) > 0 {
@@ -194,7 +195,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	}
 
 	strictTools := len(c.allowedTools) > 0
-	enableWebFetch := !strictTools || c.allowedTools["WebFetch"]
+	enableWebFetch := !sandboxed && (!strictTools || c.allowedTools["WebFetch"])
 	enableWebSearch := ws.Enabled && (!strictTools || c.allowedTools["web_search"] || c.allowedTools["websearch"])
 	var todos *actool.TodoStore
 	if !strictTools {
@@ -222,13 +223,13 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 		DeepSeekSearchAPIKey:   ws.DeepSeekAPIKey,
 		DeepSeekSearchModel:    ws.DeepSeekModel,
 		WebSearchProxy:         ws.Proxy,
-		BashEnv:                proxyEnv(c.proxyAddr, c.proxyCACert), // Bash 子命令默认走代理+信任 CA
+		BashEnv:                plannerBashEnv(sandboxed, c.proxyAddr, c.proxyCACert),
 		WorkingDir:             sessionWorkDir,
 		MaxTurns:               maxTurns,
 		MaxDuration:            maxDuration,
 		Compaction:             compactionConfig(c.window),
 		Todos:                  todos,
-		DisableBackgroundTasks: strictTools,
+		DisableBackgroundTasks: strictTools || sandboxed,
 		// large tool output spills to cmd-output/ under the session dir.
 		// 截断上限用 SDK 默认(tool.Capture 的 30000 字符)。
 		ToolOutputDir: filepath.Join(sessionWorkDir, "cmd-output"),

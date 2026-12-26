@@ -153,10 +153,14 @@ func (sc *shellScanner) scanSubstitutions(cmd string, depth int) (string, bool) 
 			if res, bad := sc.scan(inner, depth+1); bad {
 				return res, true
 			}
-			// Command substitution can synthesize a command name or argument
-			// (e.g. $(echo subfinder)); fail closed if a banned name appears inside.
-			if name := bannedMentioned(stripShellQuotes(inner), sc.banned); name != "" {
-				return name, true
+			// Command substitution in command position can synthesize a command
+			// name (e.g. $(echo subfinder)). Inside arguments, a banned word is
+			// just data (e.g. echo "$(grep nuclei notes.txt)") and must not be a
+			// false positive.
+			if substAtCommandPosition(cmd, i) {
+				if name := bannedMentioned(stripShellQuotes(inner), sc.banned); name != "" {
+					return name, true
+				}
 			}
 			i = end
 			continue
@@ -174,14 +178,34 @@ func (sc *shellScanner) scanSubstitutions(cmd string, depth int) (string, bool) 
 				if res, bad := sc.scan(inner, depth+1); bad {
 					return res, true
 				}
-				if name := bannedMentioned(stripShellQuotes(inner), sc.banned); name != "" {
-					return name, true
+				if substAtCommandPosition(cmd, i) {
+					if name := bannedMentioned(stripShellQuotes(inner), sc.banned); name != "" {
+						return name, true
+					}
 				}
 			}
 			i = j
 		}
 	}
 	return "", false
+}
+
+// substAtCommandPosition reports whether the substitution/backtick starting at
+// index i is in shell command position (preceded only by a command separator or
+// the start). It prevents false positives for benign quoting like
+// echo "$(grep nuclei file)" while keeping $(echo subfinder) blocked.
+func substAtCommandPosition(cmd string, i int) bool {
+	for j := i - 1; j >= 0; j-- {
+		switch cmd[j] {
+		case ' ', '\t', '\r':
+			continue
+		case ';', '|', '&', '\n', '(', '{':
+			return true
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 type shellToken struct {
@@ -305,6 +329,23 @@ func bannedMentioned(text string, banned map[string]bool) string {
 		}
 	}
 	return ""
+}
+
+// hasExecConstruct reports whether inline interpreter/awk code contains a
+// process-spawning or shell-pipe construct. Used with banned tool mentions to
+// avoid blocking benign output that merely quotes a tool name.
+func hasExecConstruct(s string) bool {
+	low := strings.ToLower(s)
+	for _, k := range []string{
+		"os.system", "subprocess", "popen", "system(", "exec(", "execve", "spawn",
+		"child_process", "shell_exec", "passthru", "proc_open", "`", "getline",
+		"|\"", "| '", "|'", "posix_spawn", "fork(", "eval(",
+	} {
+		if strings.Contains(low, k) {
+			return true
+		}
+	}
+	return false
 }
 
 func (sc *shellScanner) scan(cmd string, depth int) (string, bool) {
@@ -555,11 +596,6 @@ func (sc *shellScanner) processSegment(words []string, depth int) (string, bool)
 			}
 			return sc.processSegment(rest[j:], depth)
 		case "xargs":
-			// xargs can execute stdin-sourced commands; if any banned tool is
-			// mentioned anywhere in the command line (or upstream pipe), fail closed.
-			if name := bannedMentioned(sc.mentionCmd, sc.banned); name != "" {
-				return name, true
-			}
 			j := skipOptions(rest, 0, map[string]bool{
 				"-I": true, "-i": true, "-L": true, "-l": true, "-n": true, "-P": true,
 				"-s": true, "-d": true, "-E": true, "-e": true, "-a": true,
@@ -567,6 +603,12 @@ func (sc *shellScanner) processSegment(words []string, depth int) (string, bool)
 				"--max-chars": true, "--delimiter": true, "--eof": true, "--arg-file": true,
 			})
 			if j >= len(rest) {
+				// No explicit command: the command comes from stdin. Only in this
+				// ambiguous case fall back to fail-closed mention detection on the
+				// upstream command line.
+				if name := bannedMentioned(sc.mentionCmd, sc.banned); name != "" {
+					return name, true
+				}
 				return "", false
 			}
 			return sc.processSegment(rest[j:], depth)
@@ -590,11 +632,13 @@ func (sc *shellScanner) processSegment(words []string, depth int) (string, bool)
 			}
 			return sc.processSegment(rest[j:], depth)
 		case "awk", "gawk", "mawk", "nawk", "lua", "luajit", "tclsh", "expect", "rscript", "osascript", "pwsh", "powershell", "deno", "bun":
-			if name := bannedMentioned(sc.mentionCmd, sc.banned); name != "" {
-				return name, true
-			}
-			if name := bannedMentioned(strings.Join(rest, " "), sc.banned); name != "" {
-				return name, true
+			// Only block when the inline program can execute a shell command and
+			// references a raw tool; printing/mentioning the word in data is fine.
+			joined := strings.Join(rest, " ")
+			if hasExecConstruct(joined) {
+				if name := bannedMentioned(sc.fullCmd, sc.banned); name != "" {
+					return name, true
+				}
 			}
 			return "", false
 		case "eval":
@@ -611,15 +655,21 @@ func (sc *shellScanner) processSegment(words []string, depth int) (string, bool)
 					return "", false
 				}
 			}
-			// Shell reading a script/pipe from stdin: fail closed when a banned
-			// binary is mentioned anywhere in the command line (e.g. echo tool | sh).
-			if name := bannedMentioned(sc.mentionCmd, sc.banned); name != "" {
-				return name, true
-			}
+			// Shell reading a script/pipe from stdin: the stdin text is data, not
+			// a command line we can inspect, so don't block benign mentions in
+			// piped content. Direct raw paths are still blocked globally above,
+			// raw binaries are absent from the sandbox tmpfs, and egress is
+			// pinned-proxy only.
 			return "", false
 		case "python", "python3", "perl", "ruby", "node", "nodejs", "php", "php8.2", "php8.3":
-			if name := bannedMentioned(strings.Join(rest, " "), sc.banned); name != "" {
-				return name, true
+			// Inline code that can spawn a process plus a banned tool mention is
+			// blocked; benign strings/prints citing tool names are not. (Explicit
+			// /opt/artex-tools/bin paths are already blocked globally above.)
+			joined := strings.Join(rest, " ")
+			if hasExecConstruct(joined) {
+				if name := bannedMentioned(sc.fullCmd, sc.banned); name != "" {
+					return name, true
+				}
 			}
 			return "", false
 		case "find":

@@ -194,13 +194,14 @@ func (s *Server) toolchainAuthorize(w http.ResponseWriter, r *http.Request) {
 			deny(err.Error())
 			return
 		}
-		proxyURL, _, ok := s.taskEgressProxyURL(req.TaskID)
-		if !ok || proxyURL == "" {
+		if _, _, ok := s.taskEgressProxyBaseURL(req.TaskID); !ok {
 			deny("pinned egress proxy unavailable (fail-closed)")
 			return
 		}
+		// P1.3: never return a proxy credential to the wrapper/agent. The
+		// sandbox sidecar injects the local loopback proxy env and attaches the
+		// per-run broker credential inside the runner.
 		resp["proxy_required"] = true
-		resp["proxy_url"] = proxyURL
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -214,7 +215,7 @@ func passiveTargetHost(target string) (string, error) {
 		}
 		return u.Hostname(), nil
 	}
-	if strings.ContainsAny(target, "/ \t\r\n") {
+	if strings.ContainsAny(target, "/ \t\r\n") || strings.HasPrefix(target, "-") {
 		return "", errors.New("invalid passive target")
 	}
 	return strings.TrimSuffix(target, "."), nil

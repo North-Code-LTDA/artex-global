@@ -86,16 +86,12 @@ func (s *Server) authorizeEgressProxy(ctx context.Context, taskID int64, target 
 	return egress.ProxyDecision{Allowed: true, PinnedIP: ips[0], Release: dec.Release}, nil
 }
 
-// taskEgressProxyURL returns the per-task authenticated proxy URL and CA path
-// for a guarded bounty task. It returns ok=false when no proxy is available.
-func (s *Server) taskEgressProxyURL(taskID int64) (string, string, bool) {
+// taskEgressProxyBaseURL returns the non-secret local proxy base URL and CA
+// path for a guarded bounty task. Credentials are issued per run/request by the
+// broker (IssueToken) and never embedded in prompts, env or transcripts.
+func (s *Server) taskEgressProxyBaseURL(taskID int64) (string, string, bool) {
 	if s == nil || s.egressProxy == nil || taskID <= 0 {
 		return "", "", false
 	}
-	u, err := s.egressProxy.TaskProxyURL(taskID)
-	if err != nil {
-		log.Printf("[egress-proxy] task %d proxy URL: %v", taskID, err)
-		return "", "", false
-	}
-	return u, s.egressProxy.CAFile(), true
+	return "http://" + s.egressProxy.Addr(), s.egressProxy.CAFile(), true
 }

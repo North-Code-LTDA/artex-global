@@ -97,9 +97,13 @@ func TestServerEgressProxyPinnedRedirectsAndKillSwitch(t *testing.T) {
 		"evil.example":             {net.ParseIP("192.0.2.20")},
 	}
 	tid, _ := strconv.ParseInt(task.ID, 10, 64)
-	proxyURL, caFile, ok := s.taskEgressProxyURL(tid)
+	_, caFile, ok := s.taskEgressProxyBaseURL(tid)
 	if !ok {
-		t.Fatal("task egress proxy URL unavailable")
+		t.Fatal("task egress proxy unavailable")
+	}
+	proxyURL, err := s.egressProxy.TaskProxyURL(tid)
+	if err != nil {
+		t.Fatal(err)
 	}
 	pu, err := url.Parse(proxyURL)
 	if err != nil {
@@ -261,9 +265,13 @@ func TestServerEgressProxyRateNotDoubleCounted(t *testing.T) {
 		}
 	}
 
-	proxyURL, caFile, ok := s.taskEgressProxyURL(tid)
+	_, caFile, ok := s.taskEgressProxyBaseURL(tid)
 	if !ok {
 		t.Fatal("task egress proxy unavailable")
+	}
+	proxyURL, err := s.egressProxy.TaskProxyURL(tid)
+	if err != nil {
+		t.Fatal(err)
 	}
 	pu, _ := url.Parse(proxyURL)
 	caPEM, err := os.ReadFile(caFile)

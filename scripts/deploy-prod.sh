@@ -54,6 +54,26 @@ build_image() {
   info "imagem local pronta: ${IMAGE_REPO}:${tag}"
 }
 
+prepare_runtime_dirs() {
+  mkdir -p "$PROD_DIR/run/sandbox" "$PROD_DIR/data/tasks" "$PROD_DIR/data/sessions"
+  chmod 700 "$PROD_DIR/run/sandbox"
+  mkdir -p "$PROD_DIR/run/sandbox/grants"
+  chmod 700 "$PROD_DIR/run/sandbox/grants"
+}
+
+sync_compose() {
+  local src="$REPO_DIR/docker-compose.yml"
+  [ -f "$src" ] || return 0
+  local tmp="$PROD_DIR/docker-compose.yml.new"
+  cp "$src" "$tmp"
+  chmod 644 "$tmp"
+  if [ -f "$ENV_FILE" ]; then
+    docker compose --env-file "$ENV_FILE" -f "$tmp" -f "$OVERRIDE_FILE" config -q \
+      || { rm -f "$tmp"; die "docker-compose.yml novo inválido (config falhou)"; }
+  fi
+  mv "$tmp" "$COMPOSE_FILE"
+}
+
 ensure_override() {
   local tag="$1"
   if [ ! -f "$OVERRIDE_FILE" ]; then
@@ -134,7 +154,27 @@ smoke() {
   done
   if [ $tries -eq 0 ]; then die "smoke: /api/health não respondeu"; fi
   docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" ps 2>/dev/null || docker compose -f "$COMPOSE_FILE" ps
-  docker logs --since 5m artex-artex-1 2>&1 | grep -Ei 'panic|fatal|migration failed' && die "smoke: erro nos logs recentes" || true
+  docker logs --since 5m artex-artex-1 2>&1 | grep -Ei 'panic|fatal|migration failed' && die "smoke: erro nos logs recentes do artex" || true
+  if docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" config --services 2>/dev/null | grep -qx sandbox; then
+    local tr=20
+    while [ $tr -gt 0 ]; do
+      if [ "$(docker inspect -f '{{.State.Running}}' artex-sandbox-1 2>/dev/null || true)" = "true" ] \
+         && [ -S "$PROD_DIR/run/sandbox/runner.sock" ]; then
+        break
+      fi
+      tr=$((tr-1)); sleep 1
+    done
+    if [ $tr -eq 0 ]; then die "smoke: sandbox sidecar não ficou pronto (container/socket)"; fi
+    local sock_mode
+    sock_mode="$(stat -c '%a' "$PROD_DIR/run/sandbox/runner.sock" 2>/dev/null || true)"
+    [ "$sock_mode" = "600" ] || die "smoke: runner.sock com permissão inesperada ($sock_mode, esperado 600)"
+    if [ -S "$PROD_DIR/run/sandbox/egress-proxy.sock" ]; then
+      local egress_mode
+      egress_mode="$(stat -c '%a' "$PROD_DIR/run/sandbox/egress-proxy.sock" 2>/dev/null || true)"
+      [ "$egress_mode" = "600" ] || die "smoke: egress-proxy.sock com permissão inesperada ($egress_mode, esperado 600)"
+    fi
+    docker logs --since 5m artex-sandbox-1 2>&1 | grep -Ei 'panic|fatal|init failed|isolation setup failed' && die "smoke: erro nos logs recentes do sandbox" || true
+  fi
 }
 
 deploy_tag() {
@@ -149,10 +189,18 @@ deploy_tag() {
   local bk
   bk="$(backup_prod "$old_image")"
   ensure_override "$tag"
+  sync_compose
+  prepare_runtime_dirs
   set_env_tag "$tag"
   ensure_selfupdate_disabled
-  info "subindo artex com ${IMAGE_REPO}:${tag} (backup: $bk)"
-  docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" up -d --no-deps artex
+  info "subindo artex (+ sandbox sidecar) com ${IMAGE_REPO}:${tag} (backup: $bk)"
+  # Keep postgres untouched (already healthy); start/recreate only artex and
+  # the sandbox sidecar when present in the compose file.
+  local services=(artex)
+  if docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" config --services 2>/dev/null | grep -qx sandbox; then
+    services+=(sandbox)
+  fi
+  docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" up -d --remove-orphans --no-deps "${services[@]}"
   smoke "$tag"
   info "deploy concluído: tag=${tag} backup=${bk}"
 }
@@ -165,9 +213,13 @@ rollback() {
   [ -n "$old_image" ] || die "previous-image.txt vazio"
   local old_tag="${old_image##*:}"
   info "rollback para ${old_image}"
+  # Restore the compose files captured in the backup (removes the sandbox
+  # service when rolling back to a pre-P4.1 release) before bringing artex up.
+  if [ -f "$bk/docker-compose.yml" ]; then cp -a "$bk/docker-compose.yml" "$COMPOSE_FILE"; fi
+  if [ -f "$bk/docker-compose.override.yml" ]; then cp -a "$bk/docker-compose.override.yml" "$OVERRIDE_FILE"; fi
   set_env_tag "$old_tag"
   ensure_selfupdate_disabled
-  docker compose -f "$COMPOSE_FILE" ${OVERRIDE_FILE:+-f "$OVERRIDE_FILE"} up -d --no-deps artex
+  docker compose -f "$COMPOSE_FILE" ${OVERRIDE_FILE:+-f "$OVERRIDE_FILE"} up -d --remove-orphans --no-deps artex
   smoke "$old_tag"
   info "rollback concluído para ${old_tag}"
 }

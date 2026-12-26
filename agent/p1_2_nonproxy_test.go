@@ -40,10 +40,13 @@ func TestBountyNonProxyToolsDisabledByDefault(t *testing.T) {
 	if len(filterModeDisallowedTools(db.EngagementModePentest, tools)) != len(tools) {
 		t.Fatal("pentest mode must not filter non-proxy tools")
 	}
-	// Diagnostic opt-in restores them.
+	// P4.1/P1.3 hard gate: the legacy diagnostic setting cannot re-enable
+	// non-proxied network surfaces in bounty.
 	BountyAllowNonProxyTools = func() bool { return true }
-	if len(filterModeDisallowedTools(db.EngagementModeBounty, tools)) != len(tools) {
-		t.Fatal("explicit opt-in should keep non-proxy tools")
+	for _, tool := range filterModeDisallowedTools(db.EngagementModeBounty, tools) {
+		if isNonProxyNetworkTool(tool.Name()) {
+			t.Fatalf("bounty hard gate exposed non-proxy tool %s", tool.Name())
+		}
 	}
 
 	// AugmentTools must also strip MCP names from deferred/global listings.

@@ -130,18 +130,71 @@ const toolTokenTTL = 2 * time.Hour
 // to agents/wrappers. Leaking a per-run token cannot authorize another task or
 // intent, and it expires.
 func (s *Server) toolTokenFor(taskID, intentID int64) (string, error) {
+	return s.toolTokenForTTL(taskID, intentID, toolTokenTTL)
+}
+
+// toolTokenForTTL derives a wrapper token with an explicit lifetime (per-run
+// grants use a short TTL and are revoked on run completion).
+func (s *Server) toolTokenForTTL(taskID, intentID int64, ttl time.Duration) (string, error) {
 	if taskID <= 0 {
 		return "", fmt.Errorf("task_id is required for tool token")
+	}
+	if ttl <= 0 || ttl > toolTokenTTL {
+		ttl = toolTokenTTL
 	}
 	secret, err := s.toolAPIToken()
 	if err != nil {
 		return "", err
 	}
-	exp := time.Now().Add(toolTokenTTL).Unix()
+	exp := time.Now().Add(ttl).Unix()
 	payload := fmt.Sprintf("v1.%d.%d.%d", taskID, intentID, exp)
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte("artex-tool-wrapper|" + payload))
 	return payload + "." + hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+// revokeToolToken records a token revocation until its natural expiry so the
+// stateless HMAC verifier rejects it immediately.
+func (s *Server) revokeToolToken(token string, until time.Time) {
+	if s == nil || strings.TrimSpace(token) == "" {
+		return
+	}
+	now := time.Now()
+	s.toolRevokedMu.Lock()
+	if s.revokedToolTokens == nil {
+		s.revokedToolTokens = map[string]int64{}
+	}
+	for t, exp := range s.revokedToolTokens {
+		if exp <= now.Unix() {
+			delete(s.revokedToolTokens, t)
+		}
+	}
+	exp := until.Unix()
+	if exp <= now.Unix() {
+		exp = now.Add(5 * time.Minute).Unix()
+	}
+	s.revokedToolTokens[token] = exp
+	s.toolRevokedMu.Unlock()
+}
+
+func (s *Server) isToolTokenRevoked(token string, now int64) bool {
+	if s == nil || token == "" {
+		return false
+	}
+	s.toolRevokedMu.Lock()
+	defer s.toolRevokedMu.Unlock()
+	if s.revokedToolTokens == nil {
+		return false
+	}
+	exp, ok := s.revokedToolTokens[token]
+	if !ok {
+		return false
+	}
+	if exp <= now {
+		delete(s.revokedToolTokens, token)
+		return false
+	}
+	return true
 }
 
 // validateToolToken verifies a per-run wrapper token against the task/intent
@@ -165,6 +218,9 @@ func (s *Server) validateToolToken(token string, taskID, intentID int64) bool {
 	}
 	now := time.Now().Unix()
 	if exp < now || exp > now+int64((toolTokenTTL+5*time.Minute)/time.Second) {
+		return false
+	}
+	if s.isToolTokenRevoked(token, now) {
 		return false
 	}
 	secret, err := s.toolAPIToken()

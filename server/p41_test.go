@@ -1,0 +1,407 @@
+package server
+
+import (
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/sandbox"
+	actool "github.com/Autumn-27/norma/tool"
+)
+
+type p41RunnerCapture struct {
+	req        sandbox.ExecRequest
+	rawBody    string
+	grant      sandbox.Grant
+	grantMode  os.FileMode
+	grantFound bool
+	proxyCode  int
+}
+
+func startFakeSandboxRunner(t *testing.T, socket, grantsDir string, s *Server, host string) <-chan p41RunnerCapture {
+	t.Helper()
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(socket, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	capt := make(chan p41RunnerCapture, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/exec", func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var cap p41RunnerCapture
+		cap.rawBody = string(raw)
+		_ = json.Unmarshal(raw, &cap.req)
+		grantPath := filepath.Join(grantsDir, cap.req.RunID+".json")
+		if info, err := os.Lstat(grantPath); err == nil {
+			cap.grantFound = true
+			cap.grantMode = info.Mode().Perm()
+			if b, rerr := os.ReadFile(grantPath); rerr == nil {
+				_ = json.Unmarshal(b, &cap.grant)
+			}
+		}
+		// While the run is active, the broker token must authenticate against the
+		// real egress proxy (403 policy exclusion, not 407 auth failure).
+		if cap.grant.ProxyToken != "" && s != nil && s.egressProxy != nil {
+			target := "http://excluded." + host + "/"
+			u, _ := url.Parse("http://" + s.egressProxy.Addr())
+			u.User = url.UserPassword("task", cap.grant.ProxyToken)
+			cl := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u)}}
+			if resp, err := cl.Get(target); err == nil {
+				cap.proxyCode = resp.StatusCode
+				resp.Body.Close()
+			}
+		}
+		res := sandbox.ExecResult{Output: "runner-ok", ExitCode: 0}
+		body, _ := json.Marshal(res)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(200)
+		_, _ = w.Write(body)
+		capt <- cap
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return capt
+}
+
+func proxyAuthStatus(t *testing.T, s *Server, token, host string) int {
+	t.Helper()
+	u, _ := url.Parse("http://" + s.egressProxy.Addr())
+	u.User = url.UserPassword("task", token)
+	cl := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{Proxy: http.ProxyURL(u)}}
+	resp, err := cl.Get("http://excluded." + host + "/")
+	if err != nil {
+		return 0
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestP41SandboxBrokerGrantsRevocationAndFailClosed(t *testing.T) {
+	f := newP4Fixture(t)
+	if err := f.pg.SetBool(settingBountyToolchainEnabled, true); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	grantsDir := filepath.Join(dir, "grants")
+	if err := os.MkdirAll(grantsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "runner.sock")
+	f.s.sandboxDir = dir
+	f.s.sandboxGrantsDir = grantsDir
+	f.s.sandboxSocket = socket
+	f.s.sandboxClient = sandbox.NewClient(socket)
+	captCh := startFakeSandboxRunner(t, socket, grantsDir, f.s, f.host)
+
+	ctx := agent.WithRunInfo(f.ctx, agent.RunInfo{TaskID: f.taskID, IntentID: 0, EngagementMode: db.EngagementModeBounty})
+	res, err := f.s.sandboxExecHook(ctx, agent.SandboxExecRequest{
+		Tool: "Bash", Command: "echo hi", WorkingDir: "/app/data/tasks/1/i0", Timeout: 10 * time.Second,
+		Env: []string{
+			"ARTEX_ENGAGEMENT_MODE=bounty",
+			"ARTEX_TOOL_TIMEOUT=10",
+			"ARTEX_TOOL_TOKEN=must-not-cross",
+			"HTTP_PROXY=http://evil:1",
+			"SSL_CERT_FILE=/etc/evil",
+			"TOOL_OK=1",
+		},
+	})
+	if err != nil {
+		t.Fatalf("sandboxExecHook: %v", err)
+	}
+	if res.Output != "runner-ok" || res.ExitCode != 0 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	cap := <-captCh
+	if !cap.grantFound || cap.grantMode != 0o600 {
+		t.Fatalf("grant missing or wrong mode: found=%v mode=%o", cap.grantFound, cap.grantMode)
+	}
+	if cap.grant.TaskID != f.taskID || cap.grant.ProxyToken == "" || cap.grant.ToolToken == "" || cap.grant.CAPEM == "" {
+		t.Fatalf("grant contents wrong: %+v", cap.grant)
+	}
+	if cap.proxyCode != http.StatusForbidden {
+		t.Fatalf("active grant token should authenticate to proxy (403 policy exclusion), got %d", cap.proxyCode)
+	}
+	// Credentials must not be sent over the runner RPC body or child env.
+	if strings.Contains(cap.rawBody, cap.grant.ProxyToken) || strings.Contains(cap.rawBody, cap.grant.ToolToken) ||
+		strings.Contains(cap.rawBody, "must-not-cross") || strings.Contains(cap.rawBody, "evil") {
+		t.Fatalf("secret leaked into sandbox RPC: %s", cap.rawBody)
+	}
+	envJoined := strings.Join(cap.req.Env, "\n")
+	if !strings.Contains(envJoined, "ARTEX_ENGAGEMENT_MODE=bounty") || !strings.Contains(envJoined, "TOOL_OK=1") {
+		t.Fatalf("safe env not forwarded: %v", cap.req.Env)
+	}
+	if cap.req.Command != "echo hi" || cap.req.WorkingDir != "/app/data/tasks/1/i0" {
+		t.Fatalf("request fields wrong: %+v", cap.req)
+	}
+	// Grant file must be cleaned up after the run.
+	if _, err := os.Stat(filepath.Join(grantsDir, cap.req.RunID+".json")); !os.IsNotExist(err) {
+		t.Fatal("grant file not removed")
+	}
+	// Proxy credential revoked immediately after run: 407.
+	if code := proxyAuthStatus(t, f.s, cap.grant.ProxyToken, f.host); code != http.StatusProxyAuthRequired {
+		t.Fatalf("revoked proxy token status = %d, want 407", code)
+	}
+	// Wrapper token also revoked after run.
+	if f.s.validateToolToken(cap.grant.ToolToken, f.taskID, 0) {
+		t.Fatal("wrapper token still valid after run revocation")
+	}
+
+	// Custom tools (command + script) in bounty are routed through the same
+	// sandbox hook, never executed locally in the ARTEX container.
+	tc := &actool.ToolContext{WorkingDir: "/app/data/tasks/1/i0"}
+	resCmd, err := f.s.runCommandTool(ctx, json.RawMessage(`{"command":"echo custom-{x}","timeout_ms":2000}`), map[string]any{"x": "ok"}, tc)
+	if err != nil || resCmd.IsError || !strings.Contains(resCmd.Flatten(), "runner-ok") {
+		t.Fatalf("sandboxed custom command failed: res=%+v err=%v", resCmd, err)
+	}
+	capCmd := <-captCh
+	if !strings.Contains(capCmd.req.Command, "custom-'ok'") {
+		t.Fatalf("custom command not routed to sandbox runner: %+v", capCmd.req)
+	}
+	scriptDir := t.TempDir()
+	scriptTC := &actool.ToolContext{WorkingDir: scriptDir}
+	resScript, err := f.s.runScriptTool(ctx, "probe", json.RawMessage(`{"code":"print('x')","timeout_ms":2000}`), map[string]any{"id": 42}, scriptTC)
+	if err != nil || resScript.IsError || !strings.Contains(resScript.Flatten(), "runner-ok") {
+		t.Fatalf("sandboxed custom script failed: res=%+v err=%v", resScript, err)
+	}
+	capScript := <-captCh
+	if !strings.Contains(capScript.req.Command, "probe-") || !strings.Contains(string(capScript.req.Stdin), `"id":42`) {
+		t.Fatalf("custom script not routed with stdin: %+v stdin=%s", capScript.req, capScript.req.Stdin)
+	}
+
+	// Fail-closed cases: missing socket/client, kill switch, non-bounty ctx.
+	f.s.sandboxClient = sandbox.NewClient("")
+	if _, err := f.s.sandboxExecHook(ctx, agent.SandboxExecRequest{Command: "id", WorkingDir: "/app/data/tasks/1/i0"}); err == nil {
+		t.Fatal("missing sandbox socket must fail closed")
+	}
+	f.s.sandboxClient = sandbox.NewClient(socket)
+	_ = f.pg.SetBool(settingEgressKillSwitch, true)
+	if _, err := f.s.sandboxExecHook(ctx, agent.SandboxExecRequest{Command: "id", WorkingDir: "/app/data/tasks/1/i0"}); err == nil {
+		t.Fatal("kill switch must block sandbox execution")
+	}
+	_ = f.pg.SetBool(settingEgressKillSwitch, false)
+	nonBounty := agent.WithRunInfo(f.ctx, agent.RunInfo{TaskID: f.taskID, EngagementMode: db.EngagementModePentest})
+	if _, err := f.s.sandboxExecHook(nonBounty, agent.SandboxExecRequest{Command: "id", WorkingDir: "/app/data/tasks/1/i0"}); err == nil {
+		t.Fatal("non-bounty context must not use sandbox broker")
+	}
+
+	// Worker toolchain env never contains the wrapper token; toolchain authorize
+	// never returns a proxy credential; non-proxy tools stay hard-blocked.
+	env := f.s.toolchainEnv(f.taskID, 4, db.EngagementModeBounty)
+	for _, kv := range env {
+		if strings.Contains(kv, "ARTEX_TOOL_TOKEN") || strings.Contains(kv, "TOKEN") {
+			t.Fatalf("toolchainEnv leaked token: %v", env)
+		}
+	}
+	if !strings.Contains(strings.Join(env, ";"), "ARTEX_TASK_ID=") {
+		t.Fatalf("toolchainEnv missing task id: %v", env)
+	}
+	_ = f.pg.SetBool(settingBountyNonProxyToolsEnabled, true)
+	for _, tool := range []string{"mcp__browser__navigate", "browser_eval", "playwright_click"} {
+		if ok, reason, _ := f.s.checkEgress(ctx, tool, json.RawMessage(`{}`)); ok || !strings.Contains(reason, "disabled") {
+			t.Fatalf("non-proxy tool %s not hard-blocked: ok=%v reason=%q", tool, ok, reason)
+		}
+	}
+}
+
+func writeFakeTool(t *testing.T, dir, name, body string) {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestP41ToolchainExecServerSideValidationAndScrub(t *testing.T) {
+	f := newP4Fixture(t)
+	if err := f.pg.SetBool(settingBountyToolchainEnabled, true); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.pg.SetSetting(settingBountyPassiveDatasources, "crtsh,wayback")
+	_ = f.pg.SetBool(settingBountyActiveToolsEnabled, true)
+	t.Setenv("ANTHROPIC_API_KEY", "server-secret-key")
+
+	binDir := t.TempDir()
+	wlDir := t.TempDir()
+	tplDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(wlDir, "common.txt"), []byte("admin\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tplDir, "dummy.yaml"), []byte("id: dummy\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeFakeTool(t, binDir, "httpx", `echo "args:$@"; echo "http:$HTTP_PROXY"; echo "secret:${ANTHROPIC_API_KEY:-none}"; echo '{"url":"https://observed.example/x","status_code":200}'`)
+	writeFakeTool(t, binDir, "subfinder", `echo "proxy:${HTTP_PROXY:-none}"; echo '{"host":"sub.example.com"}'`)
+	writeFakeTool(t, binDir, "ffuf", `out=""; prev=""; for a in "$@"; do if [ "$prev" = "-o" ]; then out="$a"; fi; prev="$a"; done; echo "args:$@"; printf '{"results":[{"url":"https://example/admin","status":200}]}' > "$out"`)
+	writeFakeTool(t, binDir, "nuclei", `echo "args:$@"; echo '{"template-id":"tech","info":{"severity":"info"},"matched-at":"https://target/"}'`)
+	writeFakeTool(t, binDir, "dnsx", `read h; echo "host:$h"; echo '{"host":"example.com","a":["203.0.113.10"]}'`)
+	writeFakeTool(t, binDir, "katana", `echo '{"endpoint":"https://target/api","method":"POST"}'`)
+	writeFakeTool(t, binDir, "gau", `echo 'https://target/old'`)
+	writeFakeTool(t, binDir, "waybackurls", `echo 'https://target/wb'`)
+	writeFakeTool(t, binDir, "sqlmap", `echo "Parameter: id (GET)"; echo "Type: boolean-based blind"; echo "the parameter id is vulnerable"`)
+
+	oldBin, oldWL, oldTpl := toolchainBinDir, toolchainWordlistDir, toolchainTemplatesDir
+	toolchainBinDir, toolchainWordlistDir, toolchainTemplatesDir = binDir, wlDir, tplDir
+	t.Cleanup(func() { toolchainBinDir, toolchainWordlistDir, toolchainTemplatesDir = oldBin, oldWL, oldTpl })
+
+	tok, err := f.s.toolTokenFor(f.taskID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(body any, token, toolHeader string) (int, map[string]any) {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, "/api/toolchain/exec", strings.NewReader(string(raw)))
+		req.Header.Set("Content-Type", "application/json")
+		if toolHeader == "" {
+			toolHeader = token
+		}
+		if toolHeader != "none" {
+			req.Header.Set("X-ARTEX-Tool-Token", toolHeader)
+		}
+		rec := httptest.NewRecorder()
+		f.s.toolchainExec(rec, req)
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+
+	// HTTP tool: runs server-side, receives pinned proxy credential in env/args,
+	// and the returned stdout has the token scrubbed.
+	status, out := call(map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://" + f.host + "/login"}, tok, "")
+	if status != 200 || out["ok"] != true {
+		t.Fatalf("httpx exec failed: %d %v", status, out)
+	}
+	stdout, _ := out["stdout"].(string)
+	if !strings.Contains(stdout, "-u https://"+f.host+"/login") || !strings.Contains(stdout, "[REDACTED]") {
+		t.Fatalf("httpx output wrong: %q", stdout)
+	}
+	if strings.Contains(stdout, "server-secret-key") || strings.Contains(stdout, "secret:server") {
+		t.Fatalf("server env secret leaked to tool child: %q", stdout)
+	}
+	if strings.Contains(stdout, "http://task:") && !strings.Contains(stdout, "http://task:[REDACTED]@") {
+		t.Fatalf("proxy token not scrubbed: %q", stdout)
+	}
+
+	// Active tool works when opt-in; ffuf output file is returned as JSON.
+	status, out = call(map[string]any{"task_id": f.taskID, "tool": "ffuf", "target": "https://" + f.host + "/FUZZ", "wordlist": "common.txt"}, tok, "")
+	if status != 200 || out["ok"] != true || !strings.Contains(out["stdout"].(string), `"results"`) {
+		t.Fatalf("ffuf exec failed: %d %v", status, out)
+	}
+	if code, _ := call(map[string]any{"task_id": f.taskID, "tool": "ffuf", "target": "https://" + f.host + "/FUZZ", "wordlist": "../etc/passwd"}, tok, ""); code != http.StatusForbidden {
+		t.Fatalf("ffuf traversal should 403, got %d", code)
+	}
+	if code, _ := call(map[string]any{"task_id": f.taskID, "tool": "ffuf", "target": "https://" + f.host + "/x", "wordlist": "common.txt"}, tok, ""); code != http.StatusForbidden {
+		t.Fatalf("ffuf without FUZZ should 403, got %d", code)
+	}
+
+	// Passive tools run without proxy env, only when allowlisted.
+	status, out = call(map[string]any{"task_id": f.taskID, "tool": "subfinder", "target": f.host, "datasources": []string{"crtsh"}}, tok, "")
+	if status != 200 || !strings.Contains(out["stdout"].(string), "proxy:none") {
+		t.Fatalf("subfinder exec should have no proxy env: %d %v", status, out)
+	}
+	if code, _ := call(map[string]any{"task_id": f.taskID, "tool": "subfinder", "target": f.host, "datasources": []string{"shodan"}}, tok, ""); code != http.StatusForbidden {
+		t.Fatalf("unlisted passive datasource should 403, got %d", code)
+	}
+	status, out = call(map[string]any{"task_id": f.taskID, "tool": "dnsx", "target": f.host, "record": "a"}, tok, "")
+	if status != 200 || !strings.Contains(out["stdout"].(string), "host:"+f.host) {
+		t.Fatalf("dnsx exec failed: %d %v", status, out)
+	}
+	status, out = call(map[string]any{"task_id": f.taskID, "tool": "nuclei", "target": "https://" + f.host + "/"}, tok, "")
+	if status != 200 || !strings.Contains(out["stdout"].(string), tplDir) {
+		t.Fatalf("nuclei exec failed: %d %v", status, out)
+	}
+	// Missing templates dir denies.
+	if err := os.Rename(tplDir, tplDir+".off"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Rename(tplDir+".off", tplDir) })
+	if code, _ := call(map[string]any{"task_id": f.taskID, "tool": "nuclei", "target": "https://" + f.host + "/"}, tok, ""); code != http.StatusForbidden {
+		t.Fatalf("missing nuclei templates should 403, got %d", code)
+	}
+
+	// Scope/flags/auth/killSwitch.
+	if code, _ := call(map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://evil.example/"}, tok, ""); code != http.StatusForbidden {
+		t.Fatalf("out-of-scope should 403, got %d", code)
+	}
+	if code, _ := call(map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://" + f.host + "/"}, "bad", "bad"); code != http.StatusUnauthorized {
+		t.Fatalf("bad token should 401, got %d", code)
+	}
+	if code, _ := call(map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://" + f.host + "/", "extra": 1}, tok, ""); code != http.StatusBadRequest {
+		t.Fatalf("unknown field should 400, got %d", code)
+	}
+	_ = f.pg.SetBool(settingBountyActiveToolsEnabled, false)
+	if code, _ := call(map[string]any{"task_id": f.taskID, "tool": "ffuf", "target": "https://" + f.host + "/FUZZ", "wordlist": "common.txt"}, tok, ""); code != http.StatusForbidden {
+		t.Fatalf("active tool without opt-in should 403, got %d", code)
+	}
+	_ = f.pg.SetBool(settingEgressKillSwitch, true)
+	if code, _ := call(map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://" + f.host + "/"}, tok, ""); code != http.StatusForbidden {
+		t.Fatalf("kill switch should 403, got %d", code)
+	}
+	_ = f.pg.SetBool(settingEgressKillSwitch, false)
+	_ = f.pg.SetBool(settingBountyToolchainEnabled, false)
+	if code, _ := call(map[string]any{"task_id": f.taskID, "tool": "httpx", "target": "https://" + f.host + "/"}, tok, ""); code != http.StatusForbidden {
+		t.Fatalf("toolchain disabled should 403, got %d", code)
+	}
+}
+
+func TestP41BountyFetchUsesPinnedProxyOnly(t *testing.T) {
+	f := newP4Fixture(t)
+	// Allow the loopback upstream address in the test Company scope (the
+	// policy still pins the real target IP and rejects other forbidden IPs).
+	if _, _, _, errs := f.pg.Companies().AddScope(f.company, []string{"127.0.0.1/32"}, "p41 local upstream"); len(errs) > 0 {
+		t.Fatalf("AddScope 127/32: %v", errs)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<html><body><!-- note --><h1>Hello</h1><script src=\"/app.js\"></script></body></html>")
+	}))
+	defer upstream.Close()
+	u, _ := url.Parse(upstream.URL)
+	port := u.Port()
+	f.s.egressResolver = fakeEgressResolver{
+		f.host:         {net.ParseIP("127.0.0.1")},
+		"out.example":  {net.ParseIP("127.0.0.1")},
+		"evil.example": {net.ParseIP("192.0.2.1")},
+	}
+	ctx := agent.WithRunInfo(f.ctx, agent.RunInfo{TaskID: f.taskID, EngagementMode: db.EngagementModeBounty})
+	out, err := f.s.agentBountyFetch(ctx, agent.SandboxFetchRequest{URL: "http://" + f.host + ":" + port + "/", Extract: true})
+	if err != nil || !strings.Contains(out, "Hello") || !strings.Contains(out, "Recon extract") {
+		t.Fatalf("pinned fetch failed: out=%q err=%v", out, err)
+	}
+	httpToolRes, err := f.s.runHTTPTool(ctx, json.RawMessage(`{"method":"GET","url":"http://`+f.host+`:`+port+`/custom"}`), map[string]any{}, nil)
+	if err != nil || httpToolRes.IsError || !strings.Contains(httpToolRes.Flatten(), `"status":200`) {
+		t.Fatalf("sandboxed custom HTTP tool failed: res=%+v err=%v", httpToolRes, err)
+	}
+	blockedOut, err := f.s.agentBountyFetch(ctx, agent.SandboxFetchRequest{URL: "http://evil.example:" + port + "/"})
+	if err != nil {
+		if !strings.Contains(err.Error(), "failed") {
+			t.Fatalf("unexpected out-of-scope error: %v", err)
+		}
+	} else if !strings.Contains(blockedOut, "403") || strings.Contains(blockedOut, "Hello") {
+		t.Fatalf("out-of-scope fetch should be 403 without upstream content: %q", blockedOut)
+	}
+	// Kill switch fails closed without dialing upstream.
+	_ = f.pg.SetBool(settingEgressKillSwitch, true)
+	if _, err := f.s.agentBountyFetch(ctx, agent.SandboxFetchRequest{URL: "http://" + f.host + ":" + port + "/"}); err == nil {
+		t.Fatal("kill switch did not block fetch")
+	}
+	_ = f.pg.SetBool(settingEgressKillSwitch, false)
+	// Non-bounty context refused.
+	if _, err := f.s.agentBountyFetch(agent.WithRunInfo(f.ctx, agent.RunInfo{TaskID: f.taskID, EngagementMode: db.EngagementModePentest}), agent.SandboxFetchRequest{URL: "http://" + f.host + ":" + port + "/"}); err == nil {
+		t.Fatal("non-bounty fetch accepted")
+	}
+}

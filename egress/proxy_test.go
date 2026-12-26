@@ -554,3 +554,78 @@ func TestProxyRedirectValidationVariants(t *testing.T) {
 		})
 	}
 }
+
+func TestProxyIssueTokenTTLRevokeForgetAndUnixSocket(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "egress-proxy.sock")
+	p, err := NewProxy(ProxyConfig{
+		CAFile:     filepath.Join(dir, "ca.pem"),
+		UnixSocket: sock,
+		Authorizer: func(context.Context, int64, *url.URL, string, bool) (ProxyDecision, error) {
+			return ProxyDecision{Allowed: false, Reason: "test deny"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	info, err := os.Lstat(sock)
+	if err != nil || info.Mode().Perm() != 0o600 || info.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("unix socket mode/type wrong: %v err=%v", info, err)
+	}
+	base := time.Now()
+	p.now = func() time.Time { return base }
+	authReq := func(token string) *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "http://example.test/", nil)
+		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("task:"+token)))
+		return req
+	}
+	tok, err := p.IssueToken(9, 30*time.Second)
+	if err != nil || tok == "" {
+		t.Fatalf("IssueToken: %q %v", tok, err)
+	}
+	if id, ok := p.authenticate(authReq(tok)); !ok || id != 9 {
+		t.Fatalf("valid ephemeral token rejected: id=%d ok=%v", id, ok)
+	}
+	// Expiry.
+	p.now = func() time.Time { return base.Add(31 * time.Second) }
+	if _, ok := p.authenticate(authReq(tok)); ok {
+		t.Fatal("expired token still authenticated")
+	}
+	p.now = func() time.Time { return base }
+	tok2, _ := p.IssueToken(9, time.Minute)
+	p.RevokeToken(tok2)
+	if _, ok := p.authenticate(authReq(tok2)); ok {
+		t.Fatal("revoked token authenticated")
+	}
+	tok3, _ := p.IssueToken(9, time.Minute)
+	tokOther, _ := p.IssueToken(10, time.Minute)
+	p.ForgetTask(9)
+	if _, ok := p.authenticate(authReq(tok3)); ok {
+		t.Fatal("ForgetTask did not revoke ephemeral grant for task")
+	}
+	if id, ok := p.authenticate(authReq(tokOther)); !ok || id != 10 {
+		t.Fatal("ForgetTask revoked another task's grant")
+	}
+	// Unix socket listener authenticates like the TCP listener (unauthenticated
+	// request gets 407 without requiring an upstream).
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", sock)
+	}}
+	cl := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+	req, _ := http.NewRequest(http.MethodGet, "http://example.test/", nil)
+	resp, err := cl.Do(req)
+	if err != nil {
+		t.Fatalf("unix proxy request failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusProxyAuthRequired {
+		t.Fatalf("unauthenticated unix proxy status=%d want 407", resp.StatusCode)
+	}
+	// After Close the socket is removed.
+	p.Close()
+	if _, err := os.Lstat(sock); !os.IsNotExist(err) {
+		t.Fatalf("unix socket not removed on Close: %v", err)
+	}
+}

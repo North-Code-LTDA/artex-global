@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Offline isolated tests for artex-bounty-tool (mock API + fake CLI binaries)."""
+"""Offline isolated tests for artex-bounty-tool (mock API; no local binaries).
+
+P4.1/P1.3: the wrapper no longer runs recon binaries locally. It asks the
+server-side /api/toolchain/exec endpoint (through the sandbox loopback broker)
+to execute pinned tools and then parses/ingests structured output.
+"""
 import http.server
 import json
 import os
-import stat
 import subprocess
 import sys
 import tempfile
@@ -15,8 +19,8 @@ SCRIPT = str(Path(__file__).resolve().parent / "artex-bounty-tool")
 PROXY = "http://127.0.0.1:9999"
 
 # Offline tests load the wrapper as a Python module in a child process and patch
-# its fixed production constants in-process; the production script itself has no
-# environment/CLI override for API URL, binary dir, wordlists or templates.
+# ONLY the fixed fallback API constant; the production script has no env override
+# for bin/template/wordlist paths (those no longer exist client-side).
 HARNESS = r"""
 import importlib.util, json, sys
 from importlib.machinery import SourceFileLoader
@@ -39,6 +43,11 @@ class MockAPI:
         self.authorize_response = {
             "allowed": True, "action": "passive", "datasources": ["crtsh"],
         }
+        self.exec_mode = "ok"
+        self.exec_stdout = ""
+        self.exec_stderr = ""
+        self.exec_exit = 0
+        self.exec_timed_out = False
         self.requests = []
         outer = self
 
@@ -49,7 +58,10 @@ class MockAPI:
             def do_POST(self):
                 n = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(n)
-                body = json.loads(raw.decode("utf-8"))
+                try:
+                    body = json.loads(raw.decode("utf-8"))
+                except Exception:
+                    body = {}
                 outer.requests.append({
                     "path": self.path,
                     "token": self.headers.get("X-ARTEX-Tool-Token"),
@@ -57,6 +69,14 @@ class MockAPI:
                 })
                 if self.path == "/api/toolchain/authorize":
                     resp = outer.authorize_response
+                elif self.path == "/api/toolchain/exec":
+                    resp = {
+                        "ok": not outer.exec_timed_out and outer.exec_exit == 0,
+                        "stdout": outer.exec_stdout,
+                        "stderr": outer.exec_stderr,
+                        "exit_code": outer.exec_exit,
+                        "timed_out": outer.exec_timed_out,
+                    }
                 elif self.path == "/api/toolchain/ingest":
                     resp = {"ok": True, "assets_accepted": len(body.get("assets", [])),
                             "assets_out_of_scope": 0, "assets_invalid": 0,
@@ -86,26 +106,11 @@ class WrapperTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
-        self.bindir = self.dir / "bin"
-        self.bindir.mkdir()
-        self.wordlist_dir = self.dir / "wordlists"
-        self.wordlist_dir.mkdir()
-        self.templates_dir = self.dir / "templates"
-        self.templates_dir.mkdir()
         self.api = MockAPI()
 
     def tearDown(self):
         self.api.close()
         self.tmp.cleanup()
-
-    def fake_tool(self, name, body):
-        p = self.bindir / name
-        p.write_text("#!/usr/bin/env bash\n" + body + "\n", encoding="utf-8")
-        p.chmod(p.stat().st_mode | stat.S_IEXEC)
-        return p
-
-    def http_auth(self, action="http"):
-        return {"allowed": True, "action": action, "proxy_url": PROXY, "proxy_required": True}
 
     def run_wrapper(self, args, extra_env=None, overrides=None, direct=False):
         env = {
@@ -114,229 +119,214 @@ class WrapperTests(unittest.TestCase):
             "ARTEX_TASK_ID": "7",
             "ARTEX_INTENT_ID": "11",
             "ARTEX_TOOL_TIMEOUT": "10",
-            "HTTP_PROXY": PROXY,
-            "HTTPS_PROXY": PROXY,
+            "ARTEX_TOOL_API_URL": f"http://127.0.0.1:{self.api.port}",
         }
         if extra_env:
             env.update(extra_env)
+            for k, v in list(env.items()):
+                if v is None:
+                    env.pop(k, None)
         if direct:
             return subprocess.run([sys.executable, SCRIPT] + args, env=env, capture_output=True, text=True, timeout=30)
-        cfg = {
-            "PROD_API_URL": f"http://127.0.0.1:{self.api.port}",
-            "PROD_BIN_DIR": str(self.bindir),
-            "PROD_WORDLIST_DIR": str(self.wordlist_dir),
-            "PROD_NUCLEI_TEMPLATES_DIR": str(self.templates_dir),
-        }
+        cfg = {"PROD_API_URL": f"http://127.0.0.1:{self.api.port}"}
         if overrides:
             cfg.update(overrides)
         cmd = [sys.executable, "-c", HARNESS, SCRIPT, json.dumps(cfg)] + args
         return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=30)
 
-    def test_subfinder_passive_ingests_assets_and_strips_proxy_and_token(self):
-        self.fake_tool("subfinder", """
-if [ -n "${HTTP_PROXY:-}" ] || [ -n "${HTTPS_PROXY:-}" ]; then echo "proxy-leaked" >&2; exit 9; fi
-if [ -n "${ARTEX_TOOL_TOKEN:-}" ]; then echo "token-leaked" >&2; exit 9; fi
-echo '{"host":"a.example.com","source":"crtsh"}'
-echo '{"host":"b.example.com","source":"crtsh"}'
-""")
+    def paths(self):
+        return [r["path"] for r in self.api.requests]
+
+    def test_subfinder_sends_exec_and_ingests_assets(self):
+        self.api.exec_stdout = '{"host":"a.example.com","source":"crtsh"}\n{"host":"b.example.com","source":"crtsh"}\n'
         proc = self.run_wrapper(["subfinder", "--target", "example.com"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         out = json.loads(proc.stdout)
         self.assertTrue(out["ok"])
         self.assertEqual(out["assets"], 2)
-        self.assertEqual([r["path"] for r in self.api.requests], ["/api/toolchain/authorize", "/api/toolchain/ingest"])
-        auth = self.api.requests[0]
-        self.assertEqual(auth["token"], "test-token")
-        self.assertEqual(auth["body"], {"task_id": 7, "intent_id": 11, "tool": "subfinder", "target": "example.com"})
-        ingest = self.api.requests[1]["body"]
-        self.assertEqual(ingest["intent_id"], 11)
+        self.assertEqual(self.paths(), ["/api/toolchain/authorize", "/api/toolchain/exec", "/api/toolchain/ingest"])
+        self.assertEqual(self.api.requests[0]["token"], "test-token")
+        self.assertEqual(self.api.requests[0]["body"], {"task_id": 7, "intent_id": 11, "tool": "subfinder", "target": "example.com"})
+        exec_req = self.api.requests[1]["body"]
+        self.assertEqual(exec_req["task_id"], 7)
+        self.assertEqual(exec_req["intent_id"], 11)
+        self.assertEqual(exec_req["tool"], "subfinder")
+        self.assertEqual(exec_req["target"], "example.com")
+        self.assertEqual(exec_req["timeout"], 10)
+        self.assertEqual(exec_req["datasources"], ["crtsh"])
+        ingest = self.api.requests[2]["body"]
         self.assertEqual({a["domain"] for a in ingest["assets"]}, {"a.example.com", "b.example.com"})
         self.assertEqual(len(ingest["facts"]), 1)
 
-    def test_http_tool_requires_server_proxy_url(self):
-        self.api.authorize_response = {"allowed": True, "action": "http"}
-        self.fake_tool("httpx", "echo SHOULD_NOT_RUN >&2; exit 9")
-        proc = self.run_wrapper(["httpx", "--target", "https://example.com"])
-        self.assertEqual(proc.returncode, 3)
-        out = json.loads(proc.stdout)
-        self.assertFalse(out["ok"])
-        self.assertIn("proxy", out["error"].lower())
-        self.assertEqual(len(self.api.requests), 1)
-
-    def test_http_tool_rejects_env_proxy_mismatch(self):
-        self.api.authorize_response = self.http_auth("http")
-        self.fake_tool("httpx", "echo SHOULD_NOT_RUN >&2; exit 9")
-        proc = self.run_wrapper(["httpx", "--target", "https://example.com"], {"HTTP_PROXY": "http://127.0.0.1:7777", "HTTPS_PROXY": "http://127.0.0.1:7777"})
-        self.assertEqual(proc.returncode, 3)
-        self.assertIn("mismatch", json.loads(proc.stdout)["error"].lower())
-        self.assertEqual(len(self.api.requests), 1)
-
-    def test_httpx_passes_canonical_proxy_and_ingests_services(self):
-        self.api.authorize_response = self.http_auth("http")
-        self.fake_tool("httpx", f"""
-if [ -n "${{ARTEX_TOOL_TOKEN:-}}" ]; then echo "token-leaked" >&2; exit 9; fi
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "-proxy" ] && [ "$a" != "{PROXY}" ]; then echo "wrong proxy $a" >&2; exit 9; fi
-  prev="$a"
-done
-echo '{{"url":"https://example.com/login","status_code":200,"title":"Login","tech":["nginx"]}}'
-""")
-        proc = self.run_wrapper(["httpx", "--target", "https://example.com"])
+    def test_token_header_is_optional_in_broker_mode(self):
+        # Sandbox env has no ARTEX_TOOL_TOKEN; the loopback facade injects it.
+        self.api.exec_stdout = '{"host":"a.example.com"}\n'
+        proc = self.run_wrapper(["subfinder", "--target", "example.com"], extra_env={"ARTEX_TOOL_TOKEN": None})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        ingest = self.api.requests[1]["body"]
-        self.assertEqual(ingest["assets"][0]["url"], "https://example.com/login")
-        self.assertEqual(ingest["assets"][0]["status_code"], 200)
+        self.assertEqual(self.paths(), ["/api/toolchain/authorize", "/api/toolchain/exec", "/api/toolchain/ingest"])
+        self.assertIsNone(self.api.requests[0]["token"])
+        self.assertIsNone(self.api.requests[2]["token"])
 
-    def test_denied_authorization_never_runs_tool(self):
+    def test_denied_authorization_never_executes_tool(self):
         self.api.authorize_response = {"allowed": False, "reason": "outside scope"}
-        self.fake_tool("subfinder", "touch " + str(self.dir / "ran"))
         proc = self.run_wrapper(["subfinder", "--target", "example.com"])
         self.assertEqual(proc.returncode, 3)
+        self.assertEqual(self.paths(), ["/api/toolchain/authorize"])
         self.assertIn("outside scope", json.loads(proc.stdout)["error"])
-        self.assertFalse((self.dir / "ran").exists())
-        self.assertEqual(len(self.api.requests), 1)
 
-    def test_dnsx_uses_stdin_and_rate_limit(self):
-        self.api.authorize_response = {"allowed": True, "action": "dns", "rate_limit": 3}
-        self.fake_tool("dnsx", """
-read -r host
-echo '{"host":"'${host}'","a":["203.0.113.10"]}'
-""")
-        proc = self.run_wrapper(["dnsx", "--target", "example.com", "--record", "a"])
+    def test_exec_nonzero_and_timeout_return_json_errors(self):
+        self.api.authorize_response = {"allowed": True, "action": "http"}
+        self.api.exec_exit = 2
+        self.api.exec_stderr = "boom failed"
+        proc = self.run_wrapper(["httpx", "--target", "https://example.com"])
+        self.assertEqual(proc.returncode, 4)
+        out = json.loads(proc.stdout)
+        self.assertFalse(out["ok"])
+        self.assertIn("exit", out["error"].lower())
+        self.assertEqual(self.paths(), ["/api/toolchain/authorize", "/api/toolchain/exec"])
+
+        self.api.requests.clear()
+        self.api.exec_timed_out = True
+        self.api.exec_exit = 0
+        proc = self.run_wrapper(["httpx", "--target", "https://example.com"])
+        self.assertEqual(proc.returncode, 4)
+        self.assertIn("timed out", json.loads(proc.stdout)["error"].lower())
+
+    def test_httpx_parses_stdout_services(self):
+        self.api.authorize_response = {"allowed": True, "action": "http"}
+        self.api.exec_stdout = '{"url":"https://example.com/login","status_code":200,"title":"Login","tech":["nginx"]}\n'
+        proc = self.run_wrapper(["httpx", "--target", "https://example.com"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        ingest = self.api.requests[1]["body"]
-        self.assertEqual(ingest["assets"][0]["record_type"], "A")
-        self.assertEqual(ingest["assets"][0]["record_value"], ["203.0.113.10"])
+        ingest = self.api.requests[2]["body"]
+        self.assertEqual(ingest["assets"][0]["url"], "https://example.com/login")
+        self.assertEqual(ingest["assets"][0]["status_code"], 200)
+        self.assertNotIn("proxy", self.api.requests[1]["body"])
 
-    def test_ffuf_wordlist_path_traversal_rejected(self):
-        self.api.authorize_response = self.http_auth("active")
-        self.fake_tool("ffuf", "exit 0")
+    def test_ffuf_wordlist_traversal_rejected_before_exec(self):
+        self.api.authorize_response = {"allowed": True, "action": "active"}
         proc = self.run_wrapper(["ffuf", "--target", "https://example.com", "--wordlist", "../etc/passwd"])
         self.assertEqual(proc.returncode, 2)
         self.assertFalse(json.loads(proc.stdout)["ok"])
-        self.assertEqual(len(self.api.requests), 1)
+        self.assertEqual(self.paths(), ["/api/toolchain/authorize"])
 
-    def test_ffuf_appends_fuzz_and_ingests_results(self):
-        self.api.authorize_response = self.http_auth("active")
-        (self.wordlist_dir / "common.txt").write_text("admin\n", encoding="utf-8")
-        self.fake_tool("ffuf", """
-u=""; o=""; wl=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -u) u="$2"; shift 2;;
-    -o) o="$2"; shift 2;;
-    -w) wl="$2"; shift 2;;
-    *) shift;;
-  esac
-done
-case "$u" in *FUZZ*) ;; *) echo "missing FUZZ in $u" >&2; exit 9;; esac
-case "$wl" in *"/wordlists/common.txt") ;; *) echo "bad wordlist $wl" >&2; exit 9;; esac
-printf '{"results":[{"url":"https://example.com/admin","status":200}]}' > "$o"
-""")
+    def test_ffuf_sends_wordlist_and_parses_json_stdout(self):
+        self.api.authorize_response = {"allowed": True, "action": "active"}
+        self.api.exec_stdout = '{"results":[{"url":"https://example.com/admin","status":200}]}'
         proc = self.run_wrapper(["ffuf", "--target", "https://example.com", "--wordlist", "common.txt"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(self.api.requests[0]["body"]["target"], "https://example.com/FUZZ")
-        ingest = self.api.requests[1]["body"]
+        exec_req = self.api.requests[1]["body"]
+        self.assertEqual(exec_req["target"], "https://example.com/FUZZ")
+        self.assertEqual(exec_req["wordlist"], "common.txt")
+        ingest = self.api.requests[2]["body"]
         self.assertEqual(ingest["assets"][0]["url"], "https://example.com/admin")
         self.assertEqual(ingest["assets"][0]["status_code"], 200)
 
+    def test_ffuf_malformed_url_returns_json_without_traceback(self):
+        proc = self.run_wrapper(["ffuf", "--target", "http://[::1", "--wordlist", "common.txt"])
+        self.assertEqual(proc.returncode, 2)
+        self.assertNotIn("Traceback", proc.stdout + proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertFalse(out["ok"])
+        self.assertEqual(self.paths(), [])
+
+    def test_ffuf_puts_fuzz_in_path_before_query(self):
+        self.api.authorize_response = {"allowed": True, "action": "active"}
+        self.api.exec_stdout = '{"results":[]}'
+        proc = self.run_wrapper(["ffuf", "--target", "https://example.com/search?q=1", "--wordlist", "common.txt"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.api.requests[0]["body"]["target"], "https://example.com/search/FUZZ?q=1")
+        self.assertEqual(self.api.requests[1]["body"]["target"], "https://example.com/search/FUZZ?q=1")
+
     def test_nuclei_emits_leads_as_facts_only(self):
-        self.api.authorize_response = self.http_auth("active")
-        self.fake_tool("nuclei", """
-echo '{"template-id":"tech-detect","info":{"severity":"info"},"matched-at":"https://example.com/"}'
-""")
+        self.api.authorize_response = {"allowed": True, "action": "active"}
+        self.api.exec_stdout = '{"template-id":"tech-detect","info":{"severity":"info"},"matched-at":"https://example.com/"}\n'
         proc = self.run_wrapper(["nuclei", "--target", "https://example.com"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        ingest = self.api.requests[1]["body"]
+        ingest = self.api.requests[2]["body"]
         self.assertEqual(ingest["assets"], [])
         self.assertEqual(len(ingest["facts"]), 1)
         self.assertIn("NOT confirmed", ingest["facts"][0]["summary"])
 
-    def test_katana_gau_wayback_and_sqlmap_parse_paths(self):
-        self.api.authorize_response = self.http_auth("http")
-        self.fake_tool("katana", "echo '{\"endpoint\":\"https://example.com/api\",\"method\":\"POST\"}'")
-        proc = self.run_wrapper(["katana", "--target", "https://example.com"])
+    def test_katana_gau_wayback_dnsx_sqlmap_payloads_and_parse(self):
+        self.api.authorize_response = {"allowed": True, "action": "http"}
+        self.api.exec_stdout = '{"endpoint":"https://example.com/api","method":"POST"}\n'
+        proc = self.run_wrapper(["katana", "--target", "https://example.com", "--depth", "9"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(self.api.requests[1]["body"]["assets"][0]["method"], "POST")
+        self.assertEqual(self.api.requests[1]["body"]["depth"], 3)
+        self.assertEqual(self.api.requests[2]["body"]["assets"][0]["method"], "POST")
 
         self.api.requests.clear()
         self.api.authorize_response = {"allowed": True, "action": "passive", "datasources": ["wayback"]}
-        self.fake_tool("gau", """
-case " $* " in *" --providers wayback "*) ;; *) echo "missing providers: $*" >&2; exit 9;; esac
-echo 'https://example.com/a?x=1'
-""")
+        self.api.exec_stdout = "https://example.com/a?x=1\n"
         proc = self.run_wrapper(["gau", "--target", "example.com"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(self.api.requests[1]["body"]["assets"][0]["url"], "https://example.com/a?x=1")
+        self.assertEqual(self.api.requests[1]["body"]["datasources"], ["wayback"])
+        self.assertEqual(self.api.requests[2]["body"]["assets"][0]["url"], "https://example.com/a?x=1")
 
         self.api.requests.clear()
-        self.fake_tool("waybackurls", "echo 'https://example.com/old'")
+        self.api.exec_stdout = "https://example.com/old\n"
         proc = self.run_wrapper(["waybackurls", "--target", "example.com"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(self.api.requests[1]["body"]["assets"][0]["url"], "https://example.com/old")
+        self.assertEqual(self.api.requests[1]["body"]["datasources"], ["wayback"])
 
         self.api.requests.clear()
-        self.api.authorize_response = self.http_auth("active")
-        self.fake_tool("sqlmap", """
-echo "Parameter: id (GET)"
-echo "Type: boolean-based blind"
-echo "back-end DBMS is MySQL; the parameter id is vulnerable"
-""")
+        self.api.authorize_response = {"allowed": True, "action": "dns", "rate_limit": 3}
+        self.api.exec_stdout = '{"host":"example.com","a":["203.0.113.10"]}\n'
+        proc = self.run_wrapper(["dnsx", "--target", "example.com", "--record", "a"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.api.requests[1]["body"]["record"], "a")
+        ingest = self.api.requests[2]["body"]
+        self.assertEqual(ingest["assets"][0]["record_type"], "A")
+        self.assertEqual(ingest["assets"][0]["record_value"], ["203.0.113.10"])
+
+        self.api.requests.clear()
+        self.api.authorize_response = {"allowed": True, "action": "active"}
+        self.api.exec_stdout = (
+            "Parameter: id (GET)\nType: boolean-based blind\n"
+            "back-end DBMS is MySQL; the parameter id is vulnerable\n"
+        )
         proc = self.run_wrapper(["sqlmap", "--target", "https://example.com/item?id=1", "--param", "id"])
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        ingest = self.api.requests[1]["body"]
+        self.assertEqual(self.api.requests[1]["body"]["param"], "id")
+        ingest = self.api.requests[2]["body"]
         self.assertEqual(ingest["assets"], [])
         self.assertIn("sqlmap candidate", ingest["facts"][0]["summary"])
 
     def test_invalid_timeout_returns_json_error(self):
         self.api.authorize_response = {"allowed": True, "action": "passive", "datasources": ["crtsh"]}
-        self.fake_tool("subfinder", "exit 9")
         proc = self.run_wrapper(["subfinder", "--target", "example.com"], {"ARTEX_TOOL_TIMEOUT": "not-a-number"})
         self.assertEqual(proc.returncode, 2)
         out = json.loads(proc.stdout)
         self.assertFalse(out["ok"])
         self.assertIn("TIMEOUT", out["error"])
+        self.assertEqual(self.paths(), ["/api/toolchain/authorize"])
 
-    def test_production_ignores_api_url_and_dir_env_overrides(self):
-        # The production script has no env override hook: API URL/bin dir/wordlist
-        # env vars are ignored and never redirect the token to the mock server.
+    def test_api_url_override_must_be_loopback(self):
         proc = self.run_wrapper(
             ["subfinder", "--target", "example.com"],
-            extra_env={"ARTEX_API_URL": f"http://127.0.0.1:{self.api.port}", "ARTEX_TOOL_BIN_DIR": str(self.bindir)},
-            direct=True,
+            extra_env={"ARTEX_TOOL_API_URL": "http://evil.example:8080"},
         )
+        self.assertEqual(proc.returncode, 3)
+        self.assertFalse(json.loads(proc.stdout)["ok"])
+        self.assertEqual(self.paths(), [])
+
+    def test_legacy_env_api_url_and_bin_dir_are_ignored(self):
+        # Production ignores non-sanctioned env overrides (bin dirs no longer
+        # exist client-side; legacy ARTEX_API_URL is not used).
+        proc = self.run_wrapper(
+            ["subfinder", "--target", "example.com"],
+            extra_env={
+                "ARTEX_TOOL_API_URL": "http://127.0.0.1:1",
+                "ARTEX_API_URL": f"http://127.0.0.1:{self.api.port}",
+                "ARTEX_TOOL_BIN_DIR": str(self.dir / "bin"),
+            },
+        )
+        # Unreachable loopback API URL fails without falling back to ARTEX_API_URL.
         self.assertNotEqual(proc.returncode, 0)
-        self.assertEqual(len(self.api.requests), 0)
+        self.assertEqual(self.paths(), [])
         out = json.loads(proc.stdout)
         self.assertFalse(out["ok"])
-
-    def test_wordlist_env_override_is_ignored(self):
-        self.api.authorize_response = self.http_auth("active")
-        self.fake_tool("ffuf", "exit 0")
-        proc = self.run_wrapper(
-            ["ffuf", "--target", "https://example.com", "--wordlist", "passwd"],
-            extra_env={"ARTEX_WORDLIST_DIR": "/etc"},
-        )
-        self.assertEqual(proc.returncode, 4)
-        out = json.loads(proc.stdout)
-        self.assertIn("wordlist not found", out["error"])
-        self.assertEqual(len(self.api.requests), 1)
-
-    def test_ffuf_puts_fuzz_in_path_before_query(self):
-        self.api.authorize_response = self.http_auth("active")
-        (self.wordlist_dir / "common.txt").write_text("admin\n", encoding="utf-8")
-        self.fake_tool("ffuf", """
-u=""; o=""
-while [ $# -gt 0 ]; do
-  case "$1" in -u) u="$2"; shift 2;; -o) o="$2"; shift 2;; *) shift;; esac
-done
-[ "$u" = "https://example.com/search/FUZZ?q=1" ] || { echo "bad target $u" >&2; exit 9; }
-printf '{"results":[]}' > "$o"
-""")
-        proc = self.run_wrapper(["ffuf", "--target", "https://example.com/search?q=1", "--wordlist", "common.txt"])
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(self.api.requests[0]["body"]["target"], "https://example.com/search/FUZZ?q=1")
 
 
 if __name__ == "__main__":

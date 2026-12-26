@@ -30,6 +30,7 @@ import (
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/notify"
 	"github.com/Autumn-27/artex/report"
+	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
@@ -212,11 +213,20 @@ type Server struct {
 	campaignEnabledFlag atomic.Bool
 	// toolTokenMu serializes lazy creation of the internal tool-wrapper API token.
 	toolTokenMu sync.Mutex
+	// revokedToolTokens tracks short-lived wrapper tokens revoked after a run.
+	toolRevokedMu     sync.Mutex
+	revokedToolTokens map[string]int64
 	// campaignEval evaluates shared campaign and per-task hard budgets for bounty tasks.
 	campaignEval   *CampaignEvaluator
 	egressEngine   *egress.Engine
 	egressResolver egress.Resolver
 	egressProxy    *egress.Proxy
+
+	// P4.1/P1.3 sandbox sidecar broker (bounty-only execution isolation).
+	sandboxClient    *sandbox.Client
+	sandboxDir       string
+	sandboxGrantsDir string
+	sandboxSocket    string
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -261,7 +271,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if strings.TrimSpace(proxyDir) == "" {
 		proxyDir = os.TempDir()
 	}
-	egressProxy, proxyErr := egress.NewProxy(egress.ProxyConfig{
+	sbxRT := loadSandboxRuntimeConfig(dataDir)
+	s.sandboxDir = sbxRT.dir
+	s.sandboxGrantsDir = sbxRT.grantsDir
+	s.sandboxSocket = sbxRT.socket
+	s.sandboxClient = sandbox.NewClient(sbxRT.socket)
+	proxyCfg := egress.ProxyConfig{
 		CAFile:     filepath.Join(proxyDir, "egress-proxy-ca.pem"),
 		Authorizer: s.authorizeEgressProxy,
 		OnExchange: func(ex egress.ProxyExchange) {
@@ -272,11 +287,17 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 				tr.RecordExchange(ex.Request, ex.RequestBody, ex.Response, ex.ResponseBody)
 			}
 		},
-	})
+	}
+	if sbxRT.dir != "" && sbxRT.egressSocket != "" {
+		proxyCfg.UnixSocket = sbxRT.egressSocket
+	}
+	egressProxy, proxyErr := egress.NewProxy(proxyCfg)
 	if proxyErr != nil {
 		log.Fatalf("[egress-proxy] init: %v", proxyErr)
 	}
 	s.egressProxy = egressProxy
+	agent.SandboxExec = s.sandboxExecHook
+	agent.SandboxFetch = s.agentBountyFetch
 	m.SetTaskForgottenHook(func(taskID int64) {
 		if s.egressProxy != nil {
 			s.egressProxy.ForgetTask(taskID)
@@ -1029,6 +1050,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/tasks/{id}/recon/queue/{itemID}", s.reconUpdateQueueItem)
 	// P4C in-container tool wrappers (authenticated by X-ARTEX-Tool-Token, not JWT).
 	mux.HandleFunc("POST /api/toolchain/authorize", s.toolchainAuthorize)
+	mux.HandleFunc("POST /api/toolchain/exec", s.toolchainExec)
 	mux.HandleFunc("POST /api/toolchain/ingest", s.toolchainIngest)
 
 	mux.HandleFunc("GET /api/exploration/frontier", s.frontier)

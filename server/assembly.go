@@ -326,7 +326,9 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		// web_search), NOT by tools-table binding. When on, inject the 5 shell_* tools
 		// and COUPLE the Bash description addendum so it points at shell_open — and never
 		// dangles when off. See docs/交互式shell设计.md §14.2.
-		if !actool.InteractiveShellDisabled() {
+		// P4.1/P1.3: interactive PTY shells run local processes and are omitted in
+		// bounty mode; those tasks only get the isolated sandboxed Bash tool.
+		if !actool.InteractiveShellDisabled() && !agent.RequiresSandbox(runInfo.EngagementMode) {
 			if a, err := pg.GetAgentByKey(agentKey); err == nil && a != nil && a.InteractiveShell {
 				out = append(out, actool.ShellSessionTools()...)
 				for i, t := range out {
