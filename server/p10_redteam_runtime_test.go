@@ -535,8 +535,17 @@ func TestP10LoadTaskEgressPolicyCacheInvalidation(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 30; i++ {
-		if got, gerr := f.pg.LoadTaskEgressPolicy(tid); gerr != nil || got == nil {
-			t.Fatalf("concurrent load: %v %+v", gerr, got)
+		got, gerr := f.pg.LoadTaskEgressPolicy(tid)
+		if gerr != nil {
+			// Fail-closed is expected when continuous concurrent writes keep changing
+			// the fingerprint beyond the retry budget; no stale snapshot may leak.
+			if got != nil || !strings.Contains(gerr.Error(), "did not stabilize") {
+				t.Fatalf("concurrent load: %v %+v", gerr, got)
+			}
+			continue
+		}
+		if got == nil {
+			t.Fatalf("concurrent load returned nil without error")
 		}
 	}
 	<-done

@@ -364,10 +364,12 @@ pinadas por commit + SHA-256 individual em `install-wordlists.sh`:
   alteração de uma linha no `Dockerfile` (timebox; verificação estática e
   `check-toolchain.sh` passaram; build real anterior validou todos os binários).
 - **Guard fail-closed ampliado** (`egress/egress.go`):
-  - `env -S`/`--split-string`/`-S"..."` agora é tokenizado preservando aspas e
-    o(s) comando(s) interno(s) são parseados recursivamente (inclusive múltiplos
-    separados por `;`/`&&`/`&`/`|`); `env` normal com assignments continua
-    resolvido.
+  - `env -S`/`--split-string`/`-S"..."` é tokenizado preservando aspas e o(s)
+    comando(s) interno(s) são parseados recursivamente (inclusive múltiplos
+    separados por `;`/`&&`/`&`/`|`), **mesmo após cadeia de prefixos**
+    (`timeout`/`nohup`/`nice`/`stdbuf`/`xargs`/`sudo`/`env -i env`/`busybox` e
+    encadeados); `env -S` ausente/vazio/ambíguo ou após prefixo desconhecido
+    falha fechado; `env` normal com assignments continua resolvido.
   - `busybox sh -c`, `/bin/sh -c`, `bash/sh/dash/zsh/ksh -c`, `eval` e
     `/dev/tcp`/`/dev/udp` são bloqueados fail-closed por regex em qualquer
     posição; `find -exec/-execdir/-ok/-okdir` extrai e valida o comando interno

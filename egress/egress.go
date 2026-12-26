@@ -1051,61 +1051,262 @@ func interpreterInlineFlag(args []string) bool {
 	return false
 }
 
-// envSplitStrings returns the command strings supplied to env -S /
-// --split-string (supports quoted strings, -S"cmd", --split-string=...).
-func envSplitStrings(seg string) ([]string, bool) {
+// envSplitInvocation finds an env invocation in command position after any
+// chain of common prefixes (timeout/sudo/nice/stdbuf/nohup/xargs/env/busybox/
+// etc.) and returns the string passed to -S/--split-string. When found=false
+// but an env -S/--split-string token exists after an unknown prefix, ok=false
+// signals fail-closed (ambiguous expansion).
+func envSplitInvocation(seg string) (found bool, inner string, ok bool) {
 	words := shellWords(seg)
-	idx := 0
-	for idx < len(words) && isFlagAssignment(words[idx]) {
-		idx++
-	}
-	if idx >= len(words) || baseTokenName(words[idx]) != "env" {
-		return nil, false
-	}
-	var inners []string
-	found := false
-	for j := idx + 1; j < len(words); j++ {
-		w := words[j]
-		if w == "" {
-			continue
+	skipVal := func(j int, valOpts map[string]bool) int {
+		if j >= len(words) {
+			return j
 		}
-		if isFlagAssignment(w) {
-			continue
+		w := strings.TrimSpace(words[j])
+		name, _, hasEq := strings.Cut(w, "=")
+		if strings.HasPrefix(name, "--") {
+			name = strings.ToLower(name)
 		}
-		if w == "--" {
-			break
-		}
-		if w == "-S" || w == "--split-string" {
-			if j+1 < len(words) {
-				j++
-				inners = append(inners, words[j])
-				found = true
-			}
-			continue
-		}
-		if strings.HasPrefix(w, "-S") && len(w) > 2 {
-			inner := strings.TrimPrefix(w[2:], "=")
-			if inner != "" {
-				inners = append(inners, inner)
-				found = true
-			}
-			continue
-		}
-		if strings.HasPrefix(strings.ToLower(w), "--split-string=") {
-			inners = append(inners, w[len("--split-string="):])
-			found = true
-			continue
-		}
-		if w == "-u" || w == "--unset" || w == "-C" || w == "--chdir" {
+		j++
+		if !hasEq && valOpts[name] && j < len(words) {
 			j++
-			continue
 		}
-		if strings.HasPrefix(w, "-") {
-			continue
-		}
-		break
+		return j
 	}
-	return inners, found
+	envHasSplit := func(start int) bool {
+		for k := start + 1; k < len(words); k++ {
+			w := words[k]
+			if w == "" || isFlagAssignment(w) {
+				continue
+			}
+			if w == "--" {
+				return false
+			}
+			if w == "-S" || w == "--split-string" || strings.HasPrefix(w, "-S") && !strings.HasPrefix(w, "--") || strings.HasPrefix(strings.ToLower(w), "--split-string=") {
+				return true
+			}
+			if strings.HasPrefix(w, "-") {
+				continue
+			}
+			return false
+		}
+		return false
+	}
+	i := 0
+	for i < len(words) {
+		t := strings.TrimSpace(words[i])
+		if t == "" || isFlagAssignment(t) {
+			i++
+			continue
+		}
+		base := baseTokenName(t)
+		if base == "env" {
+			j := i + 1
+			var parts []string
+			split := false
+			missing := false
+			for j < len(words) {
+				w := words[j]
+				if w == "" {
+					j++
+					continue
+				}
+				if !split && isFlagAssignment(w) {
+					j++
+					continue
+				}
+				if !split && w == "--" {
+					j++
+					break
+				}
+				if split {
+					parts = append(parts, w)
+					j++
+					continue
+				}
+				if w == "-S" || w == "--split-string" {
+					if j+1 >= len(words) || strings.TrimSpace(words[j+1]) == "" {
+						return true, "", false
+					}
+					parts = append(parts, words[j+1])
+					split = true
+					j += 2
+					continue
+				}
+				if strings.HasPrefix(w, "-S") && !strings.HasPrefix(w, "--") {
+					v := strings.TrimPrefix(w[2:], "=")
+					if strings.TrimSpace(v) == "" {
+						return true, "", false
+					}
+					parts = append(parts, v)
+					split = true
+					j++
+					continue
+				}
+				if strings.HasPrefix(strings.ToLower(w), "--split-string=") {
+					v := w[len("--split-string="):]
+					if strings.TrimSpace(v) == "" {
+						return true, "", false
+					}
+					parts = append(parts, v)
+					split = true
+					j++
+					continue
+				}
+				if w == "-u" || w == "--unset" || w == "-C" || w == "--chdir" {
+					j += 2
+					continue
+				}
+				if strings.HasPrefix(w, "-") {
+					j++
+					continue
+				}
+				break
+			}
+			if split {
+				inner := strings.TrimSpace(strings.Join(parts, " "))
+				if inner == "" || missing {
+					return true, "", false
+				}
+				return true, inner, true
+			}
+			if j < len(words) {
+				i = j
+				continue
+			}
+			return false, "", true
+		}
+		i++
+		switch base {
+		case "env":
+			// handled above
+		case "sudo":
+			for i < len(words) {
+				x := strings.TrimSpace(words[i])
+				if x == "--" {
+					i++
+					break
+				}
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				i = skipVal(i, map[string]bool{
+					"-u": true, "--user": true, "-g": true, "--group": true, "-h": true, "--host": true,
+					"-p": true, "--prompt": true, "-C": true, "--close-from": true, "-D": true, "--chdir": true,
+					"-r": true, "--role": true, "-t": true, "--type": true, "-U": true, "--other-user": true,
+					"-T": true, "--command-timeout": true, "-R": true,
+				})
+			}
+		case "doas":
+			for i < len(words) {
+				x := strings.TrimSpace(words[i])
+				if x == "--" {
+					i++
+					break
+				}
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				i = skipVal(i, map[string]bool{"-u": true, "-C": true})
+			}
+		case "timeout":
+			for i < len(words) {
+				x := strings.TrimSpace(words[i])
+				if x == "--" {
+					i++
+					break
+				}
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				i = skipVal(i, map[string]bool{"-s": true, "--signal": true, "-k": true, "--kill-after": true})
+			}
+			if i < len(words) {
+				i++ // duration
+			}
+		case "time":
+			for i < len(words) {
+				x := strings.TrimSpace(words[i])
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				i = skipVal(i, map[string]bool{"-f": true, "--format": true, "-o": true, "--output": true})
+			}
+		case "nice":
+			for i < len(words) {
+				x := strings.TrimSpace(words[i])
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				i = skipVal(i, map[string]bool{"-n": true, "--adjustment": true})
+			}
+		case "ionice":
+			for i < len(words) {
+				x := strings.TrimSpace(words[i])
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				i = skipVal(i, map[string]bool{"-c": true, "-n": true, "-p": true, "-P": true, "-u": true})
+			}
+		case "stdbuf":
+			for i < len(words) {
+				x := strings.TrimSpace(words[i])
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				i = skipVal(i, map[string]bool{"-i": true, "-o": true, "-e": true, "--input": true, "--output": true, "--error": true})
+			}
+		case "exec":
+			for i < len(words) {
+				x := strings.TrimSpace(words[i])
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				i = skipVal(i, map[string]bool{"-a": true})
+			}
+		case "command":
+			for i < len(words) {
+				x := strings.TrimSpace(words[i])
+				if x == "-v" || x == "-V" {
+					return false, "", true
+				}
+				if strings.HasPrefix(x, "-") {
+					i++
+					continue
+				}
+				break
+			}
+		case "nohup", "setsid", "unbuffer", "builtin":
+			for i < len(words) && strings.HasPrefix(strings.TrimSpace(words[i]), "-") {
+				i++
+			}
+		case "xargs":
+			for i < len(words) {
+				x := strings.TrimSpace(words[i])
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				i = skipVal(i, map[string]bool{
+					"-I": true, "-i": true, "-L": true, "-l": true, "-n": true, "-P": true, "-s": true,
+					"-d": true, "-E": true, "-e": true, "-a": true, "--replace": true, "--max-args": true,
+					"--max-procs": true, "--max-lines": true, "--max-chars": true, "--delimiter": true,
+					"--eof": true, "--arg-file": true,
+				})
+			}
+		case "busybox":
+			// next token is the applet
+		default:
+			// Unknown prefix/command: if a later env -S token exists, fail
+			// closed instead of silently allowing it.
+			for k := range words {
+				if baseTokenName(words[k]) == "env" && envHasSplit(k) {
+					return true, "", false
+				}
+			}
+			return false, "", true
+		}
+	}
+	return false, "", true
 }
 
 // findExecCommand extracts commands passed to find -exec/-execdir/-ok/-okdir.
@@ -1580,18 +1781,18 @@ func parseShellSegmentDepth(seg string, fallbackMethod string, depth int) ([]Tar
 	if method == "" {
 		method = "GET"
 	}
-	if inners, ok := envSplitStrings(seg); ok {
-		var all []Target
-		hasNet := false
-		for _, inner := range inners {
-			tgs, hn, err := parseShellTextSegments(inner, method, depth+1)
-			if err != nil {
-				return nil, true, err
-			}
-			all = append(all, tgs...)
-			hasNet = hasNet || hn
+	if found, inner, ok := envSplitInvocation(seg); found {
+		if !ok || strings.TrimSpace(inner) == "" {
+			return nil, true, errors.New("egress: ambiguous or empty env -S/--split-string expansion is blocked")
 		}
-		return all, hasNet, nil
+		tgs, hn, err := parseShellTextSegments(inner, method, depth+1)
+		if err != nil {
+			return nil, true, err
+		}
+		if hn && len(tgs) == 0 {
+			return nil, true, errors.New("egress: network-capable shell command without a determinable target is blocked")
+		}
+		return tgs, hn, nil
 	}
 	if inner, ok := findExecCommand(tokens); ok {
 		tgs, hn, err := parseShellTextSegments(inner, method, depth+1)

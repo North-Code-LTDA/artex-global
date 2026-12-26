@@ -57,6 +57,14 @@ func TestP10ExtractTargetsExpandedNetworkTools(t *testing.T) {
 		{`env -S "subfinder -d evil.example"`, "evil.example"},
 		{`env --split-string="dnsx -d evil.example"`, "evil.example"},
 		{`env -S"curl https://evil.example/"`, "evil.example"},
+		{`timeout 10 env -S "dnsx -d evil.example"`, "evil.example"},
+		{`nohup env -S "evil-winrm -i evil.example -u a -p b"`, "evil.example"},
+		{`nice -n 5 env -S "kerbrute userenum --dc dc.evil.example -d evil.example users.txt"`, "dc.evil.example"},
+		{`stdbuf -o0 env -S "chisel client evil.example:8080 8080:127.0.0.1:80"`, "evil.example"},
+		{`sudo -u x env -S "subfinder -d evil.example"`, "evil.example"},
+		{`env -i env -S "subfinder -d evil.example"`, "evil.example"},
+		{`xargs -n1 env -S "subfinder -d evil.example"`, "evil.example"},
+		{`timeout 10 env --split-string="subfinder -d evil.example"`, "evil.example"},
 		{`/opt/artex-tools/bin/subfinder -d evil.example -silent`, "evil.example"},
 		{`find . -exec /opt/artex-tools/bin/subfinder -d evil.example \;`, "evil.example"},
 		{`proxychains4 -q /opt/artex-tools/bin/subfinder -d evil.example`, "evil.example"},
@@ -113,6 +121,11 @@ func TestP10ExtractTargetsExpandedNetworkTools(t *testing.T) {
 		`php -r 'system("subfinder -d evil.example");'`,
 		`python3 exploit.py --tool subfinder --domain evil.example`,
 		`node scan.js child_process`,
+		`timeout 10 env -S`,
+		`timeout 10 env --split-string=`,
+		`timeout 10 env -S ""`,
+		`sudo -u x env -i env -S`,
+		`timeout 10 env -S "busybox sh -c 'subfinder -d evil.example'"`,
 	}
 	for _, cmd := range noTarget {
 		if targets, err := extract(cmd); err == nil {
@@ -139,6 +152,13 @@ func TestP10ExpandedTargetsPolicyScope(t *testing.T) {
 		`env -S "subfinder -d allowed.example"`,
 		`/opt/artex-tools/bin/subfinder -d allowed.example`,
 		`find . -exec /opt/artex-tools/bin/subfinder -d allowed.example \;`,
+		`timeout 10 env -S "subfinder -d allowed.example"`,
+		`nohup env -S "dnsx -d allowed.example"`,
+		`nice -n 5 env -S "evil-winrm -i allowed.example -u admin -p pass"`,
+		`stdbuf -o0 env -S "kerbrute userenum --dc allowed.example -d allowed.example users.txt"`,
+		`sudo -u x env -S "chisel client allowed.example:8080 8080:127.0.0.1:80"`,
+		`env -i env -S "subfinder -d allowed.example"`,
+		`xargs -n1 env -S "subfinder -d allowed.example"`,
 	}
 	outOfScope := []string{
 		`subfinder -d evil.example`,
@@ -157,6 +177,13 @@ func TestP10ExpandedTargetsPolicyScope(t *testing.T) {
 		`/opt/artex-tools/bin/subfinder -d evil.example`,
 		`find . -exec /opt/artex-tools/bin/subfinder -d evil.example \;`,
 		`proxychains4 -q /opt/artex-tools/bin/subfinder -d evil.example`,
+		`timeout 10 env -S "subfinder -d evil.example"`,
+		`nohup env -S "dnsx -d evil.example"`,
+		`nice -n 5 env -S "evil-winrm -i evil.example -u admin -p pass"`,
+		`stdbuf -o0 env -S "kerbrute userenum --dc dc.evil.example -d evil.example users.txt"`,
+		`sudo -u x env -S "chisel client evil.example:8080 8080:127.0.0.1:80"`,
+		`env -i env -S "subfinder -d evil.example"`,
+		`xargs -n1 env -S "subfinder -d evil.example"`,
 	}
 	for _, cmd := range inScope {
 		targets, err := ExtractTargets("Bash", mustBashInput(t, cmd))
