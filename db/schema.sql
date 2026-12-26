@@ -1879,3 +1879,77 @@ CREATE TABLE IF NOT EXISTS eval_runs (
     created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_eval_runs_campaign ON eval_runs(campaign_id, id DESC);
+
+-- =====================================================================
+-- P7 — Red team: plano/fases, ATT&CK, grafo credenciais/pivôs/loot, limpeza
+-- Additive and idempotent.
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS redteam_plans (
+    task_id        BIGINT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    phase          TEXT NOT NULL DEFAULT 'recon' CHECK (phase IN ('recon','initial_access','pivot','objective')),
+    status         TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','completed','stopped')),
+    objectives     JSONB NOT NULL DEFAULT '[]'::jsonb,
+    roe            JSONB NOT NULL DEFAULT '{}'::jsonb,
+    opsec          JSONB NOT NULL DEFAULT '{}'::jsonb,
+    budget         JSONB NOT NULL DEFAULT '{}'::jsonb,
+    deconfliction  TEXT NOT NULL DEFAULT '',
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_redteam_plans_deconfliction
+    ON redteam_plans(lower(deconfliction)) WHERE deconfliction <> '';
+DROP TRIGGER IF EXISTS trg_redteam_plans_upd ON redteam_plans;
+CREATE TRIGGER trg_redteam_plans_upd BEFORE UPDATE ON redteam_plans
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS redteam_techniques (
+    id            BIGSERIAL PRIMARY KEY,
+    task_id       BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    technique_id  TEXT NOT NULL,
+    tactic        TEXT NOT NULL,
+    phase         TEXT NOT NULL CHECK (phase IN ('recon','initial_access','pivot','objective')),
+    status        TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned','executed','detected','failed','rolled_back')),
+    target        TEXT NOT NULL DEFAULT '',
+    notes         TEXT NOT NULL DEFAULT '',
+    finding_id    BIGINT REFERENCES findings(id) ON DELETE SET NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (task_id, technique_id, target)
+);
+CREATE INDEX IF NOT EXISTS idx_redteam_techniques_task ON redteam_techniques(task_id, id);
+DROP TRIGGER IF EXISTS trg_redteam_techniques_upd ON redteam_techniques;
+CREATE TRIGGER trg_redteam_techniques_upd BEFORE UPDATE ON redteam_techniques
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS redteam_graph_nodes (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind        TEXT NOT NULL CHECK (kind IN ('credential','pivot','loot','target','identity')),
+    label       TEXT NOT NULL,
+    parent_id   BIGINT REFERENCES redteam_graph_nodes(id) ON DELETE SET NULL,
+    confidence  TEXT NOT NULL DEFAULT 'medium' CHECK (confidence IN ('low','medium','high')),
+    secret_ref  TEXT NOT NULL DEFAULT '',
+    attributes  JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_redteam_graph_task ON redteam_graph_nodes(task_id, id);
+CREATE INDEX IF NOT EXISTS idx_redteam_graph_parent ON redteam_graph_nodes(parent_id) WHERE parent_id IS NOT NULL;
+DROP TRIGGER IF EXISTS trg_redteam_graph_upd ON redteam_graph_nodes;
+CREATE TRIGGER trg_redteam_graph_upd BEFORE UPDATE ON redteam_graph_nodes
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+CREATE TABLE IF NOT EXISTS redteam_cleanup_items (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    action      TEXT NOT NULL,
+    target      TEXT NOT NULL DEFAULT '',
+    status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','done','verified')),
+    note        TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_redteam_cleanup_task ON redteam_cleanup_items(task_id, id);
+DROP TRIGGER IF EXISTS trg_redteam_cleanup_upd ON redteam_cleanup_items;
+CREATE TRIGGER trg_redteam_cleanup_upd BEFORE UPDATE ON redteam_cleanup_items
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();

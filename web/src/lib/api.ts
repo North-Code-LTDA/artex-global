@@ -80,6 +80,11 @@ import type {
   NotificationMeta,
   PromptVar,
   PromptVersion,
+  RedTeamCatalog,
+  RedTeamCleanupItem,
+  RedTeamNode,
+  RedTeamTechnique,
+  RedTeamView,
   ReportTemplateView,
   SessionTokenUsage,
   Settings,
@@ -1657,4 +1662,29 @@ export const api = {
   },
   createEvalRun: (input: { suite: string; campaign_id: number; target_url?: string; authorize_local: boolean }) =>
     post<EvalRun>("/eval/runs", input),
+  // ---- P7: red team plan, ATT&CK, graph, cleanup, report ----
+  redTeamCatalog: () => get<RedTeamCatalog>("/redteam/attack-catalog"),
+  redTeamGet: (taskId: string) => get<RedTeamView>(`/tasks/${encodeURIComponent(taskId)}/redteam`),
+  redTeamSavePlan: (taskId: string, patch: Record<string, unknown>) =>
+    put<RedTeamView>(`/tasks/${encodeURIComponent(taskId)}/redteam`, patch),
+  redTeamAddTechnique: (taskId: string, input: Record<string, unknown>) =>
+    post<RedTeamTechnique>(`/tasks/${encodeURIComponent(taskId)}/redteam/techniques`, input),
+  redTeamPatchTechnique: (taskId: string, id: number, body: Record<string, unknown>) =>
+    patch<RedTeamTechnique>(`/tasks/${encodeURIComponent(taskId)}/redteam/techniques/${id}`, body),
+  redTeamDeleteTechnique: (taskId: string, id: number) =>
+    del<{ ok: boolean }>(`/tasks/${encodeURIComponent(taskId)}/redteam/techniques/${id}`),
+  redTeamAddNode: (taskId: string, input: Record<string, unknown>) =>
+    post<RedTeamNode>(`/tasks/${encodeURIComponent(taskId)}/redteam/graph`, input),
+  redTeamPatchNode: (taskId: string, id: number, body: Record<string, unknown>) =>
+    patch<RedTeamNode>(`/tasks/${encodeURIComponent(taskId)}/redteam/graph/${id}`, body),
+  redTeamDeleteNode: (taskId: string, id: number) =>
+    del<{ ok: boolean }>(`/tasks/${encodeURIComponent(taskId)}/redteam/graph/${id}`),
+  redTeamAddCleanup: (taskId: string, input: Record<string, unknown>) =>
+    post<RedTeamCleanupItem>(`/tasks/${encodeURIComponent(taskId)}/redteam/cleanup`, input),
+  redTeamPatchCleanup: (taskId: string, id: number, body: Record<string, unknown>) =>
+    patch<RedTeamCleanupItem>(`/tasks/${encodeURIComponent(taskId)}/redteam/cleanup/${id}`, body),
+  redTeamDeleteCleanup: (taskId: string, id: number) =>
+    del<{ ok: boolean }>(`/tasks/${encodeURIComponent(taskId)}/redteam/cleanup/${id}`),
+  downloadRedTeamReport: (taskId: string) =>
+    downloadAuthFile(`/tasks/${encodeURIComponent(taskId)}/redteam/report?format=md`, `redteam-task-${taskId}.md`),
 };

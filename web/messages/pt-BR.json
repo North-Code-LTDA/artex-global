@@ -2951,7 +2951,7 @@
       "modeLabel": "Modo de engajamento",
       "modePentest": "Pentest (padrão)",
       "modeBounty": "Bug Bounty",
-      "modeRedTeam": "Red Team (experimental — em breve)",
+      "modeRedTeam": "Red Team (fases, ATT&CK, limpeza)",
       "campaignLabel": "Campanha",
       "campaignPlaceholder": "Selecione a campanha…",
       "budgetTime": "Limite de tempo da tarefa (s)",
@@ -4412,6 +4412,114 @@
       "feedback": "Com feedback",
       "accepted": "Aceitos/pagos",
       "payout": "Pagamento total"
+    }
+  },
+  "redteam": {
+    "title": "Engajamento Red Team",
+    "desc": "Fases ordenadas (recon → acesso inicial → pivot → objetivo), mapeamento ATT&CK, RoE/no-touch/deconfliction/janela, OPSEC, grafo de credenciais/pivôs/loot, limpeza e relatório.",
+    "loadFailed": "Falha ao carregar plano red team: {error}",
+    "planSaved": "Plano salvo",
+    "saveFailed": "Falha ao salvar: {error}",
+    "actionFailed": "Falha na ação: {error}",
+    "saving": "Salvando…",
+    "refresh": "Atualizar",
+    "deleted": "Removido",
+    "saved": "Salvo",
+    "usage": "Ações {actions} · Técnicas {techniques} · Findings {findings} · Limpeza {cleanup}",
+    "plan": {
+      "title": "Plano / RoE / OPSEC / Orçamento",
+      "phase": "Fase",
+      "status": "Status",
+      "deconfliction": "Deconfliction",
+      "objectives": "Objetivos (um por linha)",
+      "objectivesPlaceholder": "Obter acesso autorizado à aplicação alvo",
+      "noTouch": "Alvos no-touch (CIDR / host / domínio / curinga por linha)",
+      "windowStart": "Início da janela (RFC3339)",
+      "windowEnd": "Fim da janela (RFC3339)",
+      "timezone": "Fuso horário (IANA)",
+      "opsecLevel": "Nível OPSEC",
+      "maxActions": "Máx. ações",
+      "maxTechniques": "Máx. técnicas",
+      "maxFindings": "Máx. findings",
+      "evidenceRedaction": "Redação de evidências",
+      "cleanupRequired": "Limpeza obrigatória",
+      "roeNotes": "Notas RoE",
+      "opsecNotes": "Notas OPSEC",
+      "save": "Salvar plano"
+    },
+    "phases": {
+      "recon": "Reconhecimento",
+      "initial_access": "Acesso inicial",
+      "pivot": "Pivot",
+      "objective": "Objetivo"
+    },
+    "planStatus": {
+      "active": "Ativo",
+      "paused": "Pausado",
+      "completed": "Concluído",
+      "stopped": "Parado"
+    },
+    "opsec": {
+      "low": "Baixo",
+      "medium": "Médio",
+      "high": "Alto"
+    },
+    "techniques": {
+      "title": "Técnicas ATT&CK",
+      "attackId": "ID da técnica",
+      "target": "Alvo",
+      "notes": "Notas",
+      "status": "Status",
+      "add": "Adicionar técnica",
+      "added": "Técnica registrada",
+      "empty": "Nenhuma técnica registrada."
+    },
+    "techStatus": {
+      "planned": "Planejada",
+      "executed": "Executada",
+      "detected": "Detectada",
+      "failed": "Falhou",
+      "rolled_back": "Revertida"
+    },
+    "graph": {
+      "title": "Grafo de credenciais / pivôs / loot",
+      "kind": "Tipo",
+      "label": "Rótulo",
+      "parent": "Pai",
+      "noParent": "Sem pai",
+      "confidence": "Confiança",
+      "low": "Baixa",
+      "medium": "Média",
+      "high": "Alta",
+      "secretRef": "Referência do segredo (nunca segredo bruto)",
+      "add": "Adicionar nó",
+      "added": "Nó adicionado",
+      "empty": "Nenhum nó no grafo.",
+      "root": "raiz"
+    },
+    "graphKinds": {
+      "credential": "Credencial",
+      "pivot": "Pivô",
+      "loot": "Loot",
+      "target": "Alvo",
+      "identity": "Identidade"
+    },
+    "cleanup": {
+      "title": "Limpeza",
+      "action": "Ação",
+      "target": "Alvo",
+      "note": "Nota",
+      "add": "Adicionar item de limpeza",
+      "added": "Item de limpeza adicionado",
+      "empty": "Nenhum item de limpeza."
+    },
+    "cleanupStatus": {
+      "pending": "Pendente",
+      "done": "Feito",
+      "verified": "Verificado"
+    },
+    "report": {
+      "download": "Baixar relatório (MD)"
     }
   }
 }

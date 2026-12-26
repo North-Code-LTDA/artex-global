@@ -2214,3 +2214,107 @@ export interface EvalRun {
   details?: Record<string, unknown>;
   created_at: string;
 }
+
+// ---- P7: red team plan/phases, ATT&CK techniques, graph, cleanup ----
+export interface RedTeamCatalogEntry {
+  technique_id: string;
+  name: string;
+  tactic: string;
+  phase: string;
+  description: string;
+}
+
+export interface RedTeamCatalog {
+  phases: string[];
+  statuses: string[];
+  technique_statuses: string[];
+  graph_kinds: string[];
+  cleanup_statuses: string[];
+  tactics: string[];
+  tactic_phase: Record<string, string>;
+  catalog: RedTeamCatalogEntry[];
+}
+
+export interface RedTeamPlan {
+  task_id: number;
+  phase: string;
+  status: string;
+  objectives: string[];
+  roe: {
+    no_touch: string[];
+    window_start?: string;
+    window_end?: string;
+    timezone?: string;
+    notes?: string;
+  };
+  opsec: {
+    level: string;
+    evidence_redaction: boolean;
+    cleanup_required: boolean;
+    notes?: string;
+  };
+  budget: { max_actions: number; max_techniques: number; max_findings: number };
+  deconfliction: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RedTeamTechnique {
+  id: number;
+  task_id: number;
+  technique_id: string;
+  tactic: string;
+  phase: string;
+  status: string;
+  target: string;
+  notes: string;
+  finding_id?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RedTeamNode {
+  id: number;
+  task_id: number;
+  kind: string;
+  label: string;
+  parent_id?: number | null;
+  confidence: string;
+  secret_ref?: string;
+  attributes: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RedTeamCleanupItem {
+  id: number;
+  task_id: number;
+  action: string;
+  target: string;
+  status: string;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RedTeamUsage {
+  techniques: number;
+  actions: number;
+  findings: number;
+  cleanup_total: number;
+  cleanup_pending: number;
+  cleanup_verified: number;
+  graph_nodes: number;
+}
+
+export interface RedTeamView {
+  task_id: number;
+  engagement_mode: string;
+  plan: RedTeamPlan;
+  techniques: RedTeamTechnique[];
+  graph_nodes: RedTeamNode[];
+  cleanup: RedTeamCleanupItem[];
+  usage: RedTeamUsage;
+  summary: Record<string, unknown>;
+  markdown: string;
+}

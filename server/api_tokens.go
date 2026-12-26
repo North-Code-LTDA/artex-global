@@ -24,7 +24,7 @@ const (
 var validAPITokenScopes = []string{
 	"read", "tasks:write", "campaigns:write", "findings:write",
 	"evidence:read", "export:write", "config:read", "config:write",
-	"eval:read", "eval:write",
+	"eval:read", "eval:write", "redteam:write",
 }
 
 type apiTokenPrincipal struct {
@@ -115,6 +115,12 @@ func apiTokenScopeForRequest(method, path string) (string, bool) {
 		return "", false
 	}
 	if method == http.MethodGet {
+		if len(segs) == 3 && segs[1] == "redteam" && segs[2] == "attack-catalog" {
+			return "read", true
+		}
+		if len(segs) >= 4 && segs[1] == "tasks" && segs[3] == "redteam" {
+			return "read", true
+		}
 		// Legacy findings export can bundle evidence/reports; never expose it to
 		// a plain read token.
 		if len(segs) == 4 && segs[1] == "exploration" && segs[2] == "findings" && segs[3] == "export" {
@@ -159,6 +165,9 @@ func apiTokenScopeForRequest(method, path string) (string, bool) {
 		return "", false
 	}
 	// Mutations.
+	if len(segs) >= 4 && segs[1] == "tasks" && segs[3] == "redteam" {
+		return "redteam:write", true
+	}
 	if segs[1] == "tasks" {
 		if len(segs) == 2 && method == http.MethodPost {
 			return "tasks:write", true

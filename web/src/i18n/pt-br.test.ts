@@ -67,6 +67,7 @@ describe("pt-BR locale", () => {
       "p6Bridge.tokens.title",
       "p6Bridge.config.title",
       "p6Bridge.eval.title",
+      "redteam.title",
     ];
     for (const path of mainPaths) {
       const enVal = get(en, path);
@@ -78,7 +79,7 @@ describe("pt-BR locale", () => {
   });
 
   it("keeps placeholders, ICU/tag tokens and line breaks in secondary screens and p6Bridge", () => {
-    const namespaces = ["taskDetail", "agentEditor", "llmPage", "notifyPage", "approval", "p6Bridge"];
+    const namespaces = ["taskDetail", "agentEditor", "llmPage", "notifyPage", "approval", "p6Bridge", "redteam"];
     const tokenRe = /(?<!\{)\{[a-zA-Z_][a-zA-Z0-9_]*\}(?!\})|\{\{[^{}]+\}\}|<\/?[a-zA-Z][^>]*>/g;
     const tokens = (s: string) => (s.match(tokenRe) ?? []).sort();
     const walk = (a: unknown, b: unknown, path: string, out: string[]) => {

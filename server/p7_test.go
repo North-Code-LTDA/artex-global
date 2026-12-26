@@ -1,0 +1,203 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Autumn-27/artex/db"
+)
+
+func p7CreateRedTeamTask(t *testing.T, fx *p5APIFixture, name string) (string, int64) {
+	t.Helper()
+	task, err := fx.m.CreateTaskWithOptions(name, "authorized redteam objective", db.TaskCreateOptions{EngagementMode: db.EngagementModeRedteam})
+	if err != nil {
+		t.Fatalf("create redteam task: %v", err)
+	}
+	id, err := strconv.ParseInt(task.ID, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = fx.m.DeleteTask(task.ID, DeleteTaskOptions{}) })
+	return task.ID, id
+}
+
+func TestP7RedTeamPlanATTACKGraphCleanupBudgetReport(t *testing.T) {
+	fx := newP5APIFixture(t, true)
+	defer fx.close()
+	taskID, _ := p7CreateRedTeamTask(t, fx, "P7 redteam engagement")
+	_, otherTID := p7CreateRedTeamTask(t, fx, "P7 second redteam")
+
+	// Non-redteam task is rejected.
+	if rec := fx.do("GET", fmt.Sprintf("/api/tasks/%d/redteam", fx.taskID), nil); rec.Code != 400 {
+		t.Fatalf("bounty task redteam status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	// Catalog and default plan.
+	if rec := fx.do("GET", "/api/redteam/attack-catalog", nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), "T1078") || !strings.Contains(rec.Body.String(), "initial_access") {
+		t.Fatalf("attack catalog=%d %s", rec.Code, rec.Body.String())
+	}
+	rec := fx.do("GET", fmt.Sprintf("/api/tasks/%s/redteam", taskID), nil)
+	if rec.Code != 200 {
+		t.Fatalf("get redteam plan=%d %s", rec.Code, rec.Body.String())
+	}
+	var view struct {
+		Plan  db.RedTeamPlan `json:"plan"`
+		Usage struct {
+			Actions int `json:"actions"`
+		} `json:"usage"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Plan.Phase != "recon" || view.Plan.Status != "active" || view.Plan.Budget.MaxActions != 50 || view.Usage.Actions != 0 {
+		t.Fatalf("default plan wrong: %+v", view)
+	}
+	// Phase/RoE/OPSEC/budget update.
+	ws := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+	we := time.Now().UTC().Add(8 * time.Hour).Format(time.RFC3339)
+	rec = fx.do("PUT", fmt.Sprintf("/api/tasks/%s/redteam", taskID), map[string]any{
+		"phase": "initial_access", "status": "active", "deconfliction": "team-alpha/eng-01",
+		"objectives": []string{"Obtain authorized initial access"},
+		"roe": map[string]any{
+			"no_touch": []string{"10.0.0.0/8", "*.no-touch.example"}, "window_start": ws, "window_end": we,
+			"timezone": "America/Sao_Paulo", "notes": "authorized scope only",
+		},
+		"opsec":  map[string]any{"level": "high", "evidence_redaction": true, "cleanup_required": true, "notes": "minimize noise"},
+		"budget": map[string]any{"max_actions": 3, "max_techniques": 2, "max_findings": 5},
+	})
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"deconfliction":"team-alpha/eng-01"`) {
+		t.Fatalf("save plan=%d %s", rec.Code, rec.Body.String())
+	}
+	// Duplicate deconfliction across active redteam plans => 409.
+	if rec := fx.do("PUT", fmt.Sprintf("/api/tasks/%d/redteam", otherTID), map[string]any{"deconfliction": "TEAM-ALPHA/ENG-01"}); rec.Code != 409 {
+		t.Fatalf("duplicate deconfliction=%d %s", rec.Code, rec.Body.String())
+	}
+	// Backward phase transition rejected.
+	if rec := fx.do("PUT", fmt.Sprintf("/api/tasks/%s/redteam", taskID), map[string]any{"phase": "recon"}); rec.Code != 400 {
+		t.Fatalf("backward phase=%d %s", rec.Code, rec.Body.String())
+	}
+	// ATT&CK techniques: known mapping, no-touch reject, phase/tactic mismatch, budget.
+	rec = fx.do("POST", fmt.Sprintf("/api/tasks/%s/redteam/techniques", taskID), map[string]any{
+		"technique_id": "T1078", "target": "https://app.example/login", "notes": "valid test account", "status": "executed",
+	})
+	if rec.Code != 201 || !strings.Contains(rec.Body.String(), `"tactic":"initial_access"`) {
+		t.Fatalf("add technique=%d %s", rec.Code, rec.Body.String())
+	}
+	var tech1 struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &tech1)
+	if rec := fx.do("POST", fmt.Sprintf("/api/tasks/%s/redteam/techniques", taskID), map[string]any{
+		"technique_id": "T1078", "target": "10.1.2.3",
+	}); rec.Code != 400 || !strings.Contains(strings.ToLower(rec.Body.String()), "no-touch") {
+		t.Fatalf("no-touch technique=%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := fx.do("POST", fmt.Sprintf("/api/tasks/%s/redteam/techniques", taskID), map[string]any{"technique_id": "T1190", "tactic": "initial_access", "phase": "objective"}); rec.Code != 400 {
+		t.Fatalf("tactic/phase mismatch=%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := fx.do("POST", fmt.Sprintf("/api/tasks/%s/redteam/techniques", taskID), map[string]any{"technique_id": "T1021", "target": "jump.example"}); rec.Code != 201 {
+		t.Fatalf("second technique=%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := fx.do("POST", fmt.Sprintf("/api/tasks/%s/redteam/techniques", taskID), map[string]any{"technique_id": "T1595"}); rec.Code != 409 || !strings.Contains(strings.ToLower(rec.Body.String()), "budget") {
+		t.Fatalf("technique budget=%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := fx.do("PATCH", fmt.Sprintf("/api/tasks/%s/redteam/techniques/%d", taskID, tech1.ID), map[string]any{"status": "detected", "notes": "detected by blue team"}); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"status":"detected"`) {
+		t.Fatalf("patch technique=%d %s", rec.Code, rec.Body.String())
+	}
+	// Graph: credential -> pivot -> loot, raw secret/sensitive attributes rejected, parent cycle rejected.
+	rec = fx.do("POST", fmt.Sprintf("/api/tasks/%s/redteam/graph", taskID), map[string]any{
+		"kind": "credential", "label": "test account", "confidence": "high", "secret_ref": "vault://eng/cred1", "attributes": map[string]any{"role": "tester"},
+	})
+	if rec.Code != 201 {
+		t.Fatalf("add credential=%d %s", rec.Code, rec.Body.String())
+	}
+	var cred struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &cred)
+	if rec := fx.do("POST", fmt.Sprintf("/api/tasks/%s/redteam/graph", taskID), map[string]any{
+		"kind": "credential", "label": "bad", "secret_ref": "",
+	}); rec.Code != 400 {
+		t.Fatalf("credential without secret_ref=%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := fx.do("POST", fmt.Sprintf("/api/tasks/%s/redteam/graph", taskID), map[string]any{
+		"kind": "loot", "label": "raw", "secret_ref": "vault://x", "attributes": map[string]any{"password": "hunter2"},
+	}); rec.Code != 400 || !strings.Contains(strings.ToLower(rec.Body.String()), "not allowed") {
+		t.Fatalf("raw secret attr=%d %s", rec.Code, rec.Body.String())
+	}
+	rec = fx.do("POST", fmt.Sprintf("/api/tasks/%s/redteam/graph", taskID), map[string]any{
+		"kind": "pivot", "label": "jump host", "parent_id": cred.ID, "confidence": "medium",
+	})
+	if rec.Code != 201 {
+		t.Fatalf("add pivot=%d %s", rec.Code, rec.Body.String())
+	}
+	var pivot struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &pivot)
+	if rec := fx.do("PATCH", fmt.Sprintf("/api/tasks/%s/redteam/graph/%d", taskID, cred.ID), map[string]any{"parent_id": pivot.ID}); rec.Code != 400 || !strings.Contains(strings.ToLower(rec.Body.String()), "cycle") {
+		t.Fatalf("graph cycle=%d %s", rec.Code, rec.Body.String())
+	}
+	rec = fx.do("POST", fmt.Sprintf("/api/tasks/%s/redteam/graph", taskID), map[string]any{
+		"kind": "loot", "label": "proof screenshot", "parent_id": pivot.ID, "confidence": "high", "secret_ref": "vault://eng/loot1",
+	})
+	if rec.Code != 201 {
+		t.Fatalf("add loot=%d %s", rec.Code, rec.Body.String())
+	}
+	// Cleanup gate for completion.
+	rec = fx.do("POST", fmt.Sprintf("/api/tasks/%s/redteam/cleanup", taskID), map[string]any{
+		"action": "remove test upload", "target": "app.example", "note": "awaiting verification",
+	})
+	if rec.Code != 201 {
+		t.Fatalf("add cleanup=%d %s", rec.Code, rec.Body.String())
+	}
+	var cleanup struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &cleanup)
+	if rec := fx.do("PUT", fmt.Sprintf("/api/tasks/%s/redteam", taskID), map[string]any{"phase": "objective", "status": "completed"}); rec.Code != 409 || !strings.Contains(strings.ToLower(rec.Body.String()), "cleanup") {
+		t.Fatalf("completion with pending cleanup=%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := fx.do("PATCH", fmt.Sprintf("/api/tasks/%s/redteam/cleanup/%d", taskID, cleanup.ID), map[string]any{"status": "verified"}); rec.Code != 200 {
+		t.Fatalf("verify cleanup=%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := fx.do("PUT", fmt.Sprintf("/api/tasks/%s/redteam", taskID), map[string]any{"budget": map[string]any{"max_actions": 3, "max_techniques": 1, "max_findings": 5}}); rec.Code != 409 || !strings.Contains(strings.ToLower(rec.Body.String()), "budget") {
+		t.Fatalf("budget reduction below usage=%d %s", rec.Code, rec.Body.String())
+	}
+	rec = fx.do("PUT", fmt.Sprintf("/api/tasks/%s/redteam", taskID), map[string]any{"phase": "objective", "status": "completed"})
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"status":"completed"`) {
+		t.Fatalf("complete engagement=%d %s", rec.Code, rec.Body.String())
+	}
+	// Report Markdown and JSON summary.
+	rec = fx.do("GET", fmt.Sprintf("/api/tasks/%s/redteam/report?format=md", taskID), nil)
+	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/markdown") {
+		t.Fatalf("report md=%d headers=%v", rec.Code, rec.Header())
+	}
+	for _, want := range []string{"# Relatório Red Team", "team-alpha/eng-01", "T1078", "vault://eng/cred1", "remove test upload", "10.0.0.0/8"} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("report missing %q:\n%s", want, rec.Body.String())
+		}
+	}
+	rec = fx.do("GET", fmt.Sprintf("/api/tasks/%s/redteam/report?format=json", taskID), nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"cleanup_ready_for_completion":true`) {
+		t.Fatalf("report json=%d %s", rec.Code, rec.Body.String())
+	}
+	// API token scopes: read can GET plan/catalog, denied mutations; redteam:write can POST.
+	_, readTok := p6CreateToken(t, fx, []string{"read"}, 3600)
+	if rec := p6DoToken(fx, "GET", fmt.Sprintf("/api/tasks/%s/redteam", taskID), readTok, nil); rec.Code != 200 {
+		t.Fatalf("read token redteam GET=%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := p6DoToken(fx, "GET", "/api/redteam/attack-catalog", readTok, nil); rec.Code != 200 {
+		t.Fatalf("read token catalog=%d", rec.Code)
+	}
+	if rec := p6DoToken(fx, "POST", fmt.Sprintf("/api/tasks/%s/redteam/cleanup", taskID), readTok, map[string]any{"action": "x"}); rec.Code != 403 {
+		t.Fatalf("read token redteam mutation=%d want 403", rec.Code)
+	}
+	_, rtWrite := p6CreateToken(t, fx, []string{"redteam:write"}, 3600)
+	if rec := p6DoToken(fx, "POST", fmt.Sprintf("/api/tasks/%s/redteam/cleanup", taskID), rtWrite, map[string]any{"action": "rotate test credential", "target": "app.example"}); rec.Code != 201 {
+		t.Fatalf("redteam:write cleanup POST=%d %s", rec.Code, rec.Body.String())
+	}
+}

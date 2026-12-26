@@ -58,6 +58,10 @@ DROP TABLE IF EXISTS submission_audit;
 ALTER TABLE findings DROP COLUMN IF EXISTS report_final;
 ALTER TABLE findings DROP COLUMN IF EXISTS verified_at;
 ALTER TABLE findings DROP COLUMN IF EXISTS verification_status;
+DROP TABLE IF EXISTS redteam_techniques;
+DROP TABLE IF EXISTS redteam_graph_nodes;
+DROP TABLE IF EXISTS redteam_cleanup_items;
+DROP TABLE IF EXISTS redteam_plans;
 DROP TABLE IF EXISTS eval_runs;
 DROP TABLE IF EXISTS api_token_audit;
 DROP TABLE IF EXISTS api_tokens;
@@ -153,6 +157,10 @@ ALTER TABLE agent_prompts ADD CONSTRAINT agent_prompts_agent_id_version_key UNIQ
 		"api_tokens",
 		"api_token_audit",
 		"eval_runs",
+		"redteam_plans",
+		"redteam_techniques",
+		"redteam_graph_nodes",
+		"redteam_cleanup_items",
 	} {
 		var reg sql.NullString
 		if err := tx.QueryRow(`SELECT to_regclass($1)::text`, table).Scan(&reg); err != nil {

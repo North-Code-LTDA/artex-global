@@ -2951,7 +2951,7 @@
       "modeLabel": "参与模式",
       "modePentest": "渗透测试(默认)",
       "modeBounty": "漏洞赏金",
-      "modeRedTeam": "红队(实验 — 即将推出)",
+      "modeRedTeam": "红队（阶段、ATT&CK、清理）",
       "campaignLabel": "活动",
       "campaignPlaceholder": "选择活动…",
       "budgetTime": "任务时间上限(秒)",
@@ -4412,6 +4412,114 @@
       "feedback": "有反馈",
       "accepted": "接受/付款",
       "payout": "总赏金"
+    }
+  },
+  "redteam": {
+    "title": "Red Team engagement",
+    "desc": "Ordered phases (recon → initial access → pivot → objective), ATT&CK mapping, RoE/no-touch/deconfliction/window, OPSEC, credential/pivot/loot graph, cleanup and report.",
+    "loadFailed": "Failed to load red team plan: {error}",
+    "planSaved": "Plan saved",
+    "saveFailed": "Save failed: {error}",
+    "actionFailed": "Action failed: {error}",
+    "saving": "Saving…",
+    "refresh": "Refresh",
+    "deleted": "Removed",
+    "saved": "Saved",
+    "usage": "Actions {actions} · Techniques {techniques} · Findings {findings} · Cleanup {cleanup}",
+    "plan": {
+      "title": "Plan / RoE / OPSEC / Budget",
+      "phase": "Phase",
+      "status": "Status",
+      "deconfliction": "Deconfliction",
+      "objectives": "Objectives (one per line)",
+      "objectivesPlaceholder": "Gain authorized access to target application",
+      "noTouch": "No-touch targets (CIDR / host / domain / wildcard per line)",
+      "windowStart": "Window start (RFC3339)",
+      "windowEnd": "Window end (RFC3339)",
+      "timezone": "Timezone (IANA)",
+      "opsecLevel": "OPSEC level",
+      "maxActions": "Max actions",
+      "maxTechniques": "Max techniques",
+      "maxFindings": "Max findings",
+      "evidenceRedaction": "Evidence redaction",
+      "cleanupRequired": "Cleanup required",
+      "roeNotes": "RoE notes",
+      "opsecNotes": "OPSEC notes",
+      "save": "Save plan"
+    },
+    "phases": {
+      "recon": "Recon",
+      "initial_access": "Initial access",
+      "pivot": "Pivot",
+      "objective": "Objective"
+    },
+    "planStatus": {
+      "active": "Active",
+      "paused": "Paused",
+      "completed": "Completed",
+      "stopped": "Stopped"
+    },
+    "opsec": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High"
+    },
+    "techniques": {
+      "title": "ATT&CK techniques",
+      "attackId": "Technique ID",
+      "target": "Target",
+      "notes": "Notes",
+      "status": "Status",
+      "add": "Add technique",
+      "added": "Technique recorded",
+      "empty": "No techniques recorded."
+    },
+    "techStatus": {
+      "planned": "Planned",
+      "executed": "Executed",
+      "detected": "Detected",
+      "failed": "Failed",
+      "rolled_back": "Rolled back"
+    },
+    "graph": {
+      "title": "Credential / pivot / loot graph",
+      "kind": "Kind",
+      "label": "Label",
+      "parent": "Parent",
+      "noParent": "No parent",
+      "confidence": "Confidence",
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High",
+      "secretRef": "Secret reference (never raw secret)",
+      "add": "Add node",
+      "added": "Node added",
+      "empty": "No graph nodes.",
+      "root": "root"
+    },
+    "graphKinds": {
+      "credential": "Credential",
+      "pivot": "Pivot",
+      "loot": "Loot",
+      "target": "Target",
+      "identity": "Identity"
+    },
+    "cleanup": {
+      "title": "Cleanup",
+      "action": "Action",
+      "target": "Target",
+      "note": "Note",
+      "add": "Add cleanup item",
+      "added": "Cleanup item added",
+      "empty": "No cleanup items."
+    },
+    "cleanupStatus": {
+      "pending": "Pending",
+      "done": "Done",
+      "verified": "Verified"
+    },
+    "report": {
+      "download": "Download report (MD)"
     }
   }
 }

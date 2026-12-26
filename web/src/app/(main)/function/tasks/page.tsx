@@ -3456,9 +3456,7 @@ function CreateTaskSheet({
                   >
                     <option value="pentest">{t("create.modePentest")}</option>
                     <option value="bounty">{t("create.modeBounty")}</option>
-                    <option value="redteam" disabled>
-                      {t("create.modeRedTeam")}
-                    </option>
+                    <option value="redteam">{t("create.modeRedTeam")}</option>
                   </select>
                 </div>
                 {engagementMode === "bounty" && (
