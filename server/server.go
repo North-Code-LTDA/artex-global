@@ -219,6 +219,12 @@ type Server struct {
 	// revokedToolTokens tracks short-lived wrapper tokens revoked after a run.
 	toolRevokedMu     sync.Mutex
 	revokedToolTokens map[string]int64
+	// toolchainTokenMu guards the server-side per-run token registry keyed by
+	// the 0600 token file path, so revocation never depends on reading the file
+	// (which the agent could truncate/delete/overwrite) and stale files/entries
+	// can be garbage-collected.
+	toolchainTokenMu     sync.Mutex
+	toolchainTokenByFile map[string]toolchainTokenEntry
 	// campaignEval evaluates shared campaign and per-task hard budgets for bounty tasks.
 	campaignEval   *CampaignEvaluator
 	egressEngine   *egress.Engine
@@ -258,7 +264,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{}, toolchainTokenByFile: map[string]toolchainTokenEntry{},
 		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
@@ -266,6 +272,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
 		verificationWake: make(chan struct{}, 1)}
 	agent.CapabilityFeature = s.capabilityFeatureEnabled
+	s.gcToolchainTokenFiles()
 	s.applyCapabilityHooks()
 	s.engine.SetDeepDiveFeatureResolver(s.deepDiveEnabledForMode)
 	s.egressEngine = egress.NewEngine()

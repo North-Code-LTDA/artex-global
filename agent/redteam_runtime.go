@@ -2,12 +2,12 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/redteam"
 )
 
 // RedTeamStore is the persistence surface the red-team runtime tools use. It is
@@ -121,6 +121,29 @@ func redTeamUsage(plan *db.RedTeamPlan, techs []*db.RedTeamTechnique, cleanup []
 	}
 }
 
+func rtSafeText(s string) string {
+	return redteam.RedactSecrets(strings.TrimSpace(s))
+}
+
+func rtSafeList(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		out = append(out, rtSafeText(v))
+	}
+	return out
+}
+
+func rtSafeRef(ref string) string {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return ""
+	}
+	if !redteam.ValidSecretRef(ref) {
+		return "[INVALID_SECRET_REF_REDACTED]"
+	}
+	return ref
+}
+
 func redTeamContextLine(labels [2]string, args ...any) string {
 	if PromptLanguage() == "pt-BR" {
 		return fmt.Sprintf(labels[0], args...)
@@ -166,16 +189,16 @@ func BuildRedTeamRuntimeContext(d RedTeamContextData) string {
 	}
 	if pt {
 		fmt.Fprintf(&b, "Papel: %s · Tarefa redteam (engagement_mode=redteam).\n", role)
-		fmt.Fprintf(&b, "- Fase atual: %s · Status: %s · Deconfliction: %s\n", p.Phase, p.Status, dashIfEmpty(p.Deconfliction))
-		fmt.Fprintf(&b, "- Objetivos: %s\n", redTeamJoin(p.Objectives, [2]string{"(nenhum)", "(none)"}))
+		fmt.Fprintf(&b, "- Fase atual: %s · Status: %s · Deconfliction: %s\n", p.Phase, p.Status, dashIfEmpty(rtSafeText(p.Deconfliction)))
+		fmt.Fprintf(&b, "- Objetivos: %s\n", redTeamJoin(rtSafeList(p.Objectives), [2]string{"(nenhum)", "(none)"}))
 		fmt.Fprintf(&b, "- RoE janela: %s → %s · timezone: %s\n", dashIfEmpty(p.RoE.WindowStart), dashIfEmpty(p.RoE.WindowEnd), dashIfEmpty(p.RoE.Timezone))
-		fmt.Fprintf(&b, "- No-touch (host/domínio/curinga/IP/CIDR; URL bloqueia o host inteiro e subdomínios): %s\n", redTeamJoin(p.RoE.NoTouch, [2]string{"(nenhum)", "(none)"}))
+		fmt.Fprintf(&b, "- No-touch (host/domínio/curinga/IP/CIDR; URL bloqueia o host inteiro e subdomínios): %s\n", redTeamJoin(rtSafeList(p.RoE.NoTouch), [2]string{"(nenhum)", "(none)"}))
 		if strings.TrimSpace(p.RoE.Notes) != "" {
-			fmt.Fprintf(&b, "- Notas RoE: %s\n", strings.TrimSpace(p.RoE.Notes))
+			fmt.Fprintf(&b, "- Notas RoE: %s\n", rtSafeText(p.RoE.Notes))
 		}
 		fmt.Fprintf(&b, "- OPSEC: nível=%s · redação de evidência=%v · limpeza obrigatória=%v\n", p.OpSec.Level, p.OpSec.EvidenceRedaction, p.OpSec.CleanupRequired)
 		if strings.TrimSpace(p.OpSec.Notes) != "" {
-			fmt.Fprintf(&b, "- Notas OPSEC: %s\n", strings.TrimSpace(p.OpSec.Notes))
+			fmt.Fprintf(&b, "- Notas OPSEC: %s\n", rtSafeText(p.OpSec.Notes))
 		}
 		fmt.Fprintf(&b, "- Orçamento: ações %d/%d · técnicas %d/%d · findings %d/%d · nós no grafo %d\n",
 			usage["actions"], p.Budget.MaxActions, usage["techniques"], p.Budget.MaxTechniques,
@@ -192,16 +215,16 @@ func BuildRedTeamRuntimeContext(d RedTeamContextData) string {
 		}
 	} else {
 		fmt.Fprintf(&b, "Role: %s · Red-team task (engagement_mode=redteam).\n", role)
-		fmt.Fprintf(&b, "- Current phase: %s · Status: %s · Deconfliction: %s\n", p.Phase, p.Status, dashIfEmpty(p.Deconfliction))
-		fmt.Fprintf(&b, "- Objectives: %s\n", redTeamJoin(p.Objectives, [2]string{"(none)", "(none)"}))
+		fmt.Fprintf(&b, "- Current phase: %s · Status: %s · Deconfliction: %s\n", p.Phase, p.Status, dashIfEmpty(rtSafeText(p.Deconfliction)))
+		fmt.Fprintf(&b, "- Objectives: %s\n", redTeamJoin(rtSafeList(p.Objectives), [2]string{"(none)", "(none)"}))
 		fmt.Fprintf(&b, "- RoE window: %s → %s · timezone: %s\n", dashIfEmpty(p.RoE.WindowStart), dashIfEmpty(p.RoE.WindowEnd), dashIfEmpty(p.RoE.Timezone))
-		fmt.Fprintf(&b, "- No-touch (host/domain/wildcard/IP/CIDR; URL blocks the entire host and subdomains): %s\n", redTeamJoin(p.RoE.NoTouch, [2]string{"(none)", "(none)"}))
+		fmt.Fprintf(&b, "- No-touch (host/domain/wildcard/IP/CIDR; URL blocks the entire host and subdomains): %s\n", redTeamJoin(rtSafeList(p.RoE.NoTouch), [2]string{"(none)", "(none)"}))
 		if strings.TrimSpace(p.RoE.Notes) != "" {
-			fmt.Fprintf(&b, "- RoE notes: %s\n", strings.TrimSpace(p.RoE.Notes))
+			fmt.Fprintf(&b, "- RoE notes: %s\n", rtSafeText(p.RoE.Notes))
 		}
 		fmt.Fprintf(&b, "- OPSEC: level=%s · evidence redaction=%v · cleanup required=%v\n", p.OpSec.Level, p.OpSec.EvidenceRedaction, p.OpSec.CleanupRequired)
 		if strings.TrimSpace(p.OpSec.Notes) != "" {
-			fmt.Fprintf(&b, "- OPSEC notes: %s\n", strings.TrimSpace(p.OpSec.Notes))
+			fmt.Fprintf(&b, "- OPSEC notes: %s\n", rtSafeText(p.OpSec.Notes))
 		}
 		fmt.Fprintf(&b, "- Budget: actions %d/%d · techniques %d/%d · findings %d/%d · graph nodes %d\n",
 			usage["actions"], p.Budget.MaxActions, usage["techniques"], p.Budget.MaxTechniques,
@@ -229,11 +252,11 @@ func BuildRedTeamRuntimeContext(d RedTeamContextData) string {
 				fmt.Fprintf(&b, "- … (+%d)\n", len(d.Techniques)-i)
 				break
 			}
-			target := strings.TrimSpace(t.Target)
+			target := rtSafeText(t.Target)
 			if target == "" {
 				target = "—"
 			}
-			notes := strings.TrimSpace(t.Notes)
+			notes := rtSafeText(t.Notes)
 			if len(notes) > 160 {
 				notes = notes[:160] + "…"
 			}
@@ -263,22 +286,19 @@ func BuildRedTeamRuntimeContext(d RedTeamContextData) string {
 				parent = fmt.Sprintf(" pai=#%d", *n.ParentID)
 			}
 			ref := ""
-			if strings.TrimSpace(n.SecretRef) != "" {
-				ref = " ref=" + n.SecretRef
+			if safeRef := rtSafeRef(n.SecretRef); safeRef != "" {
+				ref = " ref=" + safeRef
 			}
-			attrs := ""
-			if len(n.Attributes) > 0 {
-				if raw, err := json.Marshal(n.Attributes); err == nil && len(raw) > 0 && len(raw) < 400 {
-					attrs = " attrs=" + string(raw)
-				}
-			}
-			fmt.Fprintf(&b, "- #%d %s %q [%s]%s%s%s\n", n.ID, n.Kind, n.Label, n.Confidence, parent, ref, attrs)
+			// Attributes are intentionally not echoed into prompts: legacy rows may
+			// still contain raw secret values under arbitrary keys; only the
+			// validated/opaque label and secret_ref (redacted if invalid) are injected.
+			fmt.Fprintf(&b, "- #%d %s %q [%s]%s%s\n", n.ID, n.Kind, rtSafeText(n.Label), n.Confidence, parent, ref)
 		}
 	}
 	pending := make([]string, 0)
 	for _, c := range d.Cleanup {
 		if c.Status != "verified" {
-			pending = append(pending, fmt.Sprintf("#%d %s (%s) target=%s note=%s", c.ID, c.Action, c.Status, dashIfEmpty(c.Target), dashIfEmpty(c.Note)))
+			pending = append(pending, fmt.Sprintf("#%d %s (%s) target=%s note=%s", c.ID, rtSafeText(c.Action), c.Status, dashIfEmpty(rtSafeText(c.Target)), dashIfEmpty(rtSafeText(c.Note))))
 		}
 	}
 	if len(pending) > 0 {

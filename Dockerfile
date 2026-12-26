@@ -89,7 +89,7 @@ RUN apt-get update \
     && chmod +x /tmp/install-node.sh \
     && /tmp/install-node.sh "${TARGETARCH:-amd64}" /usr/local \
     && rm -f /tmp/apt-packages.txt /tmp/install-node.sh \
-    && npm install -g --no-fund --no-audit \
+    && npm install -g --no-fund --no-audit --ignore-scripts \
          playwright@1.66.1 @playwright/mcp@0.0.88 @playwright/cli@0.1.27 \
     && playwright-cli --help >/dev/null \
     && playwright install --with-deps chromium \

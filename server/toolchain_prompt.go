@@ -15,6 +15,116 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
+type toolchainTokenEntry struct {
+	token     string
+	expiresAt time.Time
+}
+
+// registerToolchainToken records the token behind a per-run file handle. The
+// registry is authoritative for revocation: cleanup must never rely on reading
+// the file (the agent can delete/truncate/overwrite it).
+func (s *Server) registerToolchainToken(path, token string, ttl time.Duration) {
+	path, token = strings.TrimSpace(path), strings.TrimSpace(token)
+	if s == nil || path == "" || token == "" {
+		return
+	}
+	if ttl <= 0 {
+		ttl = toolTokenTTL
+	}
+	s.toolchainTokenMu.Lock()
+	if s.toolchainTokenByFile == nil {
+		s.toolchainTokenByFile = map[string]toolchainTokenEntry{}
+	}
+	s.toolchainTokenByFile[path] = toolchainTokenEntry{token: token, expiresAt: time.Now().Add(ttl)}
+	s.toolchainTokenMu.Unlock()
+}
+
+// toolchainTokenFileRoot returns the private runtime token dir, if resolvable.
+func (s *Server) toolchainTokenFileRoot() string {
+	base := ""
+	if s != nil && s.m != nil {
+		base = s.m.dir
+	}
+	if base == "" {
+		base = os.TempDir()
+	}
+	return filepath.Clean(filepath.Join(base, "runtime", "toolchain-tokens"))
+}
+
+func pathInsideDir(dir, ref string) (string, bool) {
+	dir, ref = filepath.Clean(dir), filepath.Clean(strings.TrimSpace(ref))
+	rel, err := filepath.Rel(dir, ref)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return ref, true
+}
+
+// looksLikeToolToken accepts only the stateless HMAC token shape (v1.task.intent.exp.hmac)
+// so cleanup fallback never treats a filesystem path as a token.
+func looksLikeToolToken(ref string) bool {
+	parts := strings.Split(strings.TrimSpace(ref), ".")
+	if len(parts) != 5 || parts[0] != "v1" {
+		return false
+	}
+	for _, p := range parts[1:4] {
+		if p == "" {
+			return false
+		}
+		if _, err := strconv.ParseInt(p, 10, 64); err != nil {
+			return false
+		}
+	}
+	if len(parts[4]) != 64 {
+		return false
+	}
+	if _, err := hex.DecodeString(parts[4]); err != nil {
+		return false
+	}
+	return true
+}
+
+// gcToolchainTokenFiles removes expired map entries and orphan/stale files from
+// the private runtime token directory. Called at server boot (New) and reusable
+// by tests/ops; it never follows symlinks and never touches the runtime bin dir.
+func (s *Server) gcToolchainTokenFiles() {
+	if s == nil {
+		return
+	}
+	now := time.Now()
+	expiredPaths := []string{}
+	active := map[string]bool{}
+	s.toolchainTokenMu.Lock()
+	for path, e := range s.toolchainTokenByFile {
+		if !e.expiresAt.IsZero() && !e.expiresAt.After(now) {
+			expiredPaths = append(expiredPaths, path)
+			delete(s.toolchainTokenByFile, path)
+			continue
+		}
+		active[filepath.Clean(path)] = true
+	}
+	s.toolchainTokenMu.Unlock()
+	for _, p := range expiredPaths {
+		if p, ok := pathInsideDir(s.toolchainTokenFileRoot(), p); ok {
+			_ = os.Remove(p)
+		}
+	}
+	dir := s.toolchainTokenFileRoot()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		if !active[filepath.Clean(p)] {
+			_ = os.Remove(p)
+		}
+	}
+}
+
 // toolchainPromptBlock is appended when the wrapper toolchain is enabled for the
 // task engagement mode. It describes only the structured wrappers, never raw non-proxied
 // tools; browser/Playwright remain disabled in bounty (P1.2 gate).
@@ -210,24 +320,34 @@ func toolTokenRevocationUntil(token string) time.Time {
 	return now.Add(5 * time.Minute)
 }
 
-// cleanupToolchainSecret handles the per-run cleanup callback: for a 0600 token
-// file it reads+revokes the token and removes the file; for a legacy raw token
-// string it revokes it directly. Never logs the token.
+// cleanupToolchainSecret handles the per-run cleanup callback: revokes the
+// token from the server-side file registry (never reading the file, which may
+// have been deleted/truncated/overwritten by the agent), removes the file if it
+// is inside the private runtime dir, and only falls back to treating the ref as
+// a token when it has the exact stateless token shape (never a filesystem path).
 func (s *Server) cleanupToolchainSecret(ref string) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" || s == nil {
 		return
 	}
-	if info, err := os.Lstat(ref); err == nil && info.Mode().IsRegular() {
-		if raw, rerr := os.ReadFile(ref); rerr == nil {
-			if tok := strings.TrimSpace(string(raw)); tok != "" {
-				s.revokeToolToken(tok, toolTokenRevocationUntil(tok))
-			}
+	token := ""
+	s.toolchainTokenMu.Lock()
+	if s.toolchainTokenByFile != nil {
+		if entry, ok := s.toolchainTokenByFile[ref]; ok {
+			token = entry.token
+			delete(s.toolchainTokenByFile, ref)
 		}
-		_ = os.Remove(ref)
-		return
 	}
-	s.revokeToolToken(ref, toolTokenRevocationUntil(ref))
+	s.toolchainTokenMu.Unlock()
+	if token == "" && looksLikeToolToken(ref) {
+		token = ref
+	}
+	if token != "" {
+		s.revokeToolToken(token, toolTokenRevocationUntil(token))
+	}
+	if p, ok := pathInsideDir(s.toolchainTokenFileRoot(), ref); ok {
+		_ = os.Remove(p)
+	}
 }
 
 // toolchainEnv returns the environment for wrapper invocations (never logged).
@@ -252,7 +372,8 @@ func (s *Server) toolchainEnv(taskID, intentID int64, mode string) []string {
 	if mode == db.EngagementModeBounty {
 		return env
 	}
-	tok, err := s.toolTokenForTTL(taskID, intentID, s.toolchainTokenTTL(mode))
+	ttl := s.toolchainTokenTTL(mode)
+	tok, err := s.toolTokenForTTL(taskID, intentID, ttl)
 	if err != nil || tok == "" {
 		log.Printf("[toolchain] failed to issue per-run wrapper token task=%d mode=%s: %v", taskID, mode, err)
 		return env
@@ -262,6 +383,7 @@ func (s *Server) toolchainEnv(taskID, intentID int64, mode string) []string {
 		log.Printf("[toolchain] failed to write per-run token file task=%d mode=%s: %v", taskID, mode, err)
 		return env
 	}
+	s.registerToolchainToken(tokenFile, tok, ttl)
 	timeout := s.capabilityLimitInt(CapLimitToolchainDefaultTimeout, mode)
 	if timeout <= 0 {
 		timeout = 300

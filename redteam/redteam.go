@@ -33,7 +33,13 @@ var (
 var (
 	reTechnique = regexp.MustCompile(`^T\d{4}(\.\d{3})?$`)
 	reDeconf    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$`)
-	reSecretRef = regexp.MustCompile(`^(vault|secret|ref|credential|cred|kms|keychain)://[A-Za-z0-9][A-Za-z0-9._/@#:-]{0,180}$`)
+	reSecretRef = regexp.MustCompile(`^(vault|secret|ref|credential|cred|kms|keychain)://[A-Za-z0-9][A-Za-z0-9._/#-]{0,180}$`)
+	// secretFreeTextRe rejects credentials in free-form redteam text (notes,
+	// labels, targets, cleanup, objectives/RoE/OPSEC). It extends the existing
+	// attribute check with userinfo@host, opaque-scheme user:pass and common tokens.
+	secretFreeTextRe = regexp.MustCompile(`(?i)(eyJ[A-Za-z0-9_-]{8,}\.|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(password|passwd|passcode|secret|token|api[_-]?key|apikey|authorization|cookie|session|bearer)\s*["']?\s*[:=](?:[^/]|$)|\bBearer\s+[A-Za-z0-9._~+/-]{8,}|\b(ghp_|gho_|github_pat_|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{16,}|xox[baprs]-)|\b[a-z][a-z0-9+.-]*://[^/\s@]*:[^/\s@]*@|\b(?:vault|secret|ref|credential|cred|kms|keychain)://[^/\s]*:[^/\s]*|\b[A-Za-z0-9._%+-]+:[^\s@/]{3,}@[A-Za-z0-9.-]+)`)
+	// secretAssignRe redacts the whole value of key=value / key: value pairs.
+	secretAssignRe = regexp.MustCompile(`(?i)\b(password|passwd|passcode|secret|token|api[_-]?key|apikey|authorization|cookie|session|bearer)\s*["']?\s*[:=](?:[^/]|$)\s*[^\s,;\"']+`)
 )
 
 type CatalogEntry struct {
@@ -149,6 +155,9 @@ func ValidatePlan(p *db.RedTeamPlan) error {
 		if o == "" || utf8.RuneCountInString(o) > 500 || !cleanText(o) {
 			return errors.New("invalid objective")
 		}
+		if err := rejectSecret("objective", o); err != nil {
+			return err
+		}
 		if seen[o] {
 			return errors.New("duplicate objective")
 		}
@@ -170,6 +179,9 @@ func ValidatePlan(p *db.RedTeamPlan) error {
 	}
 	if p.RoE.Notes != "" && (utf8.RuneCountInString(p.RoE.Notes) > 2000 || !cleanText(p.RoE.Notes)) {
 		return errors.New("invalid roe notes")
+	}
+	if err := rejectSecret("roe.notes", p.RoE.Notes); err != nil {
+		return err
 	}
 	var start, end time.Time
 	var err error
@@ -205,6 +217,9 @@ func ValidatePlan(p *db.RedTeamPlan) error {
 	if p.OpSec.Notes != "" && (utf8.RuneCountInString(p.OpSec.Notes) > 2000 || !cleanText(p.OpSec.Notes)) {
 		return errors.New("invalid opsec notes")
 	}
+	if err := rejectSecret("opsec.notes", p.OpSec.Notes); err != nil {
+		return err
+	}
 	for name, v := range map[string]int{"max_actions": p.Budget.MaxActions, "max_techniques": p.Budget.MaxTechniques, "max_findings": p.Budget.MaxFindings} {
 		if v < 0 || v > 100000 {
 			return fmt.Errorf("budget.%s must be between 0 and 100000", name)
@@ -214,6 +229,9 @@ func ValidatePlan(p *db.RedTeamPlan) error {
 		p.Deconfliction = strings.TrimSpace(p.Deconfliction)
 		if !reDeconf.MatchString(p.Deconfliction) {
 			return errors.New("deconfliction must match [A-Za-z0-9._:/-]{1,100}")
+		}
+		if err := rejectSecret("deconfliction", p.Deconfliction); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -274,6 +292,9 @@ func NormalizeTechnique(id, tactic, phase, status, target, notes string, noTouch
 		if _, _, _, perr := parseTargetStrict(target); perr != nil {
 			return "", "", "", "", "", "", errors.New("invalid technique target")
 		}
+		if err := rejectSecret("technique target", target); err != nil {
+			return "", "", "", "", "", "", err
+		}
 		if matched, entry := MatchNoTouch(noTouch, target); matched {
 			return "", "", "", "", "", "", fmt.Errorf("target matches no-touch rule %q", entry)
 		}
@@ -281,6 +302,9 @@ func NormalizeTechnique(id, tactic, phase, status, target, notes string, noTouch
 	notes = strings.TrimSpace(notes)
 	if len(notes) > 2000 || !cleanText(notes) {
 		return "", "", "", "", "", "", errors.New("invalid technique notes")
+	}
+	if err := rejectSecret("technique notes", notes); err != nil {
+		return "", "", "", "", "", "", err
 	}
 	return id, tactic, phase, status, target, notes, nil
 }
@@ -467,8 +491,44 @@ func MatchNoTouch(entries []string, target string) (bool, string) {
 
 var (
 	sensitiveAttrRe = regexp.MustCompile(`(?i)(password|passwd|passcode|pass|pwd|secret|token|cookie|authorization|auth|api[_-]?key|private[_-]?key|credential|cred|creds|session|bearer|jwt|recovery|pin)`)
-	secretValueRe   = regexp.MustCompile(`(?i)(eyJ[A-Za-z0-9_-]{8,}\.|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(password|passwd|passcode|secret|token|api[_-]?key)\s*[:=]|\bBearer\s+[A-Za-z0-9._~+/-]{8,}|\b(ghp_|gho_|github_pat_|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{16,}|xox[baprs]-))`)
+	secretValueRe   = regexp.MustCompile(`(?i)(eyJ[A-Za-z0-9_-]{8,}\.|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(password|passwd|passcode|secret|token|api[_-]?key)\s*["']?\s*[:=](?:[^/]|$)|\bBearer\s+[A-Za-z0-9._~+/-]{8,}|\b(ghp_|gho_|github_pat_|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9]{16,}|xox[baprs]-))`)
 )
+
+// ContainsSecret reports whether free text contains a raw credential/secret
+// pattern that must never be persisted or injected into a prompt/transcript.
+func ContainsSecret(s string) bool {
+	return secretFreeTextRe.MatchString(s) || secretValueRe.MatchString(s)
+}
+
+// RedactSecrets replaces detected secret substrings with [REDACTED].
+func RedactSecrets(s string) string {
+	s = secretAssignRe.ReplaceAllString(s, "[REDACTED]")
+	s = secretFreeTextRe.ReplaceAllString(s, "[REDACTED]")
+	return secretValueRe.ReplaceAllString(s, "[REDACTED]")
+}
+
+// ValidSecretRef reports whether ref is an opaque secret reference (allowed
+// scheme + path chars only, no userinfo/user:pass, no @ or colon after scheme).
+func ValidSecretRef(ref string) bool {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || !reSecretRef.MatchString(ref) {
+		return false
+	}
+	i := strings.Index(ref, "://")
+	if i < 0 {
+		return false
+	}
+	// Check only the opaque path after the allowed scheme so scheme names like
+	// secret:// are not mistaken for key:value secrets.
+	return !ContainsSecret(ref[i+3:])
+}
+
+func rejectSecret(field, value string) error {
+	if ContainsSecret(value) {
+		return fmt.Errorf("%s must not contain raw secrets (use an opaque secret_ref)", field)
+	}
+	return nil
+}
 
 func ValidateGraphNode(kind, label, confidence, secretRef string, attrs map[string]any) error {
 	if !contains(GraphKinds, kind) {
@@ -478,6 +538,9 @@ func ValidateGraphNode(kind, label, confidence, secretRef string, attrs map[stri
 	if label == "" || utf8.RuneCountInString(label) > 200 || !cleanText(label) {
 		return errors.New("invalid graph node label")
 	}
+	if err := rejectSecret("graph node label", label); err != nil {
+		return err
+	}
 	if !contains([]string{"low", "medium", "high"}, confidence) {
 		return errors.New("confidence must be low, medium or high")
 	}
@@ -485,8 +548,8 @@ func ValidateGraphNode(kind, label, confidence, secretRef string, attrs map[stri
 	if kind == "credential" && secretRef == "" {
 		return errors.New("credential nodes require an opaque secret_ref (never a raw secret)")
 	}
-	if secretRef != "" && !reSecretRef.MatchString(secretRef) {
-		return errors.New("secret_ref must be an opaque reference like vault://... (never a raw secret)")
+	if secretRef != "" && !ValidSecretRef(secretRef) {
+		return errors.New("secret_ref must be an opaque reference like vault://eng/cred-01 (no credentials, user:pass, @ or colon after scheme)")
 	}
 	if attrs == nil {
 		attrs = map[string]any{}
@@ -526,7 +589,7 @@ func validateAttrValue(v any, depth int) error {
 		if !cleanText(x) || len(x) > 500 {
 			return errors.New("invalid string value")
 		}
-		if secretValueRe.MatchString(x) {
+		if ContainsSecret(x) {
 			return errors.New("value looks like a raw secret; store only a reference")
 		}
 		return nil
@@ -547,6 +610,12 @@ func ValidateCleanup(action, target, status, note string) error {
 	if len(target) > 500 || !cleanText(target) {
 		return errors.New("invalid cleanup target")
 	}
+	if err := rejectSecret("cleanup action", action); err != nil {
+		return err
+	}
+	if err := rejectSecret("cleanup target", target); err != nil {
+		return err
+	}
 	if status == "" {
 		status = "pending"
 	}
@@ -555,6 +624,9 @@ func ValidateCleanup(action, target, status, note string) error {
 	}
 	if len(note) > 1000 || !cleanText(note) {
 		return errors.New("invalid cleanup note")
+	}
+	if err := rejectSecret("cleanup note", note); err != nil {
+		return err
 	}
 	return nil
 }

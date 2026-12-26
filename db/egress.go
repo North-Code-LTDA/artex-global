@@ -64,8 +64,24 @@ type egressCacheEntry struct {
 type egressPolicyCache struct {
 	mu      sync.Mutex
 	entries map[int64]egressCacheEntry
+	locks   map[int64]*sync.Mutex
 	hits    uint64
 	misses  uint64
+}
+
+func (c *egressPolicyCache) taskLock(taskID int64) func() {
+	c.mu.Lock()
+	if c.locks == nil {
+		c.locks = map[int64]*sync.Mutex{}
+	}
+	l := c.locks[taskID]
+	if l == nil {
+		l = &sync.Mutex{}
+		c.locks[taskID] = l
+	}
+	c.mu.Unlock()
+	l.Lock()
+	return l.Unlock
 }
 
 var egressPolicyCaches sync.Map // *DB -> *egressPolicyCache
@@ -101,42 +117,24 @@ SELECT md5(
 	return fp, err
 }
 
-// cloneEgressPolicyData returns an independent copy so callers can never mutate
-// the cached policy/scope.
+// cloneEgressPolicyData returns a complete independent copy (JSON round-trip)
+// so callers mutating nested slices (TestAccounts, KnownIssues, SubmissionTemplate
+// etc.) can never corrupt the cached policy.
 func cloneEgressPolicyData(in *EgressPolicyData) *EgressPolicyData {
 	if in == nil {
 		return nil
 	}
+	raw, err := json.Marshal(in)
+	if err == nil {
+		var out EgressPolicyData
+		if uerr := json.Unmarshal(raw, &out); uerr == nil {
+			return &out
+		}
+	}
+	// Defensive fallback if a policy ever contains data that cannot round-trip.
 	out := &EgressPolicyData{CompanyID: in.CompanyID}
-	out.Scope.Domains = append([]string(nil), in.Scope.Domains...)
-	out.Scope.Hosts = append([]string(nil), in.Scope.Hosts...)
-	out.Scope.Networks = append([]string(nil), in.Scope.Networks...)
-	out.Scope.IPs = append([]string(nil), in.Scope.IPs...)
+	out.Scope = in.Scope
 	out.Policy = in.Policy
-	out.Policy.Exclusions = append([]PolicyExclusion(nil), in.Policy.Exclusions...)
-	out.Policy.RateLimits = make([]RateLimitRule, len(in.Policy.RateLimits))
-	for i, r := range in.Policy.RateLimits {
-		cp := r
-		if r.RequestsPerSecond != nil {
-			v := *r.RequestsPerSecond
-			cp.RequestsPerSecond = &v
-		}
-		if r.RequestsPerMinute != nil {
-			v := *r.RequestsPerMinute
-			cp.RequestsPerMinute = &v
-		}
-		if r.MaxConcurrent != nil {
-			v := *r.MaxConcurrent
-			cp.MaxConcurrent = &v
-		}
-		out.Policy.RateLimits[i] = cp
-	}
-	if in.Policy.AllowedMethods != nil {
-		m := append([]string(nil), (*in.Policy.AllowedMethods)...)
-		out.Policy.AllowedMethods = &m
-	}
-	out.Policy.Window = in.Policy.Window
-	out.Policy.Window.DaysOfWeek = append([]string(nil), in.Policy.Window.DaysOfWeek...)
 	return out
 }
 
@@ -148,58 +146,71 @@ func (d *DB) EgressPolicyCacheStats() (hits, misses uint64) {
 	return c.hits, c.misses
 }
 
+func (d *DB) loadTaskEgressPolicyFresh(taskID int64) (*EgressPolicyData, error) {
+	var mode string
+	err := d.QueryRow(`SELECT COALESCE(engagement_mode,'pentest') FROM tasks WHERE id=$1 AND deleted_at IS NULL`, taskID).Scan(&mode)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return d.loadTaskCampaignEgressPolicy(taskID)
+	case err != nil:
+		return nil, err
+	case mode == EngagementModePentest || mode == EngagementModeRedteam:
+		return d.loadTaskRoEPolicy(taskID, mode)
+	default:
+		return d.loadTaskCampaignEgressPolicy(taskID)
+	}
+}
+
 func (d *DB) LoadTaskEgressPolicy(taskID int64) (*EgressPolicyData, error) {
 	if taskID <= 0 {
 		return nil, nil
 	}
-	fp, ferr := d.taskEgressFingerprint(taskID)
-	if ferr != nil {
-		return nil, ferr
-	}
 	cache := d.taskEgressCache()
-	cache.mu.Lock()
-	if entry, ok := cache.entries[taskID]; ok && entry.fingerprint == fp {
-		cache.hits++
-		data := cloneEgressPolicyData(entry.data)
+	unlock := cache.taskLock(taskID)
+	defer unlock()
+	for attempt := 0; ; attempt++ {
+		fp, ferr := d.taskEgressFingerprint(taskID)
+		if ferr != nil {
+			return nil, ferr
+		}
+		cache.mu.Lock()
+		if entry, ok := cache.entries[taskID]; ok && entry.fingerprint == fp {
+			cache.hits++
+			data := cloneEgressPolicyData(entry.data)
+			cache.mu.Unlock()
+			return data, nil
+		}
+		cache.mu.Unlock()
+
+		data, err := d.loadTaskEgressPolicyFresh(taskID)
+		if err != nil {
+			return nil, err
+		}
+		// Recompute the fingerprint after the load; if a concurrent write changed
+		// any input, retry before inserting so we never cache a mixed snapshot.
+		fp2, ferr := d.taskEgressFingerprint(taskID)
+		if ferr != nil {
+			return nil, ferr
+		}
+		if fp2 != fp && attempt < 5 {
+			continue
+		}
+		cache.mu.Lock()
+		cache.misses++
+		if cache.entries == nil {
+			cache.entries = map[int64]egressCacheEntry{}
+		}
+		if len(cache.entries) > 4096 {
+			cache.entries = map[int64]egressCacheEntry{}
+		}
+		if data != nil {
+			cache.entries[taskID] = egressCacheEntry{fingerprint: fp2, data: cloneEgressPolicyData(data)}
+		} else {
+			delete(cache.entries, taskID)
+		}
 		cache.mu.Unlock()
 		return data, nil
 	}
-	cache.misses++
-	cache.mu.Unlock()
-
-	var data *EgressPolicyData
-	var err error
-	var mode string
-	err = d.QueryRow(`SELECT COALESCE(engagement_mode,'pentest') FROM tasks WHERE id=$1 AND deleted_at IS NULL`, taskID).Scan(&mode)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		data, err = d.loadTaskCampaignEgressPolicy(taskID)
-	case err != nil:
-		return nil, err
-	case mode == EngagementModePentest || mode == EngagementModeRedteam:
-		data, err = d.loadTaskRoEPolicy(taskID, mode)
-	default:
-		data, err = d.loadTaskCampaignEgressPolicy(taskID)
-	}
-	if err != nil {
-		return nil, err
-	}
-	cache.mu.Lock()
-	if cache.entries == nil {
-		cache.entries = map[int64]egressCacheEntry{}
-	}
-	// Bound cache size defensively (tasks are usually few, but avoid unbounded
-	// growth in long-lived servers with many deleted tasks).
-	if len(cache.entries) > 4096 {
-		cache.entries = map[int64]egressCacheEntry{}
-	}
-	if data != nil {
-		cache.entries[taskID] = egressCacheEntry{fingerprint: fp, data: cloneEgressPolicyData(data)}
-	} else {
-		delete(cache.entries, taskID)
-	}
-	cache.mu.Unlock()
-	return data, nil
 }
 
 // loadTaskCampaignEgressPolicy loads the frozen Policy snapshot and the live

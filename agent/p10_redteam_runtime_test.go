@@ -48,6 +48,20 @@ func TestP10RedTeamRuntimeContextBuilder(t *testing.T) {
 	if nilBlock := BuildRedTeamRuntimeContext(RedTeamContextData{}); !strings.Contains(nilBlock, "fail-closed") {
 		t.Fatalf("nil plan must fail closed:\n%s", nilBlock)
 	}
+	// Legacy persisted secrets are redacted before injection.
+	legacy := *plan
+	legacy.RoE.Notes = "password=LegacySecreta123 https://user:pass@host/x"
+	legacy.OpSec.Notes = "token=LegacyToken123"
+	legacy.Objectives = []string{"objective password=ObjSecret"}
+	legacyTech := []*db.RedTeamTechnique{{ID: 9, TechniqueID: "T1595", Tactic: "reconnaissance", Phase: "recon", Status: "planned", Notes: "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig"}}
+	legacyNodes := []*db.RedTeamNode{{ID: 10, Kind: "credential", Label: "vault://user:SenhaReal", Confidence: "high", SecretRef: "vault://eng/ok"}}
+	legacyCleanup := []*db.RedTeamCleanupItem{{ID: 11, Action: "remove", Status: "pending", Note: "password=CleanupSecret"}}
+	blockLegacy := BuildRedTeamRuntimeContext(RedTeamContextData{Role: "worker", Plan: &legacy, Techniques: legacyTech, Nodes: legacyNodes, Cleanup: legacyCleanup})
+	for _, raw := range []string{"LegacySecreta123", "LegacyToken123", "ObjSecret", "user:pass@host", "eyJhbGci", "SenhaReal", "CleanupSecret"} {
+		if strings.Contains(blockLegacy, raw) {
+			t.Fatalf("runtime context leaked legacy secret %q: %s", raw, blockLegacy)
+		}
+	}
 	OutputLanguage = func() string { return "pt-BR" }
 	pt := BuildRedTeamRuntimeContext(data)
 	for _, want := range []string{"CONTEXTO RUNTIME RED TEAM", "Fase atual", "OPSEC", "Orçamento", "limpeza", "report_finding"} {

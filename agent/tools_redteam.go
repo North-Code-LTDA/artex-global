@@ -71,6 +71,65 @@ func (rt *redTeamTools) editablePlan(taskID int64) (*db.RedTeamPlan, error) {
 	return plan, nil
 }
 
+func sanitizeStatusText(s string) string { return redteam.RedactSecrets(s) }
+
+func sanitizeStatusRef(ref string) string {
+	if strings.TrimSpace(ref) == "" {
+		return ""
+	}
+	if !redteam.ValidSecretRef(ref) {
+		return "[INVALID_SECRET_REF_REDACTED]"
+	}
+	return ref
+}
+
+func sanitizePlanStatus(plan *db.RedTeamPlan, techs []*db.RedTeamTechnique, nodes []*db.RedTeamNode, cleanup []*db.RedTeamCleanupItem) (*db.RedTeamPlan, []*db.RedTeamTechnique, []*db.RedTeamNode, []*db.RedTeamCleanupItem) {
+	var pcp *db.RedTeamPlan
+	if plan != nil {
+		cp := *plan
+		cp.Deconfliction = sanitizeStatusText(cp.Deconfliction)
+		cp.RoE.Notes = sanitizeStatusText(cp.RoE.Notes)
+		cp.RoE.NoTouch = append([]string(nil), cp.RoE.NoTouch...)
+		for i := range cp.RoE.NoTouch {
+			cp.RoE.NoTouch[i] = sanitizeStatusText(cp.RoE.NoTouch[i])
+		}
+		cp.OpSec.Notes = sanitizeStatusText(cp.OpSec.Notes)
+		cp.Objectives = append([]string(nil), cp.Objectives...)
+		for i := range cp.Objectives {
+			cp.Objectives[i] = sanitizeStatusText(cp.Objectives[i])
+		}
+		pcp = &cp
+	}
+	tout := make([]*db.RedTeamTechnique, 0, len(techs))
+	for _, t := range techs {
+		cp := *t
+		cp.Target = sanitizeStatusText(cp.Target)
+		cp.Notes = sanitizeStatusText(cp.Notes)
+		tout = append(tout, &cp)
+	}
+	nout := make([]*db.RedTeamNode, 0, len(nodes))
+	for _, n := range nodes {
+		cp := *n
+		cp.Label = sanitizeStatusText(cp.Label)
+		cp.SecretRef = sanitizeStatusRef(cp.SecretRef)
+		for k, v := range cp.Attributes {
+			if sv, ok := v.(string); ok && redteam.ContainsSecret(sv) {
+				cp.Attributes[k] = "[REDACTED]"
+			}
+		}
+		nout = append(nout, &cp)
+	}
+	cout := make([]*db.RedTeamCleanupItem, 0, len(cleanup))
+	for _, c := range cleanup {
+		cp := *c
+		cp.Action = sanitizeStatusText(cp.Action)
+		cp.Target = sanitizeStatusText(cp.Target)
+		cp.Note = sanitizeStatusText(cp.Note)
+		cout = append(cout, &cp)
+	}
+	return pcp, tout, nout, cout
+}
+
 func (rt *redTeamTools) planStatusTool() actool.CoreTool {
 	return readTool("redteam_plan_status",
 		rtText("Lê o plano red team atual (fase/status/objetivos/RoE/no_touch/janela/OPSEC/budget/uso/deconfliction), técnicas ATT&CK, grafo de credenciais/pivôs/loot e itens de limpeza. Não contém segredos brutos (apenas secret_ref opaco).",
@@ -105,9 +164,10 @@ func (rt *redTeamTools) planStatusTool() actool.CoreTool {
 			}
 			usage := redTeamUsage(plan, techs, cleanup, len(nodes), findings)
 			ready := redteam.ValidateCompletion(plan, techs, cleanup) == nil
+			sp, st, sn, sc := sanitizePlanStatus(plan, techs, nodes, cleanup)
 			return jsonResult(map[string]any{
-				"task_id": rt.taskID, "plan": plan, "techniques": techs,
-				"graph_nodes": nodes, "cleanup": cleanup, "usage": usage,
+				"task_id": rt.taskID, "plan": sp, "techniques": st,
+				"graph_nodes": sn, "cleanup": sc, "usage": usage,
 				"findings": findings, "cleanup_ready_for_completion": ready,
 			})
 		})

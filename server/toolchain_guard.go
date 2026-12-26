@@ -12,6 +12,42 @@ import (
 var rawToolchainBinaries = map[string]bool{
 	"subfinder": true, "httpx": true, "katana": true, "gau": true,
 	"waybackurls": true, "dnsx": true, "ffuf": true, "nuclei": true, "sqlmap": true,
+	// P10 expanded toolchain / network binaries (defense-in-depth for bounty Bash).
+	"dalfox": true, "gobuster": true, "feroxbuster": true, "qsreplace": true,
+	"kerbrute": true, "chisel": true, "ligolo-proxy": true, "ligolo-agent": true,
+	"arjun": true, "jwt_tool": true, "jwt-tool": true, "graphql-cop": true,
+	"evil-winrm": true, "nxc": true, "netexec": true, "certipy": true,
+	"enum4linux-ng": true, "bloodhound-python": true, "smbmap": true,
+	"ldapdomaindump": true, "pypykatz": true, "jadx": true, "jadx-gui": true,
+	"smbclient": true, "rpcclient": true, "nmblookup": true, "net": true,
+	"ldapsearch": true, "ldapwhoami": true, "ldapmodify": true, "ldapdelete": true,
+	"ldapadd": true, "ldapcompare": true, "ldapmodrdn": true, "ldappasswd": true,
+	"ldapurl": true, "hydra": true,
+}
+
+var rawImpacketScripts = map[string]bool{
+	"secretsdump": true, "psexec": true, "wmiexec": true, "smbexec": true,
+	"atexec": true, "samrdump": true, "lookupsid": true, "getnpusers": true,
+	"getuserspns": true, "gettgt": true, "getst": true, "raisechild": true,
+	"ntlmrelayx": true, "rpcdump": true, "rpcmap": true, "mssqlclient": true,
+	"mssqlinstance": true, "smbclient": true, "smbserver": true, "goldenpac": true,
+	"finddelegation": true, "dacledit": true, "owneredit": true, "rbcd": true,
+	"ticketer": true, "ticketconverter": true, "dpapi": true, "dpapidump": true,
+	"wmiquery": true, "wmipersist": true, "registry-read": true,
+}
+
+func isRawToolchainBinary(base string) bool {
+	if base == "" {
+		return false
+	}
+	if rawToolchainBinaries[base] {
+		return true
+	}
+	if strings.HasPrefix(base, "impacket-") {
+		return true
+	}
+	name := strings.TrimSuffix(base, ".py")
+	return rawImpacketScripts[name]
 }
 
 func toolchainCommandInput(tool string, input json.RawMessage) string {
@@ -325,6 +361,26 @@ func bannedMentioned(text string, banned map[string]bool) string {
 			from = end
 		}
 	}
+	if strings.Contains(low, "impacket-") {
+		return "impacket"
+	}
+	for name := range rawImpacketScripts {
+		from := 0
+		for {
+			idx := strings.Index(low[from:], name)
+			if idx < 0 {
+				break
+			}
+			start := from + idx
+			end := start + len(name)
+			leftOK := start == 0 || !isWord(low[start-1])
+			rightOK := end >= len(low) || !isWord(low[end])
+			if leftOK && rightOK {
+				return name
+			}
+			from = end
+		}
+	}
 	return ""
 }
 
@@ -442,7 +498,7 @@ func (sc *shellScanner) processSegment(words []string, depth int) (string, bool)
 		if base == "" || base == "artex-bounty-tool" {
 			return "", false // authorized wrapper invocation
 		}
-		if sc.banned[base] {
+		if isRawToolchainBinary(base) {
 			return base, true
 		}
 		rest := words[i+1:]

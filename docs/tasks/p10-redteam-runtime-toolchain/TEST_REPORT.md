@@ -100,3 +100,14 @@ Data: 2026-12-26. Sem commit/push; sem acesso a `/opt/artex`, `/srv/work/bugboun
 - Resíduos P8/P9: `no_touch` URL alinhado, TTL/margem, cache `LoadTaskEgressPolicy` com invalidação segura, novos limites de perfil (anexos/templates/API token TTL) expostos/aplicados/testados, UI 6 locales; browser/Playwright/MCP/web_search em bounty mantidos hard-blocked por inviabilidade técnica de proxy pinado verificável, com alternativas documentadas.
 - Sem campanha real/alvos reais; PostgreSQL descartável `artex-p10b-pg` removido ao final.
 - Suíte completa `./server` (não obrigatória) foi iniciada em background, mas interrompida antes do término para respeitar o timebox; os testes focados de `server` (padrões P4/P4.1/P5/P6/P7/P8/P9/P10/P2API) passaram acima, assim como os pacotes `agent`, `db`, `egress`, `evidence`, `report`, `sandbox`, `config` e `cmd`.
+
+## Revisão P10 — correções Frente B
+
+Data: 2026-12-26. PostgreSQL descartável `artex-p10b-fix-pg` em `127.0.0.1:55454` (container removido ao final); sem commit/push.
+
+- `go build ./...` — **PASS**; `go vet ./...` — **PASS**.
+- `ARTEX_PG_DSN='postgres://artex:artex@127.0.0.1:55454/artex_test?sslmode=disable' go test ./redteam ./db ./agent -count=1 -timeout 300s` — **PASS** (`redteam 0.012s`, `db 118.103s`, `agent 134.548s`; reteste rápido após redaction/sanitização final também PASS).
+- `ARTEX_PG_DSN='...55454...' go test ./server -run 'TestP10|TestP8|TestP9|TestP4|TestP41|TestP5|TestP6|TestP7|TestP2API' -count=1 -timeout 400s` — **PASS** (`ok github.com/Autumn-27/artex/server 67.706s` após ajustes finais; execução intermediária 52.461s também PASS).
+- `ARTEX_PG_DSN='...55454...' go test -race ./server -run '^TestP10LoadTaskEgressPolicyCacheInvalidation$' -count=1 -timeout 180s` — **PASS** (`3.918s`, race detector habilitado).
+- Teste API HTTP incluso em `TestP10RedTeamRuntimeContextAndTools`: `PUT /api/tasks/{id}/redteam` com `password=...` em `roe.notes` → 400; `POST .../redteam/graph` com `secret_ref: vault://user:pass@host/cred` → 400.
+- Novos/estendidos: `TestP10TokenFileTTLAndCapabilityLimits` (arquivo sobrescrito/apagado ainda revoga token real via registro; path não entra em `revokedToolTokens`; GC remove órfão/expirado), `TestP10SecretValidationAndRedaction` (`redteam/p10_secrets_test.go`: segredos em notes/label/cleanup/ref/atributos rejeitados e redigidos; `secret_ref` opaco estrito), `TestP10CloneEgressPolicyDataDeepCopy` (`db/egress_clone_test.go`: mutação de todas as fatias aninhadas não afeta original), cache concorrente em `TestP10LoadTaskEgressPolicyCacheInvalidation` (leitores/escritores concorrentes + fingerprint retry).

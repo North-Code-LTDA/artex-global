@@ -721,8 +721,10 @@ func parseHHMM(s string) (int, bool) {
 	return h*60 + m, true
 }
 
-var networkBinaryRe = regexp.MustCompile(`(?i)^(curl|wget|nc|ncat|netcat|socat|ssh|scp|sftp|telnet|ping|nmap|masscan|dig|nslookup|host|openssl)$`)
-var scriptNetworkRe = regexp.MustCompile(`(?i)\b(python3?|node|perl|ruby|php)\b.*(socket|http\.client|urllib|requests|httpx|aiohttp|fetch\s*\(|https?://)`)
+var networkBinaryRe = regexp.MustCompile(`(?i)^(curl|wget|nc|ncat|netcat|socat|ssh|scp|sftp|telnet|ping|nmap|masscan|dig|nslookup|host|openssl|subfinder|dnsx|httpx|katana|nuclei|ffuf|sqlmap|gau|waybackurls|dalfox|arjun|gobuster|feroxbuster|kerbrute|chisel|ligolo-proxy|ligolo-agent|nxc|netexec|evil-winrm|smbclient|smbmap|rpcclient|ldapsearch|ldapwhoami|ldapmodify|ldapdelete|ldapadd|ldapcompare|ldapmodrdn|ldappasswd|ldapurl|hydra|proxychains4|proxychains|enum4linux-ng|bloodhound-python|certipy)$`)
+var legacyNetworkBinaryRe = regexp.MustCompile(`(?i)^(curl|wget|nc|ncat|netcat|ssh|scp|sftp|telnet|ping|nmap|masscan|dig|nslookup|host|openssl)$`)
+var impacketScriptRe = regexp.MustCompile(`(?i)^(impacket-[a-z0-9_.-]+|(secretsdump|psexec|wmiexec|smbexec|atexec|samrdump|lookupsid|getnpusers|getuserspns|gettgt|getst|raisechild|ntlmrelayx|rpcdump|rpcmap|mssqlclient|mssqlinstance|smbclient|goldenpac|finddelegation|dacledit|owneredit|rbcd|ticketer|ticketconverter|dpapi|dpapidump|smbserver|wmiquery|registry-read).py)$`)
+var scriptNetworkRe = regexp.MustCompile(`(?i)\b(python3?|node|perl|ruby|php)\b.*(socket|http\.client|urllib|requests|httpx|aiohttp|fetch\s*\(|https?://|subprocess|os\.system|popen)`)
 var proxyBypassRe = regexp.MustCompile(`(?i)(--noproxy|--proxy\s+["']{0,1}\s*["']{0,1}(\s|$)|no_proxy\s*=|(?:http|https|all)_proxy\s*=\s*["']{0,1}\s*["']{0,1}(\s|;|$)|unset\s+[^\n]*(http_proxy|https_proxy|all_proxy)|env\s+(-u|--unset)(=|\s)+[^\n]*(http_proxy|https_proxy|all_proxy))`)
 var shellEscapeRe = regexp.MustCompile(`(?i)(/dev/(tcp|udp)|(^|[;&|]\s*)(bash|sh|zsh|dash|ksh)\s+-c|(^|[;&|]\s*)eval\s)`)
 var shellSplitRe = regexp.MustCompile(`\s*(?:&&|\|\||[;|\n])\s*`)
@@ -873,7 +875,7 @@ func ExtractTargets(toolName string, input []byte) ([]Target, error) {
 				return nil, err
 			}
 			if hasNet && len(segTargets) == 0 {
-				return nil, errors.New("egress: network-capable shell command without a determinable target is blocked in bounty mode")
+				return nil, errors.New("egress: network-capable shell command without a determinable target is blocked")
 			}
 			targets = append(targets, segTargets...)
 		}
@@ -917,6 +919,412 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
+func trimShellToken(tok string) string {
+	return strings.Trim(tok, `"'()`)
+}
+
+func baseTokenName(tok string) string {
+	t := trimShellToken(tok)
+	if i := strings.LastIndexAny(t, `/\`); i >= 0 {
+		t = t[i+1:]
+	}
+	return strings.ToLower(t)
+}
+
+func isFlagAssignment(t string) bool {
+	return strings.Contains(t, "=") && !strings.HasPrefix(t, "-")
+}
+
+// findShellNetworkCommand locates the actual command token (after env/sudo/
+// timeout/xargs/etc. prefixes) and reports a network-capable binary or a
+// Python invocation of an Impacket script. Non-network commands return -1 so
+// benign mentions in arguments (e.g. grep nuclei notes.txt) are not flagged.
+func findShellNetworkCommand(tokens []string) (string, int) {
+	skipOptVal := func(i *int, args []string, valOpts map[string]bool) {
+		if *i >= len(args) {
+			return
+		}
+		t := trimShellToken(args[*i])
+		name, _, hasEq := strings.Cut(t, "=")
+		if strings.HasPrefix(name, "--") {
+			name = strings.ToLower(name)
+		}
+		*i++
+		if !hasEq && valOpts[name] && *i < len(args) {
+			*i++
+		}
+	}
+	i := 0
+	for i < len(tokens) {
+		t := trimShellToken(tokens[i])
+		if t == "" || isFlagAssignment(t) {
+			i++
+			continue
+		}
+		base := baseTokenName(t)
+		if base == "python" || base == "python3" {
+			if i+1 < len(tokens) && impacketScriptRe.MatchString(baseTokenName(tokens[i+1])) {
+				return baseTokenName(tokens[i+1]), i + 1
+			}
+			return "", -1
+		}
+		if networkBinaryRe.MatchString(base) || impacketScriptRe.MatchString(base) {
+			return base, i
+		}
+		i++
+		switch base {
+		case "env":
+			for i < len(tokens) {
+				x := trimShellToken(tokens[i])
+				if x == "" || isFlagAssignment(x) {
+					i++
+					continue
+				}
+				if x == "--" {
+					i++
+					break
+				}
+				if strings.HasPrefix(x, "-") {
+					if x == "-u" || x == "--unset" || x == "-C" || x == "--chdir" || x == "-S" || x == "--split-string" {
+						i += 2
+					} else {
+						i++
+					}
+					continue
+				}
+				break
+			}
+		case "sudo":
+			for i < len(tokens) {
+				x := trimShellToken(tokens[i])
+				if x == "--" {
+					i++
+					break
+				}
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				skipOptVal(&i, tokens, map[string]bool{
+					"-u": true, "--user": true, "-g": true, "--group": true, "-h": true, "--host": true,
+					"-p": true, "--prompt": true, "-C": true, "--close-from": true, "-D": true, "--chdir": true,
+					"-r": true, "--role": true, "-t": true, "--type": true, "-U": true, "--other-user": true,
+					"-T": true, "--command-timeout": true, "-R": true,
+				})
+			}
+		case "doas":
+			for i < len(tokens) {
+				x := trimShellToken(tokens[i])
+				if x == "--" {
+					i++
+					break
+				}
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				skipOptVal(&i, tokens, map[string]bool{"-u": true, "-C": true})
+			}
+		case "timeout":
+			for i < len(tokens) {
+				x := trimShellToken(tokens[i])
+				if x == "--" {
+					i++
+					break
+				}
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				skipOptVal(&i, tokens, map[string]bool{"-s": true, "--signal": true, "-k": true, "--kill-after": true})
+			}
+			if i < len(tokens) { // duration
+				i++
+			}
+		case "time":
+			for i < len(tokens) {
+				x := trimShellToken(tokens[i])
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				skipOptVal(&i, tokens, map[string]bool{"-f": true, "--format": true, "-o": true, "--output": true})
+			}
+		case "nice":
+			for i < len(tokens) {
+				x := trimShellToken(tokens[i])
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				skipOptVal(&i, tokens, map[string]bool{"-n": true, "--adjustment": true})
+			}
+		case "ionice":
+			for i < len(tokens) {
+				x := trimShellToken(tokens[i])
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				skipOptVal(&i, tokens, map[string]bool{"-c": true, "-n": true, "-p": true, "-P": true, "-u": true})
+			}
+		case "stdbuf":
+			for i < len(tokens) {
+				x := trimShellToken(tokens[i])
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				skipOptVal(&i, tokens, map[string]bool{"-i": true, "-o": true, "-e": true, "--input": true, "--output": true, "--error": true})
+			}
+		case "exec":
+			for i < len(tokens) {
+				x := trimShellToken(tokens[i])
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				skipOptVal(&i, tokens, map[string]bool{"-a": true})
+			}
+		case "command":
+			for i < len(tokens) {
+				x := trimShellToken(tokens[i])
+				if x == "-v" || x == "-V" {
+					return "", -1
+				}
+				if strings.HasPrefix(x, "-") {
+					i++
+					continue
+				}
+				break
+			}
+		case "nohup", "setsid", "unbuffer", "builtin":
+			for i < len(tokens) && strings.HasPrefix(trimShellToken(tokens[i]), "-") {
+				i++
+			}
+		case "xargs":
+			for i < len(tokens) {
+				x := trimShellToken(tokens[i])
+				if !strings.HasPrefix(x, "-") {
+					break
+				}
+				skipOptVal(&i, tokens, map[string]bool{
+					"-I": true, "-i": true, "-L": true, "-l": true, "-n": true, "-P": true, "-s": true,
+					"-d": true, "-E": true, "-e": true, "-a": true, "--replace": true, "--max-args": true,
+					"--max-procs": true, "--max-lines": true, "--max-chars": true, "--delimiter": true,
+					"--eof": true, "--arg-file": true,
+				})
+			}
+		case "busybox":
+			// next token is the busybox applet
+		default:
+			return "", -1
+		}
+	}
+	return "", -1
+}
+
+type networkArgSpec struct {
+	targetFlags map[string]bool
+	valueFlags  map[string]bool
+	positional  bool
+}
+
+func flagSet(names ...string) map[string]bool {
+	m := make(map[string]bool, len(names))
+	for _, n := range names {
+		if strings.HasPrefix(n, "--") {
+			n = strings.ToLower(n)
+		}
+		m[n] = true
+	}
+	return m
+}
+
+func networkArgSpecFor(bin string) networkArgSpec {
+	switch bin {
+	case "subfinder":
+		return networkArgSpec{flagSet("-d", "--domain"), flagSet("-dL", "--list", "-o", "-oJ", "-oD", "-s", "--sources", "-t", "-timeout", "-rate-limit", "-retries", "-config", "-pc"), false}
+	case "dnsx":
+		return networkArgSpec{flagSet("-d", "--domain"), flagSet("-l", "--list", "-w", "-r", "-rate-limit", "-t", "-threads", "-timeout", "-retries", "-o", "-output", "-resolvers"), true}
+	case "httpx":
+		return networkArgSpec{flagSet("-u", "--target", "--url"), flagSet("-l", "--list", "-o", "-output", "-H", "-header", "-x", "-proxy", "-timeout", "-retries", "-threads", "-t", "-rate-limit", "-rl", "-wc", "-w", "-max-width", "-mc", "-match-code", "-fc", "-filter-code", "-ms", "-match-string", "-fs", "-filter-string"), true}
+	case "katana":
+		return networkArgSpec{flagSet("-u", "--url"), flagSet("-l", "--list", "-o", "-output", "-H", "-header", "-x", "-proxy", "-d", "-depth", "-timeout", "-retries", "-c", "-concurrency", "-rl", "-rate-limit", "-fs", "-field-scope", "-extension", "-w", "-wordlist", "-aff"), true}
+	case "nuclei":
+		return networkArgSpec{flagSet("-u", "--target", "--url"), flagSet("-l", "--list", "-o", "-output", "-t", "-templates", "-w", "-workflow", "-H", "-header", "-proxy", "-timeout", "-retries", "-rate-limit", "-rl", "-c", "-concurrency", "-severity", "-tags", "-etags", "-exclude-tags", "-template-id", "-include-templates", "-exclude-templates", "-f", "-config", "-resolvers", "-trace-timeout"), true}
+	case "ffuf":
+		return networkArgSpec{flagSet("-u", "--url"), flagSet("-w", "-wordlist", "-o", "-output", "-H", "-header", "-b", "-cookie", "-x", "-proxy", "-t", "-threads", "-rate", "-timeout", "-recursion-depth", "-d", "-data", "-X", "-request", "-mode", "-enc", "-input-cmd", "-input-num", "-request-proto", "-fc", "-mc", "-fs", "-ms", "-fw"), false}
+	case "sqlmap":
+		return networkArgSpec{flagSet("-u", "--url"), flagSet("-r", "--request-file", "-p", "--param", "--data", "--cookie", "--headers", "--proxy", "--level", "--risk", "--threads", "--timeout", "--retries", "--output-dir", "--dbms", "--technique", "--user-agent", "--referer", "--tamper", "--os", "--cookie-del"), true}
+	case "gau":
+		return networkArgSpec{flagSet("--domain"), flagSet("--providers", "--threads", "--timeout", "--retries", "--blacklist", "--o", "--output", "--fc", "--mc"), true}
+	case "waybackurls":
+		return networkArgSpec{nil, flagSet("-d"), true}
+	case "dalfox":
+		return networkArgSpec{flagSet("-u", "--url", "--target"), flagSet("-o", "--output", "-f", "--format", "--proxy", "-p", "--param", "--workers", "--rate-limit", "-b", "--blind", "--custom-payload", "--config", "-H", "--header", "--cookie", "--user-agent", "--method", "--data", "--target-file"), true}
+	case "arjun":
+		return networkArgSpec{flagSet("-u", "--url"), flagSet("-o", "-oJ", "-oT", "-oB", "-d", "-t", "-w", "-m", "-c", "-H", "--headers", "--proxy", "--timeout", "-T"), true}
+	case "gobuster":
+		return networkArgSpec{flagSet("-u", "--url", "-d", "--domain"), flagSet("-w", "--wordlist", "-o", "--output", "-t", "--threads", "-x", "--extensions", "-H", "--header", "-c", "--cookie", "-p", "--proxy", "-r", "--resolver", "--timeout", "-l", "--limit", "-s", "--delay", "--exclude-length", "-b", "--exclude"), false}
+	case "feroxbuster":
+		return networkArgSpec{flagSet("-u", "--url"), flagSet("-w", "--wordlist", "-o", "--output", "-t", "--threads", "-d", "--depth", "-x", "--extensions", "-H", "--headers", "-b", "--cookies", "-p", "--proxy", "-s", "--status-codes", "-C", "--filter-status", "--rate-limit", "--timeout", "--resumes", "--scan-limit", "--parallel"), true}
+	case "kerbrute":
+		return networkArgSpec{flagSet("--dc", "-d", "--domain"), flagSet("--dc", "-d", "--domain", "--output", "-o", "--threads", "-t", "--delay", "--hash-file", "--user-file", "--passwords"), false}
+	case "chisel":
+		return networkArgSpec{flagSet("--proxy"), flagSet("--auth", "--header", "--proxy", "--socks5", "--keepalive", "--max-retry-count", "--max-retry-interval", "--tls-ca-cert", "--tls-ca-cert-fingerprint", "--tls-client-cert", "--tls-client-key", "--tls-domain", "--pidfile", "--port"), true}
+	case "ligolo-proxy":
+		return networkArgSpec{flagSet("-connect", "--connect"), flagSet("-laddr", "--laddr", "-certfile", "-keyfile", "-config", "-allow-domains"), false}
+	case "ligolo-agent":
+		return networkArgSpec{flagSet("-connect", "--connect"), flagSet("-connect", "--connect", "-socks-user", "-socks-pass"), false}
+	case "nxc", "netexec":
+		return networkArgSpec{flagSet("-d", "--domain", "--target", "-t"), flagSet("-u", "--username", "-p", "--password", "-H", "--hashes", "-d", "--domain", "-M", "--module", "--options", "--port", "--timeout", "--threads", "-t", "--jitter", "-o", "--output", "--log", "--dns-server", "--exclude-hosts", "--exclude-shares", "--smb-server-port", "--laps", "--rid-brute-max", "-x", "--exec-method", "--server", "--share", "--put-file", "--get-file", "--dir", "--base-name", "--pattern", "--regex", "--content", "--filter", "--max-size", "--min-size", "--depth", "--vhost", "--subdomain", "--ps-version", "--codec", "--exec-timeout"), true}
+	case "evil-winrm":
+		return networkArgSpec{flagSet("-i", "--ip", "-r", "--realm"), flagSet("-u", "-p", "-H", "-s", "-e", "-c", "-k", "-P", "-l", "-a", "--uri", "--port", "-n"), true}
+	case "smbclient":
+		return networkArgSpec{flagSet("-L", "--list", "-I"), flagSet("-U", "--user", "-W", "--workgroup", "-d", "-m", "-b", "-T", "-D", "-c", "-A", "-s", "-O", "-E", "-R", "-M", "-p", "--port", "-n"), true}
+	case "smbmap":
+		return networkArgSpec{flagSet("-H", "--host", "-d", "--domain"), flagSet("-u", "--username", "-p", "--password", "-P", "--port", "--timeout", "--depth", "--exclude", "--include", "--filter", "--dir", "--read", "--upload", "--download", "--delete", "--pattern", "--regex", "--content", "--exclude-share", "--exclude-files", "--host-file"), false}
+	case "rpcclient":
+		return networkArgSpec{flagSet("-I"), flagSet("-U", "--user", "-W", "--workgroup", "-d", "-p", "-c", "-s", "-A", "-I"), true}
+	case "ldapsearch", "ldapwhoami", "ldapmodify", "ldapdelete", "ldapadd", "ldapcompare", "ldapmodrdn", "ldappasswd", "ldapurl":
+		return networkArgSpec{flagSet("-H", "-h", "--host"), flagSet("-p", "-D", "-w", "-W", "-y", "-Y", "-b", "-s", "-S", "-f", "-l", "-o", "-P", "-e", "-z", "-M", "-X", "-E", "-n", "-U"), false}
+	case "hydra":
+		return networkArgSpec{nil, flagSet("-s", "-l", "-L", "-p", "-P", "-C", "-M", "-m", "-e", "-o", "-t", "-T", "-w", "-W", "-g", "-x", "-y", "-c", "-K", "-k"), true}
+	case "enum4linux-ng":
+		return networkArgSpec{flagSet("-H", "--host", "-d", "--domain"), flagSet("-u", "-p", "-d", "--domain", "-o", "-w"), true}
+	case "bloodhound-python":
+		return networkArgSpec{flagSet("--dc", "-dc", "--ns", "-d", "--domain"), flagSet("-u", "--username", "-p", "--password", "-d", "--domain", "-c", "--collectionmethod", "--hashes"), false}
+	case "certipy":
+		return networkArgSpec{flagSet("-target", "--target", "-dc-ip", "--dc-ip", "-ns", "--ns", "-d", "--domain"), flagSet("-u", "--username", "-p", "--password", "-hashes", "-ss", "-old", "-new", "-template", "-ca", "-file", "-out", "-timeout", "-scheme", "-port"), false}
+	}
+	if impacketScriptRe.MatchString(bin) {
+		return networkArgSpec{flagSet("-dc-ip", "--dc-ip", "-target", "--target"), flagSet("-u", "--user", "-username", "-p", "--password", "-hashes", "-aesKey", "-dc-host", "-domain", "-d", "-outputfile", "-command", "-service", "-method", "-share", "-path", "-file", "-codec", "-exec-method", "-port", "-timeout", "-protocol"), true}
+	}
+	return networkArgSpec{nil, nil, true}
+}
+
+func collectNetworkArgTargets(args []string, spec networkArgSpec) []string {
+	var dests []string
+	add := func(v string) {
+		v = trimShellToken(v)
+		if v == "" || strings.HasPrefix(v, "$") || strings.Contains(v, "$(") || strings.Contains(v, "`") {
+			return
+		}
+		dests = append(dests, v)
+	}
+	for i := 0; i < len(args); i++ {
+		tok := trimShellToken(args[i])
+		if tok == "" {
+			continue
+		}
+		if tok == "--" {
+			if spec.positional {
+				for j := i + 1; j < len(args); j++ {
+					add(args[j])
+				}
+			}
+			break
+		}
+		if strings.HasPrefix(tok, "-") {
+			name, val, hasEq := strings.Cut(tok, "=")
+			if strings.HasPrefix(name, "--") {
+				name = strings.ToLower(name)
+			}
+			if spec.targetFlags[name] {
+				if hasEq {
+					add(val)
+				} else if i+1 < len(args) {
+					i++
+					add(args[i])
+				}
+				continue
+			}
+			if spec.valueFlags[name] {
+				if !hasEq && i+1 < len(args) {
+					i++
+				}
+				continue
+			}
+			continue
+		}
+		if spec.positional {
+			add(tok)
+		}
+	}
+	return dests
+}
+
+func socatTargets(args []string) []string {
+	var dests []string
+	for _, raw := range args {
+		tok := trimShellToken(raw)
+		if tok == "" || !strings.Contains(tok, ":") {
+			continue
+		}
+		up := strings.ToUpper(tok)
+		for _, prefix := range []string{"TCP6:", "TCP4:", "TCP:", "UDP6:", "UDP4:", "UDP:", "OPENSSL:", "SSL:", "SOCKS4A:", "SOCKS4:", "SOCKS5:", "PROXY:", "HTTP:", "HTTPS:"} {
+			if strings.HasPrefix(up, prefix) {
+				rest := tok[len(prefix):]
+				if i := strings.IndexByte(rest, ','); i >= 0 {
+					rest = rest[:i]
+				}
+				dests = append(dests, rest)
+				break
+			}
+		}
+	}
+	return dests
+}
+
+func parseExtendedNetworkTargets(bin string, args []string, method string) []Target {
+	var dests []string
+	if bin == "socat" {
+		dests = socatTargets(args)
+	} else {
+		dests = collectNetworkArgTargets(args, networkArgSpecFor(bin))
+	}
+	var out []Target
+	for _, raw := range dests {
+		for _, part := range strings.Split(raw, ",") {
+			part = trimShellToken(part)
+			if part == "" {
+				continue
+			}
+			if t, ok := targetFromAnyString(part, method); ok {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
+func targetFromAnyString(s, defaultMethod string) (Target, bool) {
+	s = strings.TrimSpace(strings.Trim(s, `"'(),`))
+	if s == "" || strings.ContainsAny(s, "\r\n\t") {
+		return Target{}, false
+	}
+	if _, _, err := net.ParseCIDR(s); err == nil {
+		return Target{}, false
+	}
+	if strings.HasPrefix(strings.ToLower(s), "http://") || strings.HasPrefix(strings.ToLower(s), "https://") {
+		return targetFromString(s, defaultMethod)
+	}
+	if strings.Contains(s, "://") {
+		u, err := url.Parse(s)
+		if err != nil || u.Hostname() == "" {
+			return Target{}, false
+		}
+		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		if net.ParseIP(host) == nil && !looksLikeHost(host) {
+			return Target{}, false
+		}
+		return Target{Host: host, Port: u.Port(), Path: u.Path, Method: defaultMethod, Raw: s}, true
+	}
+	if at := strings.LastIndex(s, "@"); at >= 0 && at+1 < len(s) {
+		if t, ok := targetFromAnyString(s[at+1:], defaultMethod); ok {
+			return t, true
+		}
+	}
+	s = strings.TrimPrefix(s, "//")
+	if t, ok := targetFromString(s, defaultMethod); ok {
+		return t, true
+	}
+	return Target{}, false
+}
+
 func parseShellSegment(seg string, fallbackMethod string) ([]Target, bool, error) {
 	seg = strings.TrimSpace(seg)
 	if seg == "" {
@@ -928,31 +1336,49 @@ func parseShellSegment(seg string, fallbackMethod string) ([]Target, bool, error
 		method = "GET"
 	}
 	methodExplicit := false
-	var bin string
-	startIdx := -1
-	for i, tok := range tokens {
-		t := strings.Trim(tok, `"'()`)
-		if t == "" || (strings.Contains(t, "=") && !strings.HasPrefix(t, "-")) {
-			continue
-		}
-		base := t
-		if j := strings.LastIndex(base, "/"); j >= 0 {
-			base = base[j+1:]
-		}
-		if networkBinaryRe.MatchString(base) {
-			bin = strings.ToLower(base)
-			startIdx = i
-			break
-		}
-		if scriptNetworkRe.MatchString(seg) {
-			return nil, true, nil
-		}
-	}
+	bin, startIdx := findShellNetworkCommand(tokens)
 	if startIdx < 0 {
 		return nil, scriptNetworkRe.MatchString(seg), nil
 	}
-	var dests []string
 	args := tokens[startIdx+1:]
+	if bin == "proxychains4" || bin == "proxychains" {
+		i := 0
+		for i < len(args) {
+			x := trimShellToken(args[i])
+			if x == "--" {
+				i++
+				break
+			}
+			if strings.HasPrefix(x, "-") {
+				name, _, hasEq := strings.Cut(x, "=")
+				if strings.HasPrefix(name, "--") {
+					name = strings.ToLower(name)
+				}
+				if !hasEq && (name == "-f" || name == "--config") && i+1 < len(args) {
+					i += 2
+				} else {
+					i++
+				}
+				continue
+			}
+			break
+		}
+		if i < len(args) {
+			inner, hasNet, err := parseShellSegment(strings.Join(args[i:], " "), method)
+			if err != nil {
+				return nil, true, err
+			}
+			if len(inner) > 0 {
+				return inner, true, nil
+			}
+			_ = hasNet
+		}
+		return nil, true, nil
+	}
+	if !legacyNetworkBinaryRe.MatchString(bin) {
+		return parseExtendedNetworkTargets(bin, args, method), true, nil
+	}
+	var dests []string
 	needVal := map[string]bool{
 		"-H": true, "--header": true, "-o": true, "--output": true, "-u": true, "--user": true,
 		"-A": true, "--user-agent": true, "-e": true, "--referer": true, "-b": true, "--cookie": true,
@@ -1047,6 +1473,11 @@ func parseShellSegment(seg string, fallbackMethod string) ([]Target, bool, error
 func targetFromString(s, defaultMethod string) (Target, bool) {
 	s = strings.TrimSpace(strings.Trim(s, `"'()[],`))
 	if s == "" {
+		return Target{}, false
+	}
+	// CIDR/range tokens are not silently reduced to their network base IP
+	// (that would let a scan widen beyond an in-scope host); fail closed.
+	if _, _, err := net.ParseCIDR(s); err == nil {
 		return Target{}, false
 	}
 	if strings.HasPrefix(strings.ToLower(s), "http://") || strings.HasPrefix(strings.ToLower(s), "https://") {

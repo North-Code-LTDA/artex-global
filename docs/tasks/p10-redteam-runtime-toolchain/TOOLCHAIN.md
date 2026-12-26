@@ -132,9 +132,9 @@ bounty; `PATH` em pentest/redteam); **S** = `/usr/bin`/`/usr/local/bin` do siste
 |---|---|---|---|
 | Node.js | 22.24.0 | tarball oficial `nodejs.org` com SHA-256 amd64/arm64 | `/usr/local` |
 | npm | embutido no Node 22.24.0 | — | `/usr/local/bin/npm` |
-| playwright | 1.66.1 | npm exact pin | `/usr/local/lib/node_modules` |
-| @playwright/mcp | 0.0.88 | npm exact pin | idem |
-| @playwright/cli | 0.1.27 | npm exact pin | idem |
+| playwright | 1.66.1 | npm exact pin + `--ignore-scripts` | `/usr/local/lib/node_modules` |
+| @playwright/mcp | 0.0.88 | npm exact pin + `--ignore-scripts` | idem |
+| @playwright/cli | 0.1.27 | npm exact pin + `--ignore-scripts` | idem |
 | Chromium | revisão baixada por `playwright install --with-deps chromium` | `PLAYWRIGHT_BROWSERS_PATH=/ms-playwright`, `chmod -R a+rX` | `/ms-playwright` |
 | deps de sistema do Chromium | instaladas por `playwright install --with-deps` | resolvidas pelo Playwright 1.66.1 sobre bookworm | SO |
 
@@ -311,3 +311,58 @@ pinadas por commit + SHA-256 individual em `install-wordlists.sh`:
   nesta frente); integração server-side dos novos wrappers em bounty (ver §7);
   instalação real de ferramentas que dependem de hardware/dispositivo (adb/frida
   em device, masscan/tcpdump sem `NET_RAW` no sandbox, ligolo-ng com TUN).
+
+## 10. Correção pós-revisão P10 — guard de binários de rede e supply chain
+
+### 10.1 Guard determinístico (achado BLOQUEANTE)
+
+- `egress/egress.go`: `networkBinaryRe` agora cobre curl/wget/nc/socat/ssh/scp/nmap/
+  masscan/dig e **todos os binários de rede adicionados** (subfinder, dnsx, httpx,
+  katana, nuclei, ffuf, sqlmap, gau, waybackurls, dalfox, arjun, gobuster,
+  feroxbuster, kerbrute, chisel, ligolo-proxy/agent, nxc/netexec, evil-winrm,
+  smbclient, smbmap, rpcclient, ldap*, hydra, proxychains4/5, enum4linux-ng,
+  bloodhound-python, certipy) mais `impacket-*` e scripts Impacket `*.py`
+  (inclusive via `python3 <script>.py`).
+- `parseShellSegment` localiza o comando real após prefixos (env/sudo/doas/timeout/
+  nice/stdbuf/xargs/busybox etc.), extrai alvos por flags comuns por ferramenta
+  (`-d/--domain`, `-i/--ip`, `--dc`, `-u/--url`, `-H/--host`, `--target`, `-connect`,
+  `-dc-ip`, `-L`, `-I`, `ldap -H`, `hydra` posicional/`scheme://`, `socat TCP:host:port`,
+  `impacket user@host`, `nxc <proto> host`, etc.), aplica `CheckTargetScope`/
+  exclusões/no_touch/janela/rate em **todos os modos** e **falha fechado** quando o
+  binário é reconhecido mas não há alvo determinável. Tokens CIDR (`/24`) não são
+  reduzidos ao IP base (fail-closed). `proxychains4` é desembrulhado para validar o
+  comando interno; menções benignas em argumentos (`grep nuclei notas.txt`) não são
+  confundidas com comando de rede.
+- `server/toolchain_guard.go`: `rawToolchainBinaries` foi ampliado para todos os
+  novos nomes/aliases de toolchain e detecção de `impacket-*`/scripts Impacket na
+  defesa bounty.
+- Testes novos: `egress/p10_network_guard_test.go` (extração, escopo dentro/fora,
+  sem alvo, CIDR, prefixos, menção benigna) e `server/p10_network_guard_test.go`
+  (bounty raw scanner, wrappers `dalfox`/`arjun` negados fail-closed pelo allowlist
+  server-side, `checkEgress` pentest/redteam/bounty com escopo, exclusão/no_touch,
+  sem alvo). Limites residuais documentados: scripts de arquivo executados por
+  `python3 script.py`/`bash script.sh` não são auditados estaticamente (apenas
+  `python -c` com `socket/http/requests/subprocess/os.system/popen` e binários
+  nomeados/wrappers); `john`/`tcpdump`/ferramentas offline não são tratados como
+  egresso de rede; `jwt_tool`/`graphql-cop` têm URLs capturadas pelo regex global de
+  URLs; com `egress_guard_enabled=false` (modo diagnóstico) o guard não bloqueia.
+
+### 10.2 Supply chain (achado BAIXO)
+
+- **npm**: versões exatas (`playwright@1.66.1`, `@playwright/mcp@0.0.88`,
+  `@playwright/cli@0.1.27`) + `--ignore-scripts` (os três pacotes não têm install
+  scripts; scripts de ciclo de vida de transitivos ficam desabilitados). Não foi
+  adicionado `package-lock.json` com integrities; `check-toolchain.sh` valida pins
+  exatos e `--ignore-scripts`. A imagem não foi reconstruída após essa alteração
+  de uma linha no Dockerfile (timebox; `npm view <pkg>@<ver> scripts` confirmou
+  ausência de install scripts para os três pacotes e `check-toolchain.sh` passou).
+- **pip**: `requirements-python.txt` tem todas as ~110 distribuições com `==`,
+  instaladas com `--no-deps --no-cache-dir`, e o build valida `pip check`; os
+  tarballs GitHub próprios têm SHA-256. Faltam hashes `--require-hashes`/lock por
+  arquitetura (geraria matriz de wheels amd64/arm64; documentado como residual;
+  alternativa: `pip-compile --generate-hashes`/`pip download --platform` em CI).
+- **gem**: `evil-winrm` fixado em `-v 4.1`; gems transitivas são resolvidas no
+  build do stage descartável (sem Gemfile.lock). Alternativa futura: gerar
+  `Gemfile.lock` + `bundle install --deployment` no builder.
+- `scripts/check-toolchain.sh` valida versões exatas pip/apt, pins npm exatos,
+  `--ignore-scripts`, `evil-winrm -v 4.1`, SHAs de artefatos e ausência de `@latest`.

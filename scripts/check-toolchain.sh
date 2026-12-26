@@ -96,7 +96,13 @@ done
 require "/opt/artex-tools/bin" "$DOCKERFILE"
 require "/opt/sqlmap" "$DOCKERFILE"
 require "artex-bounty-tool" "$DOCKERFILE"
+require "--ignore-scripts" "$DOCKERFILE"
+require "evil-winrm -v 4.1" "$DOCKERFILE"
 require 'PROD_BIN_DIR = "/opt/artex-tools/bin"' "$WRAPPER"
+# Supply-chain note: npm top-level versions are exact and scripts are disabled;
+# pip requirements are exact-pinned with --no-deps and pip check; gem
+# evil-winrm is pinned by exact version. Full hash/lockfiles are documented as
+# a residual in TOOLCHAIN.md (no partial/insecure lockfiles in the repo).
 [ "$(grep -cE '^FROM [^ ]+@sha256:[0-9a-f]{64}' "$DOCKERFILE")" -ge 6 ] \
   || { echo "check-toolchain: base images must be digest-pinned" >&2; exit 1; }
 # No unpinned downloads/installs.

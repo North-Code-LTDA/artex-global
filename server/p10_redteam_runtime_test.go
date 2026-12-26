@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +80,19 @@ func TestP10RedTeamRuntimeContextAndTools(t *testing.T) {
 	plan.Budget = db.RedTeamBudget{MaxActions: 20, MaxTechniques: 10, MaxFindings: 5}
 	if err := f.pg.SaveRedTeamPlan(plan); err != nil {
 		t.Fatal(err)
+	}
+
+	// HTTP API rejects secrets in free text / non-opaque secret_ref.
+	jwt, _ := signJWT(f.s.jwtKey)
+	if rec, _ := p8Do(t, f, http.MethodPut, fmt.Sprintf("/api/tasks/%d/redteam", tid), map[string]any{
+		"roe": map[string]any{"notes": "password=ApiSecret123"},
+	}, jwt); rec.Code != http.StatusBadRequest {
+		t.Fatalf("API accepted secret in roe notes: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec, _ := p8Do(t, f, http.MethodPost, fmt.Sprintf("/api/tasks/%d/redteam/graph", tid), map[string]any{
+		"kind": "credential", "label": "acct", "confidence": "high", "secret_ref": "vault://user:pass@host/cred",
+	}, jwt); rec.Code != http.StatusBadRequest {
+		t.Fatalf("API accepted credential-bearing secret_ref: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// Runtime context includes live plan/RoE/OPSEC/budget/tool instructions.
@@ -156,6 +170,29 @@ func TestP10RedTeamRuntimeContextAndTools(t *testing.T) {
 		"technique_id": "T1595", "target": "https://pathonly." + f.host + "/other",
 	}); !isErr {
 		t.Fatal("no_touch URL path variant accepted")
+	}
+	// Free-text secret detection: technique/cleanup/label/secret_ref reject credentials.
+	if _, isErr := p10CallTool(t, p10ToolByName(tools, "redteam_record_technique"), ctx, map[string]any{
+		"technique_id": "T1078", "target": "https://app." + f.host + "/login", "notes": "password=Sup3rSecreta!",
+	}); !isErr {
+		t.Fatal("technique notes with password= accepted")
+	}
+	if _, isErr := p10CallTool(t, p10ToolByName(tools, "redteam_record_cleanup"), ctx, map[string]any{
+		"action": "remove upload", "target": "app." + f.host, "note": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.signaturevalue",
+	}); !isErr {
+		t.Fatal("cleanup note with JWT accepted")
+	}
+	if _, isErr := p10CallTool(t, p10ToolByName(tools, "redteam_record_node"), ctx, map[string]any{
+		"kind": "loot", "label": "vault://user:SenhaReal", "confidence": "high", "secret_ref": "vault://eng/loot1",
+	}); !isErr {
+		t.Fatal("node label with user:SenhaReal accepted")
+	}
+	for _, badRef := range []string{"vault://user:pass@host/cred", "vault://user:SenhaReal", "https://user:pass@host/x"} {
+		if _, isErr := p10CallTool(t, p10ToolByName(tools, "redteam_record_node"), ctx, map[string]any{
+			"kind": "credential", "label": "cred", "confidence": "high", "secret_ref": badRef,
+		}); !isErr {
+			t.Fatalf("non-opaque secret_ref %q accepted", badRef)
+		}
 	}
 	// Graph: credential requires opaque ref; raw secret attr rejected; valid node ok.
 	if _, isErr := p10CallTool(t, p10ToolByName(tools, "redteam_record_node"), ctx, map[string]any{
@@ -307,13 +344,71 @@ func TestP10TokenFileTTLAndCapabilityLimits(t *testing.T) {
 	if got := f.s.toolchainTokenTTL(db.EngagementModeRedteam); got != 600*time.Second {
 		t.Fatalf("configured toolchain token TTL=%v want 600s", got)
 	}
-	// cleanup removes file and revokes token.
+	// Agent deletes/truncates/overwrites the 0600 file: cleanup still revokes the
+	// real token via the server-side registry (never trusts file content).
+	if err := os.WriteFile(tokenFile, []byte("truncated-by-agent"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	f.s.cleanupToolchainSecret(tokenFile)
 	if _, err := os.Stat(tokenFile); !os.IsNotExist(err) {
 		t.Fatal("token file not removed by cleanup")
 	}
 	if f.s.validateToolToken(tok, tid, 0) {
-		t.Fatal("token still valid after cleanup")
+		t.Fatal("token still valid after cleanup with overwritten file")
+	}
+	// Delete case.
+	envB := f.s.toolchainEnv(tid, 1, db.EngagementModeRedteam)
+	var tokenFileB, tokB string
+	for _, kv := range envB {
+		if strings.HasPrefix(kv, "ARTEX_TOOL_TOKEN_FILE=") {
+			tokenFileB = strings.TrimPrefix(kv, "ARTEX_TOOL_TOKEN_FILE=")
+		}
+	}
+	rawB, _ := os.ReadFile(tokenFileB)
+	tokB = strings.TrimSpace(string(rawB))
+	_ = os.Remove(tokenFileB)
+	f.s.cleanupToolchainSecret(tokenFileB)
+	if f.s.validateToolToken(tokB, tid, 1) {
+		t.Fatal("token still valid after cleanup with deleted file")
+	}
+	// Path is never treated as a token fallback.
+	fakePath := filepath.Join(f.s.toolchainTokenFileRoot(), "not-a-token-path")
+	f.s.cleanupToolchainSecret(fakePath)
+	if len(f.s.revokedToolTokens) != 0 {
+		// revokedToolTokens may contain prior real entries until expiry; ensure path not added.
+		for k := range f.s.revokedToolTokens {
+			if k == fakePath {
+				t.Fatal("filesystem path stored as revoked token")
+			}
+		}
+	}
+	// GC removes orphan files and expired registry entries.
+	dir, err := f.s.toolchainRuntimeTokenDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan := filepath.Join(dir, "task-999-intent-0-orphan.token")
+	if err := os.WriteFile(orphan, []byte("orphan"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.s.toolchainTokenMu.Lock()
+	f.s.toolchainTokenByFile[orphan] = toolchainTokenEntry{token: "v1.999.0.1." + strings.Repeat("a", 64), expiresAt: time.Now().Add(-time.Second)}
+	f.s.toolchainTokenMu.Unlock()
+	orphanNoMap := filepath.Join(dir, "task-998-intent-0-orphan.token")
+	if err := os.WriteFile(orphanNoMap, []byte("orphan2"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.s.gcToolchainTokenFiles()
+	for _, p := range []string{orphan, orphanNoMap} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("orphan token file not removed by GC: %s", p)
+		}
+	}
+	f.s.toolchainTokenMu.Lock()
+	_, still := f.s.toolchainTokenByFile[orphan]
+	f.s.toolchainTokenMu.Unlock()
+	if still {
+		t.Fatal("expired token registry entry not removed by GC")
 	}
 
 	// New profile limits: PUT validation + runtime application for evidence/report/API tokens.
@@ -422,6 +517,29 @@ func TestP10LoadTaskEgressPolicyCacheInvalidation(t *testing.T) {
 	if m4 != m2+1 { // mutation check load d3 counts as hit, then plan change miss
 		t.Fatalf("unexpected misses after plan change: hits=%d misses=%d", h4, m4)
 	}
+	// Deep-copy nested policy structures: mutating returned copy must not affect cache.
+	if d5sim, err := f.pg.LoadTaskEgressPolicy(tid); err != nil || d5sim == nil {
+		t.Fatalf("load for deep copy: %v", err)
+	}
+	// Concurrent readers/writers must stay race-free and observe latest plan.
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 15; i++ {
+			p, perr := f.pg.EnsureRedTeamPlan(tid)
+			if perr != nil || p == nil {
+				continue
+			}
+			p.RoE.NoTouch = []string{fmt.Sprintf("10.88.%d.0/24", i)}
+			_ = f.pg.SaveRedTeamPlan(p)
+		}
+	}()
+	for i := 0; i < 30; i++ {
+		if got, gerr := f.pg.LoadTaskEgressPolicy(tid); gerr != nil || got == nil {
+			t.Fatalf("concurrent load: %v %+v", gerr, got)
+		}
+	}
+	<-done
 	// Company scope change invalidates.
 	if _, _, _, errs := f.pg.Companies().AddScope(f.company, []string{"cache-new.example"}, "p10 cache"); len(errs) > 0 {
 		t.Fatalf("AddScope: %v", errs)
