@@ -304,8 +304,7 @@ func (s *Server) capabilityLimitInt(key, mode string) int {
 }
 
 // capabilityGlobalLimitValue returns the max of a limit across all three mode
-// profiles. Package/runtime knobs without a task-mode context use this so an
-// override in pentest/redteam is never silently ignored.
+// profiles (used for global deep-dive hard sanity bounds).
 func (s *Server) capabilityGlobalLimitValue(key string) int64 {
 	modes := []string{db.EngagementModeBounty, db.EngagementModePentest, db.EngagementModeRedteam}
 	maxVal := int64(0)
@@ -315,6 +314,50 @@ func (s *Server) capabilityGlobalLimitValue(key string) int64 {
 		}
 	}
 	return maxVal
+}
+
+// Global knobs have no task-mode context at their call sites; they use the
+// conservative minimum across all mode profiles and expose the exact effective
+// value as global_limits in GET /api/capabilities.
+var capabilityGlobalLimitKeys = []string{
+	CapLimitCampaignPlannerBytes,
+	CapLimitCampaignWorkerBytes,
+	CapLimitAutoBindCap,
+	CapLimitAutoBindPrefilter,
+}
+
+func isCapabilityGlobalLimitKey(key string) bool {
+	for _, k := range capabilityGlobalLimitKeys {
+		if key == k {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) capabilityGlobalMinLimitValue(key string) (int64, string) {
+	modes := []string{db.EngagementModeBounty, db.EngagementModePentest, db.EngagementModeRedteam}
+	ov := s.loadCapabilityOverrides()
+	anyOverride := false
+	var minVal int64
+	first := true
+	for _, m := range modes {
+		v := capabilityLimitDefaults[key]
+		if p, ok := ov[m]; ok && p.Limits != nil {
+			if ptr, ok := p.Limits[key]; ok && ptr != nil && *ptr > 0 {
+				v = *ptr
+				anyOverride = true
+			}
+		}
+		if first || v < minVal {
+			minVal = v
+			first = false
+		}
+	}
+	if anyOverride {
+		return minVal, "global_min_override"
+	}
+	return minVal, "global_min_default"
 }
 
 func (s *Server) capabilityProfileView(mode string) capabilityProfileView {
@@ -340,6 +383,14 @@ func (s *Server) capabilityProfileView(mode string) capabilityProfileView {
 				view.LimitOrigins[k] = "override"
 			}
 		}
+	}
+	// Global knobs have one effective value (min across modes); report that
+	// exact effective value in every profile so GET never advertises a per-mode
+	// limit that differs from what runtime applies.
+	for _, k := range capabilityGlobalLimitKeys {
+		v, origin := s.capabilityGlobalMinLimitValue(k)
+		view.Limits[k] = v
+		view.LimitOrigins[k] = origin
 	}
 	return view
 }
@@ -367,16 +418,19 @@ func (s *Server) applyCapabilityHooks() {
 	maxTurns := maxAcrossModes(CapLimitDeepDiveMaxTurns)
 	maxDur := maxAcrossModes(CapLimitDeepDiveMaxDuration)
 	agent.SetDeepDiveHardLimits(int(maxTurns), time.Duration(maxDur)*time.Second)
-	agent.SetCampaignContextLimits(
-		int(maxAcrossModes(CapLimitCampaignPlannerBytes)),
-		int(maxAcrossModes(CapLimitCampaignWorkerBytes)),
-	)
-	agent.SetConfinedFileLimit(maxAcrossModes(CapLimitConfinedFileBytes))
-	agent.SetSandboxMaxTimeout(time.Duration(maxAcrossModes(CapLimitSandboxMaxTimeout)) * time.Second)
-	evidence.SetAutoBindLimits(
-		int(maxAcrossModes(CapLimitAutoBindCap)),
-		int(maxAcrossModes(CapLimitAutoBindPrefilter)),
-	)
+	plannerBytes, _ := s.capabilityGlobalMinLimitValue(CapLimitCampaignPlannerBytes)
+	workerBytes, _ := s.capabilityGlobalMinLimitValue(CapLimitCampaignWorkerBytes)
+	agent.SetCampaignContextLimits(int(plannerBytes), int(workerBytes))
+	// Per-mode knobs are resolved at point of use by the task engagement mode.
+	agent.SetConfinedFileLimitResolver(func(mode string) int64 {
+		return s.capabilityLimitValue(CapLimitConfinedFileBytes, normalizeCapabilityMode(mode))
+	})
+	agent.SetSandboxMaxTimeoutResolver(func(mode string) time.Duration {
+		return time.Duration(s.capabilityLimitValue(CapLimitSandboxMaxTimeout, normalizeCapabilityMode(mode))) * time.Second
+	})
+	autoBindCap, _ := s.capabilityGlobalMinLimitValue(CapLimitAutoBindCap)
+	autoBindPrefilter, _ := s.capabilityGlobalMinLimitValue(CapLimitAutoBindPrefilter)
+	evidence.SetAutoBindLimits(int(autoBindCap), int(autoBindPrefilter))
 	db.SetDefaultRedTeamBudget(db.RedTeamBudget{
 		MaxActions:    s.capabilityLimitInt(CapLimitRedteamMaxActions, db.EngagementModeRedteam),
 		MaxTechniques: s.capabilityLimitInt(CapLimitRedteamMaxTechniques, db.EngagementModeRedteam),
@@ -430,12 +484,21 @@ func (s *Server) capabilityResponse() map[string]any {
 	for _, mode := range []string{db.EngagementModeBounty, db.EngagementModePentest, db.EngagementModeRedteam} {
 		profiles[mode] = s.capabilityProfileView(mode)
 	}
+	globalLimits := map[string]int64{}
+	globalOrigins := map[string]string{}
+	for _, k := range capabilityGlobalLimitKeys {
+		v, origin := s.capabilityGlobalMinLimitValue(k)
+		globalLimits[k] = v
+		globalOrigins[k] = origin
+	}
 	return map[string]any{
-		"profiles":      profiles,
-		"prerequisites": s.capabilityPrerequisites(),
-		"overrides":     rawOv,
-		"audit":         s.listCapabilityAudit(20),
-		"updated_at":    time.Now().UTC(),
+		"profiles":             profiles,
+		"global_limits":        globalLimits,
+		"global_limit_origins": globalOrigins,
+		"prerequisites":        s.capabilityPrerequisites(),
+		"overrides":            rawOv,
+		"audit":                s.listCapabilityAudit(20),
+		"updated_at":           time.Now().UTC(),
 	}
 }
 

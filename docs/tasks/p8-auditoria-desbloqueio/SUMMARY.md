@@ -39,3 +39,32 @@ Status: implementação P8 + correções QA/reviewer concluídas no workspace (s
 - **Sidecar sandbox:** constantes de protocolo atualizadas no código (`sandbox/`), mas a imagem/sidecar em produção precisa ser reconstruída/reiniciada no deploy para adotar os novos limites de grant/timeout.
 - **Anexos/templates/API token TTL:** limites de evidência/templates não foram ampliados; permanecem proteções atuais.
 - **Eval real local (RF7)** não executado.
+
+## Re-revisão (3 correções finais)
+1. **RoE próprio aplicado a pentest/redteam:** `db/egress.go loadTaskRoEPolicy` agora mapeia `redteam_plans.roe` para a Policy determinística:
+   - `no_touch` → `PolicyExclusion` normalizada (`ip`, `cidr`, `wildcard`/host, `url` com path); regra não mapeável retorna erro (fail-closed).
+   - `window_start`/`window_end`/`timezone` → `Policy.Window` (RFC3339/IANA validados; janela inválida fail-closed).
+   - Pentest mantém Policy default sem restrições artificiais (métodos/rate/window/exclusions vazios).
+   - `checkEgress`, `authorizeEgressProxy`, `toolchainAuthorize`/`toolchainExec` aplicam janela, métodos, rate e exclusões/no_touch também em non-bounty via Policy derivada (além de escopo/IPs proibidos/proxy pinado).
+   - Testes novos com janela relativa à hora atual (fora bloqueia, dentro permite) e no_touch (IP/CIDR, host wildcard, URL path) bloqueando em egress, proxy, toolchain e técnica redteam; regra no_touch inválida fail-closed.
+2. **Limites por modo vs knobs globais:**
+   - `confined_file_max_bytes` e `sandbox_max_timeout` agora são resolvidos no ponto de uso pelo modo da task: `agent.ConfinedFileLimitResolver`/`agent.SandboxMaxTimeoutResolver` (ligados ao servidor) e `sandboxExecHook` usa `capabilityLimitValue(key, ri.EngagementMode)`.
+   - Knobs inevitavelmente globais (`campaign_planner/worker_context_bytes`, `auto_bind_max_per_finding`, `auto_bind_prefilter_limit`) usam **mínimo conservador entre os modos**; `GET /api/capabilities` expõe `global_limits` + `global_limit_origins` e normaliza os `limits` de todos os perfis para o mesmo valor efetivo global (sem divergência entre exposto e runtime).
+   - Testes ajustados: override alto de redteam/pentest em knob global não eleva o efetivo; knobs por modo refletem apenas o perfil do modo.
+3. **Escopo non-bounty restrito (sem super-ampliação):**
+   - Removidas consultas genéricas por keyword/ICP e inclusão de todos os assets da company.
+   - Escopo deriva somente de `task_scope` (root_domain/subdomain/ip/cidr/company), `company_scope` das companies ligadas à task, e assets explicitamente ligados à task (`task_asset_links`/`assets.task_ids`); keyword/ICP não ampliam rede e assets não vinculados de outras companies/da mesma company ficam fora.
+   - Teste cobre task restrita com subdomain explícito + keyword (keyword não amplia), asset não vinculado da mesma company e asset de outra company fora do escopo.
+
+### Evidências desta rodada
+- `go build ./...`, `go vet ./...` — OK.
+- `go test ./server -run 'TestP8|TestP4|TestP41|TestP5|TestP6|TestP7|TestServer(CheckEgress|EgressProxy)' -count=1` — OK (`58.937s`).
+- `go test ./db ./egress ./agent ./evidence ./sandbox -count=1` (cada pacote com DB próprio) — OK.
+- `go test -race ./server -run 'TestP8PerModeOverridesGlobalKnobsFeatureHooksAndKillSwitch|TestP8RedteamRoEWindowNoTouchAndScopeRestriction' -count=1` — OK.
+- Container descartável `artex-p8-r3-pg` removido ao final.
+
+### Residuais (mantidos)
+- UI 6 locales de perfis/controles deferida; backend/API completos (`GET/PUT /api/capabilities` com `global_limits`).
+- Browser/Playwright/MCP/web_search em bounty continuam hard-blocked sem roteamento proxy/sandbox verificado.
+- Token de toolchain em transcript bruto se o modelo imprimir `env` explicitamente (não entra em prompt; atividades redigidas; revogado ao fim do run/TTL ≤4h).
+- Sidecar sandbox precisa rebuild/reinício no deploy para adotar novos limites de grant/timeout; anexos/templates/API token TTL inalterados; eval real local (RF7) não executado.

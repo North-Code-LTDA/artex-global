@@ -174,7 +174,7 @@ func (s *Server) sandboxExecHook(ctx context.Context, req agent.SandboxExecReque
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
-	maxTimeout := time.Duration(s.capabilityGlobalLimitValue(CapLimitSandboxMaxTimeout)) * time.Second
+	maxTimeout := time.Duration(s.capabilityLimitValue(CapLimitSandboxMaxTimeout, normalizeCapabilityMode(ri.EngagementMode))) * time.Second
 	if maxTimeout <= 0 {
 		maxTimeout = 30 * time.Minute
 	}

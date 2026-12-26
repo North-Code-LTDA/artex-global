@@ -2,18 +2,22 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/evidence"
 	"github.com/Autumn-27/artex/sandbox"
 )
@@ -45,7 +49,7 @@ func TestP8PerModeOverridesGlobalKnobsFeatureHooksAndKillSwitch(t *testing.T) {
 			},
 			"redteam": map[string]any{
 				"limits": map[string]any{
-					"campaign_worker_context_bytes": 28000,
+					"campaign_worker_context_bytes": 10000,
 					"confined_file_max_bytes":       128 << 20,
 					"auto_bind_prefilter_limit":     25000,
 				},
@@ -69,16 +73,45 @@ func TestP8PerModeOverridesGlobalKnobsFeatureHooksAndKillSwitch(t *testing.T) {
 			t.Fatalf("redteam feature %s must remain enabled", feat)
 		}
 	}
-	// Global knobs use the max across all mode profiles, so pentest/redteam
-	// overrides take effect at runtime instead of being ignored.
-	if agent.CampaignPlannerContextMaxBytes != 50000 || agent.CampaignWorkerContextMaxBytes != 28000 {
-		t.Fatalf("campaign context global max not applied: %d/%d", agent.CampaignPlannerContextMaxBytes, agent.CampaignWorkerContextMaxBytes)
+	// Global knobs use the conservative minimum across mode profiles:
+	// pentest planner=50000 cannot raise above other modes' default 24000;
+	// redteam worker=10000 lowers the global effective cap to 10000.
+	if agent.CampaignPlannerContextMaxBytes != 24000 || agent.CampaignWorkerContextMaxBytes != 10000 {
+		t.Fatalf("campaign context global min not applied: %d/%d", agent.CampaignPlannerContextMaxBytes, agent.CampaignWorkerContextMaxBytes)
 	}
-	if agent.ConfinedFileLimit() != 128<<20 || agent.SandboxMaxTimeout() != 3600*time.Second {
-		t.Fatalf("file/sandbox global max not applied: %d/%v", agent.ConfinedFileLimit(), agent.SandboxMaxTimeout())
+	// Per-mode knobs resolve with the task mode, not a global max.
+	if agent.ConfinedFileLimitForMode(db.EngagementModeRedteam) != 128<<20 ||
+		agent.ConfinedFileLimitForMode(db.EngagementModeBounty) != 64<<20 {
+		t.Fatalf("per-mode confined file limits wrong: redteam=%d bounty=%d",
+			agent.ConfinedFileLimitForMode(db.EngagementModeRedteam), agent.ConfinedFileLimitForMode(db.EngagementModeBounty))
 	}
-	if evidence.MaxAutoBindPerFinding != 60 || evidence.AutoBindPrefilterLimit != 25000 {
-		t.Fatalf("auto-bind global max not applied: %d/%d", evidence.MaxAutoBindPerFinding, evidence.AutoBindPrefilterLimit)
+	if agent.SandboxMaxTimeoutForMode(db.EngagementModePentest) != 3600*time.Second ||
+		agent.SandboxMaxTimeoutForMode(db.EngagementModeBounty) != 1800*time.Second {
+		t.Fatalf("per-mode sandbox timeout wrong: pentest=%v bounty=%v",
+			agent.SandboxMaxTimeoutForMode(db.EngagementModePentest), agent.SandboxMaxTimeoutForMode(db.EngagementModeBounty))
+	}
+	if evidence.MaxAutoBindPerFinding != 25 || evidence.AutoBindPrefilterLimit != 10000 {
+		t.Fatalf("auto-bind global min wrong: %d/%d", evidence.MaxAutoBindPerFinding, evidence.AutoBindPrefilterLimit)
+	}
+	// GET /api/capabilities exposes global_limits and normalizes per-mode views
+	// for global knobs so advertised limits equal the effective runtime values.
+	_, capOut := p8Do(t, f, http.MethodGet, "/api/capabilities", nil, jwt)
+	globalLimits, _ := capOut["global_limits"].(map[string]any)
+	if globalLimits["campaign_planner_context_bytes"] != float64(24000) ||
+		globalLimits["campaign_worker_context_bytes"] != float64(10000) ||
+		globalLimits["auto_bind_max_per_finding"] != float64(25) ||
+		globalLimits["auto_bind_prefilter_limit"] != float64(10000) {
+		t.Fatalf("global_limits wrong: %v", capOut["global_limits"])
+	}
+	pentestView := capOut["profiles"].(map[string]any)["pentest"].(map[string]any)
+	if pentestView["limits"].(map[string]any)["campaign_planner_context_bytes"] != float64(24000) ||
+		pentestView["limits"].(map[string]any)["sandbox_max_timeout_sec"] != float64(3600) {
+		t.Fatalf("pentest view limits mismatch: %v", pentestView["limits"])
+	}
+	bountyView := capOut["profiles"].(map[string]any)["bounty"].(map[string]any)
+	if bountyView["limits"].(map[string]any)["confined_file_max_bytes"] != float64(64<<20) ||
+		bountyView["limits"].(map[string]any)["sandbox_max_timeout_sec"] != float64(1800) {
+		t.Fatalf("bounty per-mode view wrong: %v", bountyView["limits"])
 	}
 	// Web-search/background helpers respect the override.
 	if !agent.BackgroundTasksDisabled(db.EngagementModePentest) || agent.BackgroundTasksDisabled(db.EngagementModeRedteam) {
@@ -343,5 +376,206 @@ func TestP8SandboxGrantTTLWithLongTimeoutProfile(t *testing.T) {
 	}
 	if f.s.validateToolToken(cap.grant.ToolToken, f.taskID, 0) {
 		t.Fatal("sandbox per-run tool token not revoked after hook returns")
+	}
+}
+
+func TestP8RedteamRoEWindowNoTouchAndScopeRestriction(t *testing.T) {
+	f := newP4Fixture(t)
+	restore := p8SaveCapabilitySetting(t, f)
+	t.Cleanup(restore)
+	_, _ = f.pg.Exec(`DELETE FROM settings WHERE key=$1`, settingCapabilityProfiles)
+	f.s.applyCapabilityHooks()
+
+	// Another company/asset and an unlinked asset under the attached company
+	// must not enter task-derived scope.
+	otherCo, _, err := f.pg.Companies().UpsertCompany("P8 Other Co "+strconv.FormatInt(time.Now().UnixNano(), 10), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = f.pg.Companies().DeleteCompanyWithAssets(otherCo, true) })
+	if _, _, _, errs := f.pg.Companies().AddScope(otherCo, []string{"other.example"}, "p8 other"); len(errs) > 0 {
+		t.Fatalf("other scope: %v", errs)
+	}
+	var otherAssetID int64
+	if err := f.pg.QueryRow(`INSERT INTO assets(type, domain, root_domain, company_id, task_ids) VALUES('subdomain',$1,$1,$2,'{}') RETURNING id`,
+		"other.example", otherCo).Scan(&otherAssetID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = f.pg.Exec(`DELETE FROM assets WHERE id=$1`, otherAssetID) })
+
+	// Restricted task: only one explicit subdomain + a generic keyword (must not broaden).
+	restricted, err := f.m.CreateTaskWithOptions("p8 restricted", "goal", db.TaskCreateOptions{EngagementMode: db.EngagementModeRedteam})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = f.m.DeleteTask(restricted.ID, DeleteTaskOptions{}) })
+	restID, _ := parseTaskID(restricted.ID)
+	if _, err := f.pg.Assets().AddAgentScope(restID, "subdomain", "app."+f.host, "explicit", "manual"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pg.Assets().AddAgentScope(restID, "keyword", f.host, "must not broaden", "manual"); err != nil {
+		t.Fatal(err)
+	}
+	restData, err := f.pg.LoadTaskEgressPolicy(restID)
+	if err != nil || restData == nil {
+		t.Fatalf("restricted policy missing: %v %v", restData, err)
+	}
+	restPol := egress.BuildPolicy(restData, f.s.egressResolver)
+	if err := restPol.CheckTargetScope("app."+f.host, "/", "", nil); err != nil {
+		t.Fatalf("explicit task_scope subdomain denied: %v", err)
+	}
+	for _, host := range []string{f.host, "rogue." + f.host, "other.example"} {
+		if err := restPol.CheckTargetScope(host, "/", "", nil); err == nil {
+			t.Fatalf("restricted task scope broadened to %s: %+v", host, restData.Scope)
+		}
+	}
+
+	rt, err := f.m.CreateTaskWithOptions("p8 redteam roe", "goal", db.TaskCreateOptions{
+		EngagementMode: db.EngagementModeRedteam, CompanyIDs: []int64{f.company},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = f.m.DeleteTask(rt.ID, DeleteTaskOptions{}) })
+	rtID, _ := parseTaskID(rt.ID)
+	// Unlinked asset under the same company (created AFTER task creation) must
+	// not join the task's derived scope.
+	var rogueID int64
+	if err := f.pg.QueryRow(`INSERT INTO assets(type, domain, root_domain, company_id, task_ids) VALUES('subdomain',$1,$1,$2,'{}') RETURNING id`,
+		"rogue.unlisted.example", f.company).Scan(&rogueID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = f.pg.Exec(`DELETE FROM assets WHERE id=$1`, rogueID) })
+	plan, err := f.pg.EnsureRedTeamPlan(rtID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	plan.RoE.NoTouch = []string{"203.0.113.9", "blocked." + f.host, "https://allowed." + f.host + "/secret"}
+	plan.RoE.WindowStart = now.Add(time.Hour).Format(time.RFC3339)
+	plan.RoE.WindowEnd = now.Add(2 * time.Hour).Format(time.RFC3339)
+	plan.RoE.Timezone = "UTC"
+	if err := f.pg.SaveRedTeamPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	// Fake resolver entries for no-touch host tests.
+	f.s.egressResolver = fakeEgressResolver{
+		f.host:                     {net.ParseIP("127.0.0.1")},
+		"blocked." + f.host:        {net.ParseIP("203.0.113.50")},
+		"allowed." + f.host:        {net.ParseIP("203.0.113.51")},
+		"excluded." + f.host:       {net.ParseIP("203.0.113.52")},
+		"rogue." + f.host:          {net.ParseIP("203.0.113.53")},
+		"other.example":            {net.ParseIP("203.0.113.54")},
+		"api.allowed.example":      {net.ParseIP("198.51.100.10")},
+		"excluded.allowed.example": {net.ParseIP("198.51.100.11")},
+		"evil.example":             {net.ParseIP("203.0.113.99")},
+	}
+	data, err := f.pg.LoadTaskEgressPolicy(rtID)
+	if err != nil || data == nil {
+		t.Fatalf("redteam roe policy missing: %v %v", data, err)
+	}
+	if len(data.Policy.Exclusions) != 3 || data.Policy.Window.StartAt == "" || data.Policy.Window.EndAt == "" {
+		t.Fatalf("redteam roe not mapped into policy: %+v", data.Policy)
+	}
+	pol := egress.BuildPolicy(data, f.s.egressResolver)
+	if err := pol.CheckTargetScope("203.0.113.50", "/", "", nil); err != nil {
+		t.Fatalf("in-scope IP denied: %v", err)
+	}
+	for _, blocked := range []struct{ host, path, raw string }{
+		{"203.0.113.9", "/", ""},
+		{"blocked." + f.host, "/", ""},
+		{"allowed." + f.host, "/secret/data", "https://allowed." + f.host + "/secret/data"},
+	} {
+		if err := pol.CheckTargetScope(blocked.host, blocked.path, blocked.raw, nil); err == nil {
+			t.Fatalf("no_touch target %s %s allowed by policy", blocked.host, blocked.path)
+		}
+	}
+	if err := pol.CheckTargetScope("allowed."+f.host, "/public", "https://allowed."+f.host+"/public", nil); err != nil {
+		t.Fatalf("non-excluded path denied: %v", err)
+	}
+
+	token, err := f.s.toolTokenFor(rtID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctxRT := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: rtID, EngagementMode: db.EngagementModeRedteam})
+	fetch := func(raw string) json.RawMessage {
+		b, _ := json.Marshal(map[string]string{"url": raw})
+		return b
+	}
+	mustURL := func(raw string) *url.URL {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	// Outside window: egress guard, proxy authorizer and toolchain are blocked.
+	if ok, reason, _ := f.s.checkEgress(ctxRT, "WebFetch", fetch("http://203.0.113.50/")); ok || !strings.Contains(strings.ToLower(reason), "window") {
+		t.Fatalf("outside window egress allowed: ok=%v reason=%q", ok, reason)
+	}
+	if dec, _ := f.s.authorizeEgressProxy(ctxRT, rtID, mustURL("http://203.0.113.50/"), "GET", false); dec.Allowed || !strings.Contains(strings.ToLower(dec.Reason), "window") {
+		t.Fatalf("outside window proxy allowed: %+v", dec)
+	}
+	if _, out := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": rtID, "tool": "httpx", "target": "http://203.0.113.50/"}, token); out["allowed"] != false {
+		t.Fatalf("outside window toolchain authorize allowed: %v", out)
+	}
+	if status, _ := f.toolRequest(t, f.s.toolchainExec, map[string]any{"task_id": rtID, "tool": "httpx", "target": "http://203.0.113.50/"}, token); status != http.StatusForbidden {
+		t.Fatalf("outside window toolchain exec status=%d want 403", status)
+	}
+	// Technique API blocks a no_touch target.
+	jwt, _ := signJWT(f.s.jwtKey)
+	rec, _ := p8Do(t, f, http.MethodPost, "/api/tasks/"+strconv.FormatInt(rtID, 10)+"/redteam/techniques", map[string]any{
+		"technique_id": "T1595", "target": "203.0.113.9",
+	}, jwt)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(strings.ToLower(rec.Body.String()), "no-touch") {
+		t.Fatalf("technique no_touch block failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Inside relative window: allowed targets pass; no_touch blocks everywhere.
+	plan.RoE.WindowStart = now.Add(-time.Hour).Format(time.RFC3339)
+	plan.RoE.WindowEnd = now.Add(time.Hour).Format(time.RFC3339)
+	if err := f.pg.SaveRedTeamPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	if ok, reason, rel := f.s.checkEgress(ctxRT, "WebFetch", fetch("http://203.0.113.50/")); !ok {
+		t.Fatalf("inside window egress denied: %s", reason)
+	} else if rel != nil {
+		rel()
+	}
+	if dec, _ := f.s.authorizeEgressProxy(ctxRT, rtID, mustURL("http://203.0.113.50/"), "GET", false); !dec.Allowed || dec.PinnedIP == nil {
+		t.Fatalf("inside window proxy denied: %+v", dec)
+	}
+	if _, out := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": rtID, "tool": "httpx", "target": "http://allowed." + f.host + "/public"}, token); out["allowed"] != true {
+		t.Fatalf("inside window in-scope toolchain denied: %v", out)
+	}
+	for _, raw := range []string{
+		"http://203.0.113.9/",
+		"http://blocked." + f.host + "/",
+		"https://allowed." + f.host + "/secret/x",
+	} {
+		if ok, _, _ := f.s.checkEgress(ctxRT, "WebFetch", fetch(raw)); ok {
+			t.Fatalf("no_touch target %s allowed by checkEgress", raw)
+		}
+		if dec, _ := f.s.authorizeEgressProxy(ctxRT, rtID, mustURL(raw), "GET", false); dec.Allowed {
+			t.Fatalf("no_touch target %s allowed by proxy", raw)
+		}
+		if _, out := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": rtID, "tool": "httpx", "target": raw}, token); out["allowed"] != false {
+			t.Fatalf("no_touch target %s allowed by toolchain: %v", raw, out)
+		}
+	}
+	// Scope restriction: unlinked asset / other company stays out of derived policy.
+	for _, host := range []string{"rogue.unlisted.example", "other.example"} {
+		if err := pol.CheckTargetScope(host, "/", "", nil); err == nil {
+			t.Fatalf("derived redteam scope included unlinked host %s: %+v", host, data.Scope)
+		}
+	}
+	// Unmappable no_touch rule fails closed at policy load (no silent weakening).
+	plan.RoE.NoTouch = append(plan.RoE.NoTouch, "://unmappable")
+	if err := f.pg.SaveRedTeamPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	if bad, err := f.pg.LoadTaskEgressPolicy(rtID); err == nil {
+		t.Fatalf("unmappable no_touch rule did not fail closed: %+v", bad)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // EgressScope is the positive network allowlist derived from the Program's
@@ -68,7 +69,7 @@ func (d *DB) LoadTaskEgressPolicy(taskID int64) (*EgressPolicyData, error) {
 	}
 	switch mode {
 	case EngagementModePentest, EngagementModeRedteam:
-		return d.loadTaskRoEPolicy(taskID)
+		return d.loadTaskRoEPolicy(taskID, mode)
 	case EngagementModeBounty:
 		return d.loadTaskCampaignEgressPolicy(taskID)
 	default:
@@ -177,23 +178,145 @@ func (scope EgressScope) empty() bool {
 	return len(scope.Domains) == 0 && len(scope.Hosts) == 0 && len(scope.Networks) == 0 && len(scope.IPs) == 0
 }
 
-// loadTaskRoEPolicy derives an unrestricted policy for pentest/redteam from
-// explicit task/company scope and linked assets. Fails closed (nil) when no
-// scope exists.
-func (d *DB) loadTaskRoEPolicy(taskID int64) (*EgressPolicyData, error) {
+func validNoTouchHostname(h string) bool {
+	h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".")
+	if h == "" || len(h) > 253 || strings.ContainsAny(h, "[]/:* \\") {
+		return false
+	}
+	for _, label := range strings.Split(h, ".") {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+		for _, r := range label {
+			if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// noTouchPolicyExclusion maps one validated redteam no_touch entry to the
+// deterministic PolicyExclusion form. Unmappable entries return an error so
+// the caller fails closed instead of silently weakening the RoE.
+func noTouchPolicyExclusion(raw string) (PolicyExclusion, error) {
+	e := strings.TrimSpace(raw)
+	if e == "" || len(e) > 200 || strings.ContainsAny(e, " \t\r\n") {
+		return PolicyExclusion{}, errors.New("invalid no_touch entry")
+	}
+	if strings.Contains(e, ":/") && !strings.Contains(e, "://") {
+		return PolicyExclusion{}, errors.New("malformed no_touch URL")
+	}
+	if strings.Contains(e, "://") || strings.HasPrefix(e, "//") {
+		rawURL := e
+		if strings.HasPrefix(rawURL, "//") {
+			rawURL = "https:" + rawURL
+		}
+		u, err := url.Parse(rawURL)
+		if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+			return PolicyExclusion{}, errors.New("invalid no_touch URL")
+		}
+		host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+		if net.ParseIP(host) == nil && !validNoTouchHostname(host) {
+			return PolicyExclusion{}, errors.New("invalid no_touch URL host")
+		}
+		return PolicyExclusion{Type: "url", Value: rawURL}, nil
+	}
+	if strings.HasPrefix(e, "*.") {
+		h := strings.TrimSuffix(strings.ToLower(strings.TrimPrefix(e, "*.")), ".")
+		if !validNoTouchHostname(h) {
+			return PolicyExclusion{}, errors.New("invalid no_touch wildcard")
+		}
+		return PolicyExclusion{Type: "wildcard", Value: h}, nil
+	}
+	candidate := e
+	if strings.HasPrefix(candidate, "[") {
+		if strings.HasSuffix(candidate, "]") {
+			candidate = strings.TrimSuffix(strings.TrimPrefix(candidate, "["), "]")
+		} else if h, _, err := net.SplitHostPort(candidate); err == nil {
+			candidate = h
+		} else {
+			return PolicyExclusion{}, errors.New("invalid no_touch entry")
+		}
+	} else if strings.Count(candidate, ":") == 1 {
+		if h, _, err := net.SplitHostPort(candidate); err == nil {
+			candidate = h
+		}
+	}
+	if _, n, err := net.ParseCIDR(candidate); err == nil {
+		return PolicyExclusion{Type: "cidr", Value: n.String()}, nil
+	}
+	if ip := net.ParseIP(candidate); ip != nil {
+		return PolicyExclusion{Type: "ip", Value: ip.String()}, nil
+	}
+	h := strings.TrimSuffix(strings.ToLower(candidate), ".")
+	if !validNoTouchHostname(h) {
+		return PolicyExclusion{}, errors.New("invalid no_touch host")
+	}
+	// MatchNoTouch host rules match the host and its subdomains; wildcard
+	// exclusions have identical semantics in exclusionMatches.
+	return PolicyExclusion{Type: "wildcard", Value: h}, nil
+}
+
+func policyWindowFromRedTeamRoE(roe RedTeamRoE) (PolicyWindow, error) {
+	w := PolicyWindow{
+		Timezone: strings.TrimSpace(roe.Timezone),
+		StartAt:  strings.TrimSpace(roe.WindowStart),
+		EndAt:    strings.TrimSpace(roe.WindowEnd),
+	}
+	if w.Timezone == "" {
+		w.Timezone = "UTC"
+	} else {
+		if w.Timezone == "Local" {
+			return PolicyWindow{}, errors.New("invalid roe timezone")
+		}
+		if _, err := time.LoadLocation(w.Timezone); err != nil {
+			return PolicyWindow{}, errors.New("invalid roe timezone")
+		}
+	}
+	var start, end time.Time
+	if w.StartAt != "" {
+		t, err := time.Parse(time.RFC3339, w.StartAt)
+		if err != nil {
+			return PolicyWindow{}, errors.New("invalid roe window_start")
+		}
+		start = t
+	}
+	if w.EndAt != "" {
+		t, err := time.Parse(time.RFC3339, w.EndAt)
+		if err != nil {
+			return PolicyWindow{}, errors.New("invalid roe window_end")
+		}
+		end = t
+	}
+	if !start.IsZero() && !end.IsZero() && !end.After(start) {
+		return PolicyWindow{}, errors.New("roe window_end must be after window_start")
+	}
+	return w, nil
+}
+
+// loadTaskRoEPolicy derives the task's own RoE for pentest/redteam:
+//   - pentest: zero artificial restrictions; positive scope from task_scope,
+//     linked companies' company_scope and explicitly linked assets only.
+//   - redteam: same scope + redteam_plans.roe mapped to Policy exclusions
+//     (no_touch) and Policy.Window (window_start/window_end/timezone).
+//
+// Keyword/ICP scope entries and unlinked company assets are intentionally NOT
+// broadened into network scope (fail-closed). Returns (nil, nil) when no
+// network scope exists; unmappable redteam RoE rules return an error (fail-closed).
+func (d *DB) loadTaskRoEPolicy(taskID int64, mode string) (*EgressPolicyData, error) {
 	data := &EgressPolicyData{}
 	companySet := map[int64]bool{}
-	var keywordValues, icpValues []string
 
-	rows, err := d.Query(`SELECT kind, COALESCE(company_id,0), COALESCE(domain,''), COALESCE(net::text,''), COALESCE(value,'')
+	rows, err := d.Query(`SELECT kind, COALESCE(company_id,0), COALESCE(domain,''), COALESCE(net::text,'')
 FROM task_scope WHERE task_id=$1`, taskID)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var kind, domain, netStr, value string
+		var kind, domain, netStr string
 		var companyID int64
-		if err := rows.Scan(&kind, &companyID, &domain, &netStr, &value); err != nil {
+		if err := rows.Scan(&kind, &companyID, &domain, &netStr); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -216,16 +339,6 @@ FROM task_scope WHERE task_id=$1`, taskID)
 			if netStr != "" {
 				data.Scope.Networks = appendUniqueString(data.Scope.Networks, netStr)
 			}
-		case "icp":
-			value = NormalizeICP(value)
-			if value != "" {
-				icpValues = appendUniqueString(icpValues, value)
-			}
-		case "keyword":
-			value = strings.ToLower(strings.TrimSpace(value))
-			if value != "" {
-				keywordValues = appendUniqueString(keywordValues, value)
-			}
 		}
 	}
 	if err := rows.Close(); err != nil {
@@ -246,25 +359,26 @@ FROM task_scope WHERE task_id=$1`, taskID)
 	}
 	if len(companyIDs) > 0 {
 		data.CompanyID = companyIDs[0]
-		crows, err := d.Query(`SELECT kind, COALESCE(domain,''), COALESCE(net::text,''), COALESCE(value,'') FROM company_scope WHERE company_id = ANY($1::bigint[])`, companyIDs)
+		crows, err := d.Query(`SELECT kind, COALESCE(domain,''), COALESCE(net::text,'') FROM company_scope WHERE company_id = ANY($1::bigint[])`, companyIDs)
 		if err != nil {
 			return nil, err
 		}
 		for crows.Next() {
-			var kind, domain, netStr, value string
-			if err := crows.Scan(&kind, &domain, &netStr, &value); err != nil {
+			var kind, domain, netStr string
+			if err := crows.Scan(&kind, &domain, &netStr); err != nil {
 				crows.Close()
 				return nil, err
 			}
 			switch kind {
 			case "domain":
-				data.Scope.Domains = appendUniqueString(data.Scope.Domains, strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), ".")))
+				domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+				if domain != "" {
+					data.Scope.Domains = appendUniqueString(data.Scope.Domains, domain)
+				}
 			case "ip", "cidr":
-				data.Scope.Networks = appendUniqueString(data.Scope.Networks, netStr)
-			case "icp":
-				icpValues = appendUniqueString(icpValues, NormalizeICP(value))
-			case "keyword":
-				keywordValues = appendUniqueString(keywordValues, strings.ToLower(strings.TrimSpace(value)))
+				if netStr != "" {
+					data.Scope.Networks = appendUniqueString(data.Scope.Networks, netStr)
+				}
 			}
 		}
 		if err := crows.Close(); err != nil {
@@ -275,13 +389,14 @@ FROM task_scope WHERE task_id=$1`, taskID)
 		}
 	}
 
-	// Assets explicitly linked to the task or belonging to attached companies.
-	// Include legacy assets.task_ids arrays as well as task_asset_links.
+	// Only assets explicitly linked to the task (task_asset_links or the
+	// approved legacy assets.task_ids association) join network scope. Assets
+	// merely belonging to a company or matching a generic keyword/ICP are never
+	// pulled in.
 	arows, err := d.Query(`SELECT a.type, COALESCE(a.domain,''), COALESCE(a.root_domain,''), COALESCE(a.url,''), COALESCE(a.ip,'')
 FROM assets a
 WHERE EXISTS (SELECT 1 FROM task_asset_links l WHERE l.task_id=$1 AND l.asset_id=a.id)
-   OR $1 = ANY(a.task_ids)
-   OR (cardinality($2::bigint[]) > 0 AND a.company_id = ANY($2::bigint[]))`, taskID, companyIDs)
+   OR $1 = ANY(a.task_ids)`, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -299,51 +414,34 @@ WHERE EXISTS (SELECT 1 FROM task_asset_links l WHERE l.task_id=$1 AND l.asset_id
 	if err := arows.Err(); err != nil {
 		return nil, err
 	}
-	for _, icp := range icpValues {
-		mrows, err := d.Query(`SELECT a.type, COALESCE(a.domain,''), COALESCE(a.root_domain,''), COALESCE(a.url,''), COALESCE(a.ip,'')
-FROM assets a
-WHERE regexp_replace(lower(COALESCE(a.icp,'')), '[[:space:]]+', '', 'g') = $1
-   OR regexp_replace(lower(COALESCE(a.app_icp,'')), '[[:space:]]+', '', 'g') = $1`, icp)
-		if err != nil {
-			return nil, err
-		}
-		for mrows.Next() {
-			var typ, domain, rootDomain, rawURL, ip string
-			if err := mrows.Scan(&typ, &domain, &rootDomain, &rawURL, &ip); err != nil {
-				mrows.Close()
-				return nil, err
-			}
-			data.Scope = addRoEAsset(data.Scope, typ, domain, rootDomain, rawURL, ip)
-		}
-		_ = mrows.Close()
-		if err := mrows.Err(); err != nil {
-			return nil, err
-		}
-	}
-	for _, kw := range keywordValues {
-		krows, err := d.Query(`SELECT a.type, COALESCE(a.domain,''), COALESCE(a.root_domain,''), COALESCE(a.url,''), COALESCE(a.ip,'')
-FROM assets a
-WHERE lower(COALESCE(a.domain,'')) LIKE '%' || $1 || '%'
-   OR lower(COALESCE(a.app_name,'')) LIKE '%' || $1 || '%'
-   OR lower(COALESCE(a.url,'')) LIKE '%' || $1 || '%'`, kw)
-		if err != nil {
-			return nil, err
-		}
-		for krows.Next() {
-			var typ, domain, rootDomain, rawURL, ip string
-			if err := krows.Scan(&typ, &domain, &rootDomain, &rawURL, &ip); err != nil {
-				krows.Close()
-				return nil, err
-			}
-			data.Scope = addRoEAsset(data.Scope, typ, domain, rootDomain, rawURL, ip)
-		}
-		_ = krows.Close()
-		if err := krows.Err(); err != nil {
-			return nil, err
-		}
-	}
 	if data.Scope.empty() {
 		return nil, nil
+	}
+
+	if mode == EngagementModeRedteam {
+		var roeRaw []byte
+		err := d.QueryRow(`SELECT roe FROM redteam_plans WHERE task_id=$1`, taskID).Scan(&roeRaw)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if len(roeRaw) > 0 && string(roeRaw) != "{}" {
+			var roe RedTeamRoE
+			if err := json.Unmarshal(roeRaw, &roe); err != nil {
+				return nil, errors.New("invalid redteam roe")
+			}
+			for _, raw := range roe.NoTouch {
+				ex, err := noTouchPolicyExclusion(raw)
+				if err != nil {
+					return nil, err
+				}
+				data.Policy.Exclusions = append(data.Policy.Exclusions, ex)
+			}
+			win, err := policyWindowFromRedTeamRoE(roe)
+			if err != nil {
+				return nil, err
+			}
+			data.Policy.Window = win
+		}
 	}
 	return data, nil
 }

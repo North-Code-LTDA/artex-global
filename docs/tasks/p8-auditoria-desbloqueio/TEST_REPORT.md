@@ -34,3 +34,11 @@ Ambiente: PostgreSQL descartável `artex-p8-fix-pg` em `127.0.0.1:55445` (removi
 ## Residuais confirmados
 - UI 6 locales de perfis/controles explicitamente deferida nesta rodada (backend/API completos; toggles legados funcionais).
 - Browser/Playwright/MCP/web_search em bounty continuam hard-blocked (roteamento proxy/sandbox não verificado); eval real local (RF7) não executado.
+
+## Re-revisão (rodada 3)
+- `go build ./...` — OK
+- `go vet ./...` — OK
+- `go test ./server -run 'TestP8|TestP4|TestP41|TestP5|TestP6|TestP7|TestServer(CheckEgress|EgressProxy)' -count=1` — OK (`58.937s`)
+- `go test ./db`, `./egress`, `./agent`, `./evidence`, `./sandbox` com DB descartável próprio (`artex-r3_*`) — OK
+- `go test -race ./server -run 'TestP8PerModeOverridesGlobalKnobsFeatureHooksAndKillSwitch|TestP8RedteamRoEWindowNoTouchAndScopeRestriction' -count=1` — OK
+- Cobertura nova: `TestP8RedteamRoEWindowNoTouchAndScopeRestriction` (janela relativa dentro/fora em egress/proxy/toolchain, no_touch IP/host/URL em egress/proxy/toolchain/técnica, no_touch inválido fail-closed, escopo restrito sem keyword/company asset amplo); asserções de limites por modo e `global_limits` em `TestP8PerModeOverridesGlobalKnobsFeatureHooksAndKillSwitch`/`TestP8CapabilitiesProfilesAdminAPIOverridesAuditAndLimits`.

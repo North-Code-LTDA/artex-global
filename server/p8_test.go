@@ -146,11 +146,23 @@ func TestP8CapabilitiesProfilesAdminAPIOverridesAuditAndLimits(t *testing.T) {
 					"sandbox_max_timeout_sec":          2400,
 				},
 			},
+			"pentest": map[string]any{
+				"limits": map[string]any{
+					"campaign_planner_context_bytes": 30000,
+					"campaign_worker_context_bytes":  20000,
+					"auto_bind_max_per_finding":      40,
+					"auto_bind_prefilter_limit":      15000,
+				},
+			},
 			"redteam": map[string]any{
 				"limits": map[string]any{
-					"redteam_max_actions":    777,
-					"redteam_max_techniques": 333,
-					"redteam_max_findings":   111,
+					"redteam_max_actions":            777,
+					"redteam_max_techniques":         333,
+					"redteam_max_findings":           111,
+					"campaign_planner_context_bytes": 30000,
+					"campaign_worker_context_bytes":  20000,
+					"auto_bind_max_per_finding":      40,
+					"auto_bind_prefilter_limit":      15000,
 				},
 			},
 		},
@@ -216,11 +228,15 @@ func TestP8CapabilitiesProfilesAdminAPIOverridesAuditAndLimits(t *testing.T) {
 	if evidence.MaxAutoBindPerFinding != 40 || evidence.AutoBindPrefilterLimit != 15000 {
 		t.Fatalf("auto-bind limits not updated: %d/%d", evidence.MaxAutoBindPerFinding, evidence.AutoBindPrefilterLimit)
 	}
-	if agent.ConfinedFileLimit() != 96<<20 {
-		t.Fatalf("confined file limit not updated: %d", agent.ConfinedFileLimit())
+	if agent.ConfinedFileLimitForMode(db.EngagementModeBounty) != 96<<20 ||
+		agent.ConfinedFileLimitForMode(db.EngagementModePentest) != 64<<20 {
+		t.Fatalf("per-mode confined file limits wrong: bounty=%d pentest=%d",
+			agent.ConfinedFileLimitForMode(db.EngagementModeBounty), agent.ConfinedFileLimitForMode(db.EngagementModePentest))
 	}
-	if agent.SandboxMaxTimeout() != 2400*time.Second {
-		t.Fatalf("sandbox timeout not updated: %v", agent.SandboxMaxTimeout())
+	if agent.SandboxMaxTimeoutForMode(db.EngagementModeBounty) != 2400*time.Second ||
+		agent.SandboxMaxTimeoutForMode(db.EngagementModeRedteam) != 1800*time.Second {
+		t.Fatalf("per-mode sandbox timeout wrong: bounty=%v redteam=%v",
+			agent.SandboxMaxTimeoutForMode(db.EngagementModeBounty), agent.SandboxMaxTimeoutForMode(db.EngagementModeRedteam))
 	}
 	// Redteam default budget from redteam profile override.
 	rtTask, err := f.m.CreateTaskWithOptions("p8 cap redteam", "goal", db.TaskCreateOptions{EngagementMode: db.EngagementModeRedteam})
