@@ -998,7 +998,9 @@
       "resetDefault": "既定値に戻す",
       "modeLabel": "プロンプトモード",
       "modePentest": "ペンテスト",
-      "modeBounty": "バグバウンティ"
+      "modeBounty": "バグバウンティ",
+      "modeRedteam": "レッドチーム",
+      "redteamHint": "レッドチームはこの pentest プロンプト本文に ATT&CK/OPSEC/クリーンアップ追記を付けて実行します。"
     },
     "preview": {
       "title": "レンダリングのプレビュー",
@@ -4520,6 +4522,90 @@
     },
     "report": {
       "download": "Download report (MD)"
+    }
+  },
+  "capabilities": {
+    "title": "モード別ケイパビリティプロファイル",
+    "desc": "モードごとに機能（deep-dive、toolchain、検証、ツール）と運用上限を制御します。bounty のハードブロックと egress キルスイッチが常に優先されます。",
+    "loading": "プロファイルを読み込み中…",
+    "loadFailed": "プロファイルの読み込みに失敗: {error}",
+    "saved": "ケイパビリティプロファイルを更新しました",
+    "saveFailed": "保存に失敗: {error}",
+    "reset": "オーバーライドをリセット",
+    "resetDone": "オーバーライドを削除しました",
+    "resetFailed": "リセットに失敗: {error}",
+    "killSwitchWarning": "Egress キルスイッチが有効: ガード設定で無効化するまでネットワーク/ツール機能はブロックされます。",
+    "campaignOffWarning": "キャンペーンが無効: campaign_enabled を有効にするまで bounty キャンペーン機能は利用できません。",
+    "hardBlocked": "bounty でハードブロック",
+    "featuresTitle": "機能",
+    "limitsTitle": "モード別上限",
+    "limitsHint": "グローバル上限は各モードの最小値を採用し Global として表示されます。",
+    "globalBadge": "グローバル",
+    "overridesActive": "このプロファイルにオーバーライドがあります。「オーバーライドをリセット」で既定値に戻せます。",
+    "mode": {
+      "pentest": "ペンテスト",
+      "bounty": "Bug Bounty",
+      "redteam": "レッドチーム",
+      "bountyNote": "bounty では非プロキシツール、Web 検索、MCP、対話シェル、バックグラウンドタスクがハードブロックされます。",
+      "redteamNote": "レッドチームは独自のケイパビリティプロファイルを使用し、プロンプトは pentest + ATT&CK/OPSEC/クリーンアップ追記です。"
+    },
+    "prereq": {
+      "killSwitch": "The kill switch and egress guard control effective network capability availability.",
+      "guardOff": "Egress guard is off: network capabilities may be limited."
+    },
+    "origin": {
+      "override": "オーバーライド",
+      "default": "既定",
+      "hardBlocked": "ハードブロック",
+      "killSwitch": "キルスイッチ",
+      "prerequisite": "前提条件",
+      "setting": "設定"
+    },
+    "features": {
+      "deep_dive": "Deep-dive (extended budget)",
+      "recon_ingest": "Recon ingestion",
+      "toolchain": "Wrapper toolchain",
+      "active_tools": "Active scan tools",
+      "finding_verification": "Independent finding verification",
+      "non_proxy_tools": "Non-proxied tools",
+      "web_search": "Agent web search",
+      "mcp_tools": "MCP tools",
+      "interactive_shell": "Interactive shell",
+      "background_tasks": "Background tasks"
+    },
+    "featureHints": {
+      "deep_dive": "Allows deep_dive intents with extra turns/time and persistent scratchpad.",
+      "recon_ingest": "Accepts authorized recon data ingestion.",
+      "toolchain": "Enables structured wrappers (httpx/katana/nuclei/etc.) behind the guard.",
+      "active_tools": "Allows active toolchain scanning (always under scope/guard/rate).",
+      "finding_verification": "Requires independent verification before confirming findings.",
+      "non_proxy_tools": "Allows tools outside the pinned proxy (hard-blocked in bounty).",
+      "web_search": "Enables web search for agents.",
+      "mcp_tools": "Exposes MCP server tools.",
+      "interactive_shell": "Allows interactive shell sessions.",
+      "background_tasks": "Allows background processes/tasks."
+    },
+    "limits": {
+      "deep_dive_default_turns": "Deep-dive default turns",
+      "deep_dive_max_turns": "Deep-dive max turns",
+      "deep_dive_default_duration_sec": "Deep-dive default duration (s)",
+      "deep_dive_max_duration_sec": "Deep-dive max duration (s)",
+      "toolchain_default_timeout_sec": "Toolchain default timeout (s)",
+      "toolchain_max_timeout_sec": "Toolchain max timeout (s)",
+      "toolchain_sqlmap_max_timeout_sec": "sqlmap max timeout (s)",
+      "toolchain_max_output_bytes": "Toolchain max output (bytes)",
+      "toolchain_stderr_max_bytes": "Toolchain max stderr (bytes)",
+      "toolchain_dns_rate_limit": "Toolchain DNS rate limit",
+      "toolchain_max_depth": "Toolchain max depth",
+      "campaign_planner_context_bytes": "Planner context (bytes)",
+      "campaign_worker_context_bytes": "Worker context (bytes)",
+      "auto_bind_max_per_finding": "Auto-bind max per finding",
+      "auto_bind_prefilter_limit": "Auto-bind prefilter limit",
+      "redteam_max_actions": "Red Team max actions",
+      "redteam_max_techniques": "Red Team max techniques",
+      "redteam_max_findings": "Red Team max findings",
+      "confined_file_max_bytes": "Confined file max bytes",
+      "sandbox_max_timeout_sec": "Sandbox max timeout (s)"
     }
   }
 }

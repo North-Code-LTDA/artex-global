@@ -329,7 +329,7 @@ func (c *cli) handleConfig(args []string) error {
 
 func (c *cli) handleEval(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: artexctl eval <suites|runs|run>")
+		return errors.New("usage: artexctl eval <suites|runs|run|ab>")
 	}
 	switch args[0] {
 	case "suites", "runs":
@@ -374,6 +374,34 @@ func (c *cli) handleEval(args []string) error {
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != 201 {
+			return errors.New(readErrBody(resp))
+		}
+		_, err = io.Copy(c.stdout, resp.Body)
+		return err
+	case "ab":
+		// Local synthetic A/B: artexctl eval ab <name>=<prompt-file> <name>=<prompt-file> [...]
+		if len(args) < 3 {
+			return errors.New("usage: artexctl eval ab <name>=<prompt-file> <name>=<prompt-file> [...]")
+		}
+		variants := []map[string]any{}
+		for _, spec := range args[1:] {
+			name, file, ok := strings.Cut(spec, "=")
+			if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(file) == "" {
+				return fmt.Errorf("invalid variant %q (expected name=file)", spec)
+			}
+			raw, err := os.ReadFile(file)
+			if err != nil {
+				return err
+			}
+			variants = append(variants, map[string]any{"name": name, "prompt": string(raw)})
+		}
+		body, _ := json.Marshal(map[string]any{"variants": variants})
+		resp, err := c.do(http.MethodPost, "/api/eval/ab", body)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
 			return errors.New(readErrBody(resp))
 		}
 		_, err = io.Copy(c.stdout, resp.Body)

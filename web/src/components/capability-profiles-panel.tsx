@@ -1,0 +1,281 @@
+"use client";
+
+import * as React from "react";
+
+import { RotateCcwIcon, ShieldAlertIcon, SlidersHorizontalIcon } from "lucide-react";
+import { useTranslations } from "next-intl";
+import { toast } from "sonner";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { api } from "@/lib/api";
+import type { CapabilitiesResponse, CapabilityProfilePatch } from "@/lib/types";
+
+const MODES = ["pentest", "bounty", "redteam"] as const;
+type Mode = (typeof MODES)[number];
+
+const FEATURE_KEYS = [
+  "deep_dive",
+  "recon_ingest",
+  "toolchain",
+  "active_tools",
+  "finding_verification",
+  "non_proxy_tools",
+  "web_search",
+  "mcp_tools",
+  "interactive_shell",
+  "background_tasks",
+] as const;
+
+const LIMIT_KEYS = [
+  "deep_dive_default_turns",
+  "deep_dive_max_turns",
+  "deep_dive_default_duration_sec",
+  "deep_dive_max_duration_sec",
+  "toolchain_default_timeout_sec",
+  "toolchain_max_timeout_sec",
+  "toolchain_sqlmap_max_timeout_sec",
+  "toolchain_max_output_bytes",
+  "toolchain_stderr_max_bytes",
+  "toolchain_dns_rate_limit",
+  "toolchain_max_depth",
+  "campaign_planner_context_bytes",
+  "campaign_worker_context_bytes",
+  "auto_bind_max_per_finding",
+  "auto_bind_prefilter_limit",
+  "redteam_max_actions",
+  "redteam_max_techniques",
+  "redteam_max_findings",
+  "confined_file_max_bytes",
+  "sandbox_max_timeout_sec",
+] as const;
+
+const GLOBAL_LIMIT_KEYS = [
+  "campaign_planner_context_bytes",
+  "campaign_worker_context_bytes",
+  "auto_bind_max_per_finding",
+  "auto_bind_prefilter_limit",
+] as const;
+
+// Backend hard-blocks these in bounty mode: enabling them requires pinned proxy routing.
+const BOUNTY_HARD_BLOCKED = new Set([
+  "non_proxy_tools",
+  "web_search",
+  "mcp_tools",
+  "interactive_shell",
+  "background_tasks",
+]);
+
+function originLabel(origin: string | undefined, t: ReturnType<typeof useTranslations>) {
+  switch (origin) {
+    case "override":
+      return t("origin.override");
+    case "default":
+      return t("origin.default");
+    case "hard_blocked_proxy_routing_unavailable":
+      return t("origin.hardBlocked");
+    case "kill_switch":
+      return t("origin.killSwitch");
+    case "prerequisite_campaign_off":
+      return t("origin.prerequisite");
+    case "setting_override":
+    case "global_min_override":
+    case "global_min_default":
+      return t("origin.setting");
+    default:
+      return origin ?? t("origin.default");
+  }
+}
+
+export function CapabilityProfilesPanel() {
+  const t = useTranslations("capabilities");
+  const [data, setData] = React.useState<CapabilitiesResponse | null>(null);
+  const [mode, setMode] = React.useState<Mode>("pentest");
+  const [loading, setLoading] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    setLoading(true);
+    try {
+      setData(await api.capabilities());
+    } catch (e) {
+      toast.error(t("loadFailed", { error: (e as Error).message }));
+    } finally {
+      setLoading(false);
+    }
+  }, [t]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  const profile = data?.profiles?.[mode];
+  const prereq = data?.prerequisites ?? {};
+  const killSwitchOn = !!prereq.egress_kill_switch;
+
+  const savePatch = async (patch: CapabilityProfilePatch) => {
+    setSaving(true);
+    try {
+      const next = await api.putCapabilities({ profiles: { [mode]: patch } });
+      setData(next);
+      toast.success(t("saved"));
+    } catch (e) {
+      toast.error(t("saveFailed", { error: (e as Error).message }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggleFeature = (key: string, checked: boolean) => {
+    if (mode === "bounty" && BOUNTY_HARD_BLOCKED.has(key) && checked) return;
+    void savePatch({ features: { [key]: checked } });
+  };
+
+  const resetOverrides = async () => {
+    setSaving(true);
+    try {
+      const next = await api.putCapabilities({ reset: true });
+      setData(next);
+      toast.success(t("resetDone"));
+    } catch (e) {
+      toast.error(t("resetFailed", { error: (e as Error).message }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card className="mb-4 break-inside-avoid md:mb-6">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <SlidersHorizontalIcon className="size-4" />
+          {t("title")}
+        </CardTitle>
+        <CardDescription>{t("desc")}</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {MODES.map((m) => (
+            <Button
+              key={m}
+              type="button"
+              size="sm"
+              variant={mode === m ? "default" : "outline"}
+              onClick={() => setMode(m)}
+              disabled={saving}
+            >
+              {t(`mode.${m}`)}
+            </Button>
+          ))}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="ml-auto"
+            onClick={() => void resetOverrides()}
+            disabled={loading || saving}
+          >
+            <RotateCcwIcon className="size-3.5" /> {t("reset")}
+          </Button>
+        </div>
+
+        {killSwitchOn ? (
+          <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-600 dark:text-amber-400">
+            <ShieldAlertIcon className="mt-0.5 size-4 shrink-0" />
+            <span>{t("killSwitchWarning")}</span>
+          </div>
+        ) : null}
+        {!prereq.campaign_enabled ? (
+          <div className="flex items-start gap-2 rounded-md border border-border/60 bg-muted/30 p-2 text-xs text-muted-foreground">
+            <ShieldAlertIcon className="mt-0.5 size-4 shrink-0" />
+            <span>{t("campaignOffWarning")}</span>
+          </div>
+        ) : null}
+        {killSwitchOn || !prereq.egress_guard ? (
+          <div className="text-muted-foreground text-xs">
+            {killSwitchOn ? t("prereq.killSwitch") : t("prereq.guardOff")}
+          </div>
+        ) : null}
+
+        {mode === "bounty" ? <p className="text-muted-foreground text-xs">{t("mode.bountyNote")}</p> : null}
+        {mode === "redteam" ? <p className="text-muted-foreground text-xs">{t("mode.redteamNote")}</p> : null}
+
+        {loading && !data ? (
+          <p className="text-muted-foreground text-xs">{t("loading")}</p>
+        ) : profile ? (
+          <>
+            <div className="flex flex-col gap-2">
+              <Label className="text-xs font-medium">{t("featuresTitle")}</Label>
+              {FEATURE_KEYS.map((key) => {
+                const hardBlocked = mode === "bounty" && BOUNTY_HARD_BLOCKED.has(key);
+                const checked = !!profile.features?.[key];
+                return (
+                  <div key={key} className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-col">
+                      <span className="truncate text-sm">{t(`features.${key}`)}</span>
+                      <span className="text-muted-foreground truncate text-xs">{t(`featureHints.${key}`)}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {hardBlocked ? (
+                        <Badge variant="secondary" className="text-[10px]">
+                          {t("hardBlocked")}
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-[10px]">
+                          {originLabel(profile.feature_origins?.[key], t)}
+                        </Badge>
+                      )}
+                      <Switch
+                        aria-label={t(`features.${key}`)}
+                        checked={checked}
+                        disabled={saving || hardBlocked}
+                        onCheckedChange={(v) => toggleFeature(key, v)}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col gap-2 border-t pt-3">
+              <Label className="text-xs font-medium">{t("limitsTitle")}</Label>
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {LIMIT_KEYS.map((key) => {
+                  const isGlobal = (GLOBAL_LIMIT_KEYS as readonly string[]).includes(key);
+                  const value = isGlobal
+                    ? (data?.global_limits?.[key] ?? profile.limits?.[key])
+                    : profile.limits?.[key];
+                  return (
+                    <div key={key} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-muted-foreground truncate" title={t(`limits.${key}`)}>
+                        {t(`limits.${key}`)}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono">{value ?? "—"}</span>
+                        {isGlobal ? (
+                          <Badge variant="outline" className="text-[10px]">
+                            {t("globalBadge")}
+                          </Badge>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="text-muted-foreground text-xs">{t("limitsHint")}</p>
+            </div>
+
+            {Object.keys(data?.overrides ?? {}).length > 0 ? (
+              <p className="text-muted-foreground text-xs">{t("overridesActive")}</p>
+            ) : null}
+          </>
+        ) : (
+          <p className="text-muted-foreground text-xs">{t("loadFailed", { error: "" })}</p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

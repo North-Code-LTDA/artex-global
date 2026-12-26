@@ -349,7 +349,7 @@ func (s *Server) pgCreateAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// starter prompt so the editor shows something editable from the start.
-	if err := pg.SeedPromptIfEmpty(a.ID, agent.DefaultAssistantPrompt); err != nil {
+	if err := pg.SeedPromptIfEmpty(a.ID, agent.DefaultAssistantPrompt()); err != nil {
 		log.Printf("[agents] failed to seed starter prompt for %s: %v", a.Key, err)
 	}
 	writeJSON(w, 200, agentDTO(a))
@@ -543,6 +543,16 @@ func (s *Server) pgSaveAgentConfig(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, resp)
 }
 
+// normalizePromptAPIMode accepts redteam as an alias for the shared pentest
+// prompt storage (DB prompt modes stay pentest/bounty for compatibility; the
+// redteam-specific ATT&CK/OPSEC addendum is code-owned and appended at runtime).
+func normalizePromptAPIMode(raw string) (string, error) {
+	if strings.EqualFold(strings.TrimSpace(raw), db.EngagementModeRedteam) {
+		return db.EngagementModePentest, nil
+	}
+	return db.NormalizePromptMode(raw)
+}
+
 func (s *Server) pgGetAgent(w http.ResponseWriter, r *http.Request) {
 	pg, a, ok := s.agentByKey(w, r)
 	if !ok {
@@ -572,6 +582,13 @@ func (s *Server) pgGetAgent(w http.ResponseWriter, r *http.Request) {
 			"prompt":      bountyCur,
 			"versions":    bountyVers,
 			"has_default": hasBountyDef,
+		},
+		// Redteam shares pentest prompt storage; the runtime appends the
+		// code-owned ATT&CK/OPSEC/cleanup addendum for engagement_mode=redteam.
+		db.EngagementModeRedteam: map[string]any{
+			"prompt":      cur,
+			"versions":    vers,
+			"has_default": hasPentestDef,
 		},
 	}
 	mcp, _ := pg.AgentVisible(a.ID, "mcp")
@@ -617,7 +634,7 @@ func (s *Server) pgSavePrompt(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	mode, err := db.NormalizePromptMode(body.EngagementMode)
+	mode, err := normalizePromptAPIMode(body.EngagementMode)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -653,7 +670,7 @@ func (s *Server) pgResetPrompt(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	mode, err := db.NormalizePromptMode(body.EngagementMode)
+	mode, err := normalizePromptAPIMode(body.EngagementMode)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -777,7 +794,7 @@ func (s *Server) pgResetTaskTimeoutWrapup(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) pgListPromptVersions(w http.ResponseWriter, r *http.Request) {
-	mode, err := db.NormalizePromptMode(r.URL.Query().Get("engagement_mode"))
+	mode, err := normalizePromptAPIMode(r.URL.Query().Get("engagement_mode"))
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -826,7 +843,7 @@ func (s *Server) pgPreviewPrompt(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	mode, err := db.NormalizePromptMode(body.EngagementMode)
+	mode, err := normalizePromptAPIMode(body.EngagementMode)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return

@@ -998,7 +998,9 @@
       "resetDefault": "恢复默认",
       "modeLabel": "提示词模式",
       "modePentest": "渗透测试",
-      "modeBounty": "漏洞赏金"
+      "modeBounty": "漏洞赏金",
+      "modeRedteam": "红队",
+      "redteamHint": "红队复用此 pentest 提示词正文，并在运行时追加 ATT&CK/OPSEC/清理附录。"
     },
     "preview": {
       "title": "渲染预览",
@@ -4520,6 +4522,90 @@
     },
     "report": {
       "download": "Download report (MD)"
+    }
+  },
+  "capabilities": {
+    "title": "按模式的能力配置",
+    "desc": "按参与模式控制能力（deep-dive、toolchain、验证、工具）和操作限制。bounty 硬性阻止和 egress 终止开关始终优先。",
+    "loading": "正在加载配置…",
+    "loadFailed": "加载配置失败：{error}",
+    "saved": "能力配置已更新",
+    "saveFailed": "保存失败：{error}",
+    "reset": "重置覆盖",
+    "resetDone": "已清除覆盖",
+    "resetFailed": "重置失败：{error}",
+    "killSwitchWarning": "Egress 终止开关已开启：在守卫设置中关闭前，网络/工具能力保持阻止。",
+    "campaignOffWarning": "活动未开启：开启 campaign_enabled 前 bounty 活动功能不可用。",
+    "hardBlocked": "bounty 中硬性阻止",
+    "featuresTitle": "功能",
+    "limitsTitle": "按模式限制",
+    "limitsHint": "全局限制取各模式最小值并标记为 Global。",
+    "globalBadge": "全局",
+    "overridesActive": "此配置有生效的覆盖；使用“重置覆盖”恢复默认。",
+    "mode": {
+      "pentest": "渗透测试",
+      "bounty": "Bug Bounty",
+      "redteam": "红队",
+      "bountyNote": "bounty 中非代理工具、网页搜索、MCP、交互式 shell 和后台任务被硬性阻止。",
+      "redteamNote": "红队使用自己的能力配置；redteam 提示词为 pentest 文本加上 ATT&CK/OPSEC/清理附录。"
+    },
+    "prereq": {
+      "killSwitch": "The kill switch and egress guard control effective network capability availability.",
+      "guardOff": "Egress guard is off: network capabilities may be limited."
+    },
+    "origin": {
+      "override": "覆盖",
+      "default": "默认",
+      "hardBlocked": "硬性阻止",
+      "killSwitch": "终止开关",
+      "prerequisite": "前提条件",
+      "setting": "设置"
+    },
+    "features": {
+      "deep_dive": "Deep-dive (extended budget)",
+      "recon_ingest": "Recon ingestion",
+      "toolchain": "Wrapper toolchain",
+      "active_tools": "Active scan tools",
+      "finding_verification": "Independent finding verification",
+      "non_proxy_tools": "Non-proxied tools",
+      "web_search": "Agent web search",
+      "mcp_tools": "MCP tools",
+      "interactive_shell": "Interactive shell",
+      "background_tasks": "Background tasks"
+    },
+    "featureHints": {
+      "deep_dive": "Allows deep_dive intents with extra turns/time and persistent scratchpad.",
+      "recon_ingest": "Accepts authorized recon data ingestion.",
+      "toolchain": "Enables structured wrappers (httpx/katana/nuclei/etc.) behind the guard.",
+      "active_tools": "Allows active toolchain scanning (always under scope/guard/rate).",
+      "finding_verification": "Requires independent verification before confirming findings.",
+      "non_proxy_tools": "Allows tools outside the pinned proxy (hard-blocked in bounty).",
+      "web_search": "Enables web search for agents.",
+      "mcp_tools": "Exposes MCP server tools.",
+      "interactive_shell": "Allows interactive shell sessions.",
+      "background_tasks": "Allows background processes/tasks."
+    },
+    "limits": {
+      "deep_dive_default_turns": "Deep-dive default turns",
+      "deep_dive_max_turns": "Deep-dive max turns",
+      "deep_dive_default_duration_sec": "Deep-dive default duration (s)",
+      "deep_dive_max_duration_sec": "Deep-dive max duration (s)",
+      "toolchain_default_timeout_sec": "Toolchain default timeout (s)",
+      "toolchain_max_timeout_sec": "Toolchain max timeout (s)",
+      "toolchain_sqlmap_max_timeout_sec": "sqlmap max timeout (s)",
+      "toolchain_max_output_bytes": "Toolchain max output (bytes)",
+      "toolchain_stderr_max_bytes": "Toolchain max stderr (bytes)",
+      "toolchain_dns_rate_limit": "Toolchain DNS rate limit",
+      "toolchain_max_depth": "Toolchain max depth",
+      "campaign_planner_context_bytes": "Planner context (bytes)",
+      "campaign_worker_context_bytes": "Worker context (bytes)",
+      "auto_bind_max_per_finding": "Auto-bind max per finding",
+      "auto_bind_prefilter_limit": "Auto-bind prefilter limit",
+      "redteam_max_actions": "Red Team max actions",
+      "redteam_max_techniques": "Red Team max techniques",
+      "redteam_max_findings": "Red Team max findings",
+      "confined_file_max_bytes": "Confined file max bytes",
+      "sandbox_max_timeout_sec": "Sandbox max timeout (s)"
     }
   }
 }

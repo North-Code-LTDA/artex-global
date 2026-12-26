@@ -22,6 +22,8 @@ import type {
   BatchCategoryItem,
   BatchControlItem,
   CampaignSubmission,
+  CapabilitiesResponse,
+  CapabilityProfilePatch,
   ChatAttachment,
   CommandRecord,
   Company,
@@ -1662,6 +1664,10 @@ export const api = {
   },
   createEvalRun: (input: { suite: string; campaign_id: number; target_url?: string; authorize_local: boolean }) =>
     post<EvalRun>("/eval/runs", input),
+  // ---- P9: capability profiles panel (P8 backend) ----
+  capabilities: () => get<CapabilitiesResponse>("/capabilities"),
+  putCapabilities: (input: { reset?: boolean; profiles?: Record<string, CapabilityProfilePatch> }) =>
+    put<CapabilitiesResponse>("/capabilities", input),
   // ---- P7: red team plan, ATT&CK, graph, cleanup, report ----
   redTeamCatalog: () => get<RedTeamCatalog>("/redteam/attack-catalog"),
   redTeamGet: (taskId: string) => get<RedTeamView>(`/tasks/${encodeURIComponent(taskId)}/redteam`),

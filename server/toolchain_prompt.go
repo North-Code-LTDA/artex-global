@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 )
 
@@ -18,21 +19,30 @@ func (s *Server) toolchainPromptBlock(mode string) string {
 		return ""
 	}
 	passive := s.passiveDatasources()
-	passiveText := "(未配置任何第三方被动数据源——subfinder/gau/waybackurls 将被拒绝)"
+	passiveText := "(no passive third-party datasource configured — subfinder/gau/waybackurls will be denied)"
 	if len(passive) > 0 {
 		passiveText = strings.Join(passive, ", ")
 	}
-	activeText := "默认关闭（需服务端开启 active tools 能力）"
+	activeText := "off by default (server must enable active tools capability)"
 	if s.activeToolsEnabledForMode(mode) {
-		activeText = "已开启，但仍受范围/guard/代理/速率/时间窗约束"
+		activeText = "enabled, still bound by scope/guard/proxy/rate/time window"
 	}
-	return fmt.Sprintf(`【赏金工具链包装器（服务端已启用 bounty_toolchain_enabled）】
-只能通过 Bash 调用结构化包装器 `+"`artex-bounty-tool <tool> ...`"+`；不要直接调用裸工具或试图绕过代理/guard。
-- HTTP 主动探测（固定代理 pinado + guard/rate/budget）：artex-bounty-tool httpx --target URL；artex-bounty-tool katana --target URL --depth 2
-- DNS 主动解析（仅授权范围 + 限速）：artex-bounty-tool dnsx --target HOST
-- 被动第三方数据源（仅已配置允许列表：%s）：artex-bounty-tool subfinder --target DOMAIN；gau --target DOMAIN；waybackurls --target DOMAIN
-- 主动扫描（%s）：ffuf --target URL --wordlist NAME；nuclei --target URL；sqlmap --target URL
-包装器只输出结构化 JSON，并自动把范围内的资产/事实通过内部 API 写入任务图谱（越界项被拒绝并计数）。nuclei/ffuf/sqlmap 的命中只是线索：候选漏洞仍需你用 report_finding 上报（需真实可复现证据，之后由独立验证器验证，绝不自动确认）。浏览器/Playwright/MCP 在 bounty 模式保持禁用。`, passiveText, activeText)
+	if agent.PromptLanguage() == "pt-BR" {
+		return fmt.Sprintf(`【Wrappers de toolchain de bounty (bounty_toolchain_enabled habilitado no servidor)】
+Use apenas via Bash os wrappers estruturados `+"`artex-bounty-tool <tool> ...`"+`; não chame ferramentas cruas nem tente contornar proxy/guard.
+- Sondagem HTTP ativa (proxy fixo + guard/rate/budget): artex-bounty-tool httpx --target URL; artex-bounty-tool katana --target URL --depth 2
+- Resolução DNS ativa (somente escopo autorizado + rate limit): artex-bounty-tool dnsx --target HOST
+- Fontes passivas de terceiros (somente allowlist configurada: %s): artex-bounty-tool subfinder --target DOMAIN; gau --target DOMAIN; waybackurls --target DOMAIN
+- Varredura ativa (%s): ffuf --target URL --wordlist NAME; nuclei --target URL; sqlmap --target URL
+Os wrappers retornam somente JSON estruturado e gravam ativos/fatos no grafo da tarefa via API interna (itens fora do escopo são rejeitados e contados). Hits de nuclei/ffuf/sqlmap são apenas pistas: candidatos continuam exigindo report_finding com evidência reproduzível e verificação independente; nunca são confirmados automaticamente. Navegador/Playwright/MCP permanecem desabilitados no modo bounty.`, passiveText, activeText)
+	}
+	return fmt.Sprintf(`【Bounty toolchain wrappers (server bounty_toolchain_enabled is on)】
+Use only the structured wrappers via Bash: `+"`artex-bounty-tool <tool> ...`"+`; never invoke raw tools or attempt to bypass proxy/guard.
+- Active HTTP probing (pinned proxy + guard/rate/budget): artex-bounty-tool httpx --target URL; artex-bounty-tool katana --target URL --depth 2
+- Active DNS resolution (authorized scope + rate limit only): artex-bounty-tool dnsx --target HOST
+- Passive third-party sources (configured allowlist only: %s): artex-bounty-tool subfinder --target DOMAIN; gau --target DOMAIN; waybackurls --target DOMAIN
+- Active scanning (%s): ffuf --target URL --wordlist NAME; nuclei --target URL; sqlmap --target URL
+Wrappers return structured JSON only and automatically write in-scope assets/facts to the task graph through the internal API (out-of-scope items are rejected and counted). nuclei/ffuf/sqlmap hits are leads only: candidates still require report_finding with reproducible evidence and independent verification; they are never auto-confirmed. Browser/Playwright/MCP stay disabled in bounty mode.`, passiveText, activeText)
 }
 
 // toolAPIBaseURL is the loopback ARTEX API used by wrapper commands in

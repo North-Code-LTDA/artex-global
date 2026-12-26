@@ -1,7 +1,25 @@
 ---
+name: scopesentry
+description: Guia bilíngue (pt-BR/EN) do ScopeSentry MCP: projetos, tarefas de scan, templates, ativos e consultas. Use apenas em instâncias e escopos autorizados.
+---
 
-## name: scopesentry-mcp
-description: 通过 ScopeSentry MCP 管理安全扫描平台（项目、任务、模板、资产、节点）。在用户提到 ScopeSentry、MCP、API Key、扫描任务、资产查询时使用。
+# ScopeSentry MCP — Guia de Uso (pt-BR / EN)
+
+## pt-BR
+- Use apenas em instâncias ScopeSentry autorizadas e dentro do escopo aprovado.
+- Fluxo: localizar projeto (`list_projects`/`list_projects_data`) → obter template e nó online (`list_scan_templates`, `list_nodes`) → criar tarefa (`create_scan_task`) com `node` e `template` como IDs → acompanhar (`get_task`).
+- Consultas de ativos: prefira `filter.project` com ObjectID e `search` com `==` ou prefixo `^` em campos indexados; use `count_assets` para totais.
+- Criação de templates: `list_plugin_modules` → `list_plugins` (hash/parâmetros) → `create_scan_template`.
+- Segurança: nunca invente IDs, não rode scans fora do escopo e trate API keys como segredo (nunca as exponha em logs/respostas).
+
+## EN
+- Use only against authorized ScopeSentry instances and within the approved scope.
+- Flow: find project (`list_projects`/`list_projects_data`) → get template and online node (`list_scan_templates`, `list_nodes`) → create task (`create_scan_task`) with `node` and `template` as IDs → track (`get_task`).
+- Asset queries: prefer `filter.project` with ObjectID and `search` with `==` or `^` prefix on indexed fields; use `count_assets` for totals.
+- Template creation: `list_plugin_modules` → `list_plugins` (hash/params) → `create_scan_template`.
+- Security: never invent IDs, never scan out of scope, treat API keys as secrets (never expose in logs/replies).
+
+---
 
 # ScopeSentry MCP 使用指南
 

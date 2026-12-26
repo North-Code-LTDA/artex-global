@@ -72,15 +72,11 @@ func TestPromptModeAPIValidationAndAuthNoDB(t *testing.T) {
 		body   string
 	}{
 		{"list invalid mode", http.MethodGet, "/api/agents/planner/prompts?engagement_mode=invalid", ""},
-		{"list redteam mode", http.MethodGet, "/api/agents/planner/prompts?engagement_mode=redteam", ""},
 		{"save invalid mode", http.MethodPut, "/api/agents/planner/prompt", `{"template":"ok","engagement_mode":"invalid"}`},
-		{"save redteam mode", http.MethodPut, "/api/agents/planner/prompt", `{"template":"ok","engagement_mode":"redteam"}`},
 		{"save bad json", http.MethodPut, "/api/agents/planner/prompt", `{bad`},
 		{"reset invalid mode", http.MethodPost, "/api/agents/planner/prompt/reset", `{"engagement_mode":"invalid"}`},
-		{"reset redteam mode", http.MethodPost, "/api/agents/planner/prompt/reset", `{"engagement_mode":"redteam"}`},
 		{"reset bad json", http.MethodPost, "/api/agents/planner/prompt/reset", `{bad`},
 		{"preview invalid mode", http.MethodPost, "/api/agents/planner/prompt/preview", `{"engagement_mode":"invalid"}`},
-		{"preview redteam mode", http.MethodPost, "/api/agents/planner/prompt/preview", `{"engagement_mode":"redteam"}`},
 		{"preview bad json", http.MethodPost, "/api/agents/planner/prompt/preview", `{bad`},
 	}
 	for _, tc := range badCases {
@@ -90,6 +86,28 @@ func TestPromptModeAPIValidationAndAuthNoDB(t *testing.T) {
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("%s: status=%d body=%s, want 400", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+	// P9: engagement_mode=redteam is accepted as an alias of the shared pentest
+	// prompt storage (DB modes stay pentest/bounty). With no DB configured the
+	// handler reaches the DB guard (503) instead of rejecting the mode (400).
+	redteamCases := []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{http.MethodGet, "/api/agents/planner/prompts?engagement_mode=redteam", ""},
+		{http.MethodPut, "/api/agents/planner/prompt", `{"template":"ok","engagement_mode":"redteam"}`},
+		{http.MethodPost, "/api/agents/planner/prompt/reset", `{"engagement_mode":"redteam"}`},
+		{http.MethodPost, "/api/agents/planner/prompt/preview", `{"engagement_mode":"redteam"}`},
+	}
+	for _, tc := range redteamCases {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code == http.StatusBadRequest {
+			t.Fatalf("redteam alias %s %s rejected as 400: %s", tc.method, tc.path, rec.Body.String())
 		}
 	}
 }

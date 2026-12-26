@@ -1137,6 +1137,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/eval/runs", s.listEvalRuns)
 	mux.HandleFunc("GET /api/eval/runs/{id}", s.getEvalRun)
 	mux.HandleFunc("POST /api/eval/runs", s.createEvalRun)
+	mux.HandleFunc("POST /api/eval/ab", s.evalABHandler)
 
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)

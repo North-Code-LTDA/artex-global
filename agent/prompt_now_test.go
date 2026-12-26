@@ -61,7 +61,7 @@ func TestChatUnknownVarFallsBack(t *testing.T) {
 	if strings.Contains(out, "引用了不存在的变量") {
 		t.Fatalf("broken template should have fallen back, got custom body: %q", out)
 	}
-	if !strings.Contains(out, DefaultAssistantPrompt) {
+	if !strings.Contains(out, DefaultAssistantPrompt()) {
 		t.Fatalf("expected fallback to DefaultAssistantPrompt, got: %q", out)
 	}
 }

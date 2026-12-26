@@ -93,7 +93,7 @@ func TestHunterPromptIncludesPersistedState(t *testing.T) {
 		Subtodos: []db.HunterTodo{{Content: "sub one", Status: "in_progress"}},
 	}
 	out := hunterWorkerPrompt(state, DefaultDeepDivePolicy(true), 28, 10*time.Minute)
-	for _, want := range []string{"深挖模式", "kept note", "sub one", "28", "hunter_state", "report_finding"} {
+	for _, want := range []string{"Deep-dive mode", "kept note", "sub one", "28", "hunter_state", "report_finding"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("prompt missing %q: %s", want, out)
 		}
@@ -230,8 +230,8 @@ func TestWorkerDeepDivePromptToolsAndFlagOffBehavior(t *testing.T) {
 
 	provOn, _ := run(true)
 	sysOn := strings.Join(provOn.system, "\n")
-	if !strings.Contains(sysOn, "深挖模式") || !strings.Contains(sysOn, "PERSISTED_HUNTER_SCRATCHPAD") ||
-		!strings.Contains(sysOn, "subtask alpha") || !strings.Contains(sysOn, "最多 30 轮") {
+	if !strings.Contains(sysOn, "Deep-dive mode") || !strings.Contains(sysOn, "PERSISTED_HUNTER_SCRATCHPAD") ||
+		!strings.Contains(sysOn, "subtask alpha") || !strings.Contains(sysOn, "Hard cap: 30 turns") {
 		t.Fatalf("deep-dive system prompt missing state/limits:\n%s", sysOn)
 	}
 	if !containsString(provOn.toolNames, "hunter_state") {
@@ -240,7 +240,7 @@ func TestWorkerDeepDivePromptToolsAndFlagOffBehavior(t *testing.T) {
 
 	provOff, _ := run(false)
 	sysOff := strings.Join(provOff.system, "\n")
-	if strings.Contains(sysOff, "深挖模式") || containsString(provOff.toolNames, "hunter_state") {
+	if strings.Contains(sysOff, "Deep-dive mode") || containsString(provOff.toolNames, "hunter_state") {
 		t.Fatalf("flag off must preserve legacy behavior (no hunter prompt/tool)")
 	}
 }

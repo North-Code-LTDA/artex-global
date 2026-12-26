@@ -152,40 +152,6 @@ func intentDeepDive(intent *db.Node) bool {
 // hunterPlannerBlock is appended to the planner system prompt when deep dive is
 // enabled so the planner knows how to request it without changing the default
 // behaviour when the flag is off.
-const hunterPlannerBlock = `
-
-【深挖模式（deep-dive，可选，受功能开关控制）】：
-- 仅有【高价值、值得多步连续验证的假设】（例如有强证据指向可利用链、需分步绕过/取证的高危候选）才在 add_intent 里设 deep_dive=true；常规枚举/单步验证保持默认 false。
-- deep_dive 意图仍由你（规划者）唯一产出，worker 不得自派意图；它只在同一条意图内扩展步数/时长，并持久化 scratchpad/子待办供暂停/恢复后续跑。
-- 系统仍强制所有预算/速率/范围/guard/P1.2/验证规则：候选漏洞必须经独立验证流程，绝不自动确认。`
-
-func hunterWorkerPrompt(state *db.HunterState, policy DeepDivePolicy, turns int, dur time.Duration) string {
-	var b strings.Builder
-	b.WriteString("\n\n【深挖模式（deep-dive）——本条意图已启用扩展预算】\n")
-	b.WriteString(fmt.Sprintf("边界：仍只做这一条意图；不得派生/执行其它意图；仍受范围、guard、代理、速率、预算与验证约束。硬上限：最多 %d 轮 / %s；超出会被强制收尾并保留已写回内容。\n", turns, dur))
-	b.WriteString("用 hunter_state 工具持久化你的多步进展：scratchpad（当前假设、已验证/否定的点、下一步计划）与 subtodos（子步骤，建议 3-8 条，状态 pending/in_progress/completed）。每完成一个子步骤就更新，并传 add_step=true + step_note（简短记录本步结论）以便审计追踪；这些状态在暂停/恢复/重跑后仍保留。\n")
-	b.WriteString("发现事实/资产/漏洞仍用 record_fact / insert_assets / report_finding 立即写回；候选漏洞必须交由独立验证流程，不得自行标记已确认。\n")
-	if state != nil {
-		b.WriteString("【持久化深挖状态（上次保存）】\n")
-		if strings.TrimSpace(state.Scratchpad) != "" {
-			b.WriteString("scratchpad:\n" + state.Scratchpad + "\n")
-		} else {
-			b.WriteString("scratchpad: (空)\n")
-		}
-		if len(state.Subtodos) > 0 {
-			b.WriteString("subtodos:\n")
-			for _, it := range state.Subtodos {
-				b.WriteString(fmt.Sprintf("- [%s] %s\n", it.Status, it.Content))
-			}
-		} else {
-			b.WriteString("subtodos: (空)\n")
-		}
-		b.WriteString(fmt.Sprintf("steps=%d\n", state.Steps))
-	} else {
-		b.WriteString("首次进入深挖：先用 hunter_state 记录 scratchpad 与 subtodos，再逐步推进。\n")
-	}
-	return b.String()
-}
 
 // SetDeepDivePolicy wires a per-run resolver for the deep-dive feature policy.
 // nil or Enabled=false leaves all runs on the existing normal budget/prompt/tools.

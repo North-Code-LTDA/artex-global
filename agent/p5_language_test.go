@@ -16,8 +16,8 @@ func TestPtBRDirectiveAndAliases(t *testing.T) {
 		if !strings.Contains(dir, "Português do Brasil") {
 			t.Fatalf("pt-BR directive missing native marker: %q", dir)
 		}
-		// Internal reasoning directive remains Chinese and preserves raw technical fragments.
-		if !strings.Contains(dir, "原样逐字保留") || !strings.Contains(dir, "payload") {
+		// Output-language directive is pt-BR and preserves raw technical fragments literally.
+		if !strings.Contains(dir, "literalmente") || !strings.Contains(dir, "payload") {
 			t.Fatalf("directive lost reasoning/technical preservation clauses: %q", dir)
 		}
 	}
@@ -29,8 +29,8 @@ func TestPtBRDirectiveAndAliases(t *testing.T) {
 	// Internal reasoning prompt body is untouched for pt-BR; only the output tail changes.
 	OutputLanguage = func() string { return "pt-BR" }
 	sys := workerSystem("", "", "/data", "/data")
-	if !strings.Contains(sys, "执行者") && !strings.Contains(sys, "你是") {
-		t.Fatalf("Chinese internal prompt body was modified/lost: %q", sys[:min(len(sys), 120)])
+	if !strings.Contains(sys, "executor") {
+		t.Fatalf("pt-BR internal prompt body missing: %q", sys[:min(len(sys), 120)])
 	}
 	if !strings.Contains(sys, "Português do Brasil") {
 		t.Fatalf("worker prompt missing pt-BR output directive")

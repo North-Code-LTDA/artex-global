@@ -17,6 +17,7 @@ import {
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 
+import { CapabilityProfilesPanel } from "@/components/capability-profiles-panel";
 import { P6BridgePanel } from "@/components/p6-bridge-panel";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -685,6 +686,8 @@ export default function SystemSettingsPage() {
             </CardContent>
           </Card>
         ) : null}
+
+        <CapabilityProfilesPanel />
 
         <P6BridgePanel />
 

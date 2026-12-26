@@ -650,7 +650,7 @@ func TestBountyPriorityFrontierOrderingAndPromptDirective(t *testing.T) {
 	if !ok {
 		t.Fatal("missing bounty default prompt for planner")
 	}
-	for _, want := range []string{"priority", "0–10", "rubric", "known issues"} {
+	for _, want := range []string{"priority", "0-10", "rubric", "known issues"} {
 		if !strings.Contains(bountyTmpl, want) {
 			t.Fatalf("bounty planner default missing prioritization directive %q", want)
 		}

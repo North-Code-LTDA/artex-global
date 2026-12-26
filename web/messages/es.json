@@ -998,7 +998,9 @@
       "resetDefault": "Restaurar predeterminado",
       "modeLabel": "Modo de prompt",
       "modePentest": "Pentest",
-      "modeBounty": "Bug Bounty"
+      "modeBounty": "Bug Bounty",
+      "modeRedteam": "Red Team",
+      "redteamHint": "Red Team reutiliza este prompt pentest más un anexo ATT&CK/OPSEC/limpieza en runtime."
     },
     "preview": {
       "title": "Vista previa del render",
@@ -4520,6 +4522,90 @@
     },
     "report": {
       "download": "Download report (MD)"
+    }
+  },
+  "capabilities": {
+    "title": "Perfiles de capacidad por modo",
+    "desc": "Controla capacidades (deep-dive, toolchain, verificación, herramientas) y límites operativos por modo de compromiso. Los hard-blocks de bounty y el kill switch de egresso siempre prevalecen.",
+    "loading": "Cargando perfiles…",
+    "loadFailed": "No se pudieron cargar los perfiles: {error}",
+    "saved": "Perfil de capacidad actualizado",
+    "saveFailed": "No se pudo guardar: {error}",
+    "reset": "Restablecer overrides",
+    "resetDone": "Overrides eliminados",
+    "resetFailed": "No se pudo restablecer: {error}",
+    "killSwitchWarning": "Kill switch de egresso activo: las capacidades de red/herramientas quedan bloqueadas hasta desactivarlo en la guarda.",
+    "campaignOffWarning": "Campaña desactivada: las funciones de campaña bounty quedan no disponibles hasta activar campaign_enabled.",
+    "hardBlocked": "Bloqueado en bounty",
+    "featuresTitle": "Recursos",
+    "limitsTitle": "Límites por modo",
+    "limitsHint": "Los límites globales usan el mínimo entre modos y se marcan como Global.",
+    "globalBadge": "Global",
+    "overridesActive": "Hay overrides activos en este perfil; usa “Restablecer overrides” para volver a los valores por defecto.",
+    "mode": {
+      "pentest": "Pentest",
+      "bounty": "Bug Bounty",
+      "redteam": "Red Team",
+      "bountyNote": "En bounty, herramientas sin proxy fijo, búsqueda web, MCP, shell interactivo y tareas en segundo plano están bloqueados.",
+      "redteamNote": "Red Team usa su propio perfil de capacidades; los prompts redteam usan pentest + anexo ATT&CK/OPSEC/limpieza."
+    },
+    "prereq": {
+      "killSwitch": "The kill switch and egress guard control effective network capability availability.",
+      "guardOff": "Egress guard is off: network capabilities may be limited."
+    },
+    "origin": {
+      "override": "Override",
+      "default": "Predeterminado",
+      "hardBlocked": "Hard-block",
+      "killSwitch": "Kill switch",
+      "prerequisite": "Prerrequisito",
+      "setting": "Setting"
+    },
+    "features": {
+      "deep_dive": "Deep-dive (extended budget)",
+      "recon_ingest": "Recon ingestion",
+      "toolchain": "Wrapper toolchain",
+      "active_tools": "Active scan tools",
+      "finding_verification": "Independent finding verification",
+      "non_proxy_tools": "Non-proxied tools",
+      "web_search": "Agent web search",
+      "mcp_tools": "MCP tools",
+      "interactive_shell": "Interactive shell",
+      "background_tasks": "Background tasks"
+    },
+    "featureHints": {
+      "deep_dive": "Allows deep_dive intents with extra turns/time and persistent scratchpad.",
+      "recon_ingest": "Accepts authorized recon data ingestion.",
+      "toolchain": "Enables structured wrappers (httpx/katana/nuclei/etc.) behind the guard.",
+      "active_tools": "Allows active toolchain scanning (always under scope/guard/rate).",
+      "finding_verification": "Requires independent verification before confirming findings.",
+      "non_proxy_tools": "Allows tools outside the pinned proxy (hard-blocked in bounty).",
+      "web_search": "Enables web search for agents.",
+      "mcp_tools": "Exposes MCP server tools.",
+      "interactive_shell": "Allows interactive shell sessions.",
+      "background_tasks": "Allows background processes/tasks."
+    },
+    "limits": {
+      "deep_dive_default_turns": "Deep-dive default turns",
+      "deep_dive_max_turns": "Deep-dive max turns",
+      "deep_dive_default_duration_sec": "Deep-dive default duration (s)",
+      "deep_dive_max_duration_sec": "Deep-dive max duration (s)",
+      "toolchain_default_timeout_sec": "Toolchain default timeout (s)",
+      "toolchain_max_timeout_sec": "Toolchain max timeout (s)",
+      "toolchain_sqlmap_max_timeout_sec": "sqlmap max timeout (s)",
+      "toolchain_max_output_bytes": "Toolchain max output (bytes)",
+      "toolchain_stderr_max_bytes": "Toolchain max stderr (bytes)",
+      "toolchain_dns_rate_limit": "Toolchain DNS rate limit",
+      "toolchain_max_depth": "Toolchain max depth",
+      "campaign_planner_context_bytes": "Planner context (bytes)",
+      "campaign_worker_context_bytes": "Worker context (bytes)",
+      "auto_bind_max_per_finding": "Auto-bind max per finding",
+      "auto_bind_prefilter_limit": "Auto-bind prefilter limit",
+      "redteam_max_actions": "Red Team max actions",
+      "redteam_max_techniques": "Red Team max techniques",
+      "redteam_max_findings": "Red Team max findings",
+      "confined_file_max_bytes": "Confined file max bytes",
+      "sandbox_max_timeout_sec": "Sandbox max timeout (s)"
     }
   }
 }

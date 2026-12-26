@@ -1531,6 +1531,7 @@ export interface AgentDetail {
   prompt: string;
   variables: PromptVar[];
   versions: PromptVersion[];
+  prompt_modes?: Record<string, { prompt: string; versions: PromptVersion[]; has_default: boolean }>;
   visibility: { mcp: number[]; skill: string[] };
   // 可绑定的 LLM 配置候选(供「默认模型」下拉)；当前绑定见 agent.llm_profile_id
   llm_profiles?: { id: number; name: string; model: string; is_default: boolean }[];
@@ -2317,4 +2318,28 @@ export interface RedTeamView {
   usage: RedTeamUsage;
   summary: Record<string, unknown>;
   markdown: string;
+}
+
+// ---- P9: capability profiles (P8 backend) ----
+export interface CapabilityProfileView {
+  features: Record<string, boolean>;
+  feature_origins: Record<string, string>;
+  limits: Record<string, number>;
+  limit_origins: Record<string, string>;
+}
+
+export interface CapabilityProfilePatch {
+  features?: Record<string, boolean | null>;
+  limits?: Record<string, number | null>;
+}
+
+export interface CapabilitiesResponse {
+  profiles: Record<string, CapabilityProfileView>;
+  global_limits: Record<string, number>;
+  global_limit_origins: Record<string, string>;
+  prerequisites: Record<string, boolean>;
+  overrides: Record<string, unknown>;
+  audit: unknown[];
+  updated_at?: string;
+  ok?: boolean;
 }

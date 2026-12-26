@@ -60,7 +60,7 @@ func newRetestServer(t *testing.T) (*Server, int64) {
 		return s.findingRetestTools(), agent.DeferredInfo{}, func() {}
 	}
 	agent.ToolResolve = nil
-	agent.PromptOverride = func(string) (string, bool) { return agent.RetesterDefaultPrompt, true }
+	agent.PromptOverride = func(string) (string, bool) { return agent.RetesterDefaultPrompt(), true }
 	t.Cleanup(func() {
 		cancel()
 		waitRetestIdle(t, s)
@@ -326,5 +326,5 @@ func TestRetestValidationSeedingAndScope(t *testing.T) {
 	if err := s.m.pg.QueryRow(`SELECT p.template_text FROM agent_prompts p JOIN agents a ON a.current_prompt_id=p.id WHERE a.key=$1`, a.Key).Scan(&prompt); err != nil || prompt != "customized retest prompt" {
 		t.Fatal("seed overwrote prompt", prompt, err)
 	}
-	_, _ = s.m.pg.SavePrompt(a.ID, agent.RetesterDefaultPrompt, "restore", "test")
+	_, _ = s.m.pg.SavePrompt(a.ID, agent.RetesterDefaultPrompt(), "restore", "test")
 }

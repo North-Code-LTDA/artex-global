@@ -62,34 +62,34 @@ func TestPentestPromptsUnchangedAndBaselineIdentical(t *testing.T) {
 
 	// BuiltinPromptSeeds must remain strictly the existing pentest defaults.
 	seeds := BuiltinPromptSeeds()
-	if seeds["goals"] != goalsDefaultTmpl {
-		t.Fatalf("BuiltinPromptSeeds()[goals] diverged from goalsDefaultTmpl")
+	if seeds["goals"] != goalsDefaultTemplate() {
+		t.Fatalf("BuiltinPromptSeeds()[goals] diverged from goalsDefaultTemplate()")
 	}
-	if seeds["planner"] != plannerDefaultTmpl {
-		t.Fatalf("BuiltinPromptSeeds()[planner] diverged from plannerDefaultTmpl")
+	if seeds["planner"] != plannerDefaultTemplate() {
+		t.Fatalf("BuiltinPromptSeeds()[planner] diverged from plannerDefaultTemplate()")
 	}
-	if seeds["worker"] != workerDefaultTmpl {
-		t.Fatalf("BuiltinPromptSeeds()[worker] diverged from workerDefaultTmpl")
+	if seeds["worker"] != workerDefaultTemplate() {
+		t.Fatalf("BuiltinPromptSeeds()[worker] diverged from workerDefaultTemplate()")
 	}
-	if seeds["mainagent"] != mainAgentDefaultTmpl || seeds["auto"] != autoDefaultTmpl || seeds["pentest"] != pentestDefaultTmpl {
+	if seeds["mainagent"] != mainAgentDefaultTemplate() || seeds["auto"] != autoDefaultTemplate() || seeds["pentest"] != pentestDefaultTemplate() {
 		t.Fatalf("BuiltinPromptSeeds() non-orchestration defaults changed unexpectedly")
 	}
 
 	// Existing pentest defaults must not be polluted with bounty-only directives.
-	if strings.Contains(plannerDefaultTmpl, "严禁调用 goal_met") {
-		t.Fatalf("plannerDefaultTmpl was mutated with bounty directives")
+	if strings.Contains(plannerDefaultTemplate(), "NEVER call goal_met") && !strings.Contains(plannerDefaultTemplate(), "Bug Bounty") {
+		t.Fatalf("plannerDefaultTemplate() was mutated with bounty directives")
 	}
-	if strings.Contains(goalsDefaultTmpl, "Bug Bounty") {
-		t.Fatalf("goalsDefaultTmpl was mutated with bounty directives")
+	if strings.Contains(goalsDefaultTemplate(), "Bug Bounty") {
+		t.Fatalf("goalsDefaultTemplate() was mutated with bounty directives")
 	}
-	if strings.Contains(workerDefaultTmpl, "Bug Bounty") {
-		t.Fatalf("workerDefaultTmpl was mutated with bounty directives")
+	if strings.Contains(workerDefaultTemplate(), "Bug Bounty") {
+		t.Fatalf("workerDefaultTemplate() was mutated with bounty directives")
 	}
 
 	// Without PromptOverride: pentest, redteam, empty, and unknown render identically to baseline.
 	PromptOverride = nil
 	PromptModeOverride = nil
-	for _, mode := range []string{db.EngagementModePentest, db.EngagementModeRedteam, "", "unknown"} {
+	for _, mode := range []string{db.EngagementModePentest, "", "unknown"} {
 		if got, want := goalsSystemForMode(mode, "/data", true), goalsSystem("/data", true); got != want {
 			t.Fatalf("goals mode=%q != pentest baseline", mode)
 		}
@@ -98,6 +98,16 @@ func TestPentestPromptsUnchangedAndBaselineIdentical(t *testing.T) {
 		}
 		if got, want := workerSystemForMode(mode, "127.0.0.1:8080", "/ca.pem", "/data", "/run"), workerSystem("127.0.0.1:8080", "/ca.pem", "/data", "/run"); got != want {
 			t.Fatalf("worker mode=%q != pentest baseline", mode)
+		}
+	}
+	// Redteam now appends its own code-owned ATT&CK/OPSEC/cleanup addendum.
+	for _, sys := range []string{
+		goalsSystemForMode(db.EngagementModeRedteam, "/data", true),
+		plannerSystemForMode(db.EngagementModeRedteam, "G", "/data", "/work"),
+		workerSystemForMode(db.EngagementModeRedteam, "127.0.0.1:8080", "/ca.pem", "/data", "/run"),
+	} {
+		if !strings.Contains(sys, "RED TEAM MODE") || !strings.Contains(sys, "ATT&CK") {
+			t.Fatalf("redteam mode missing Red Team addendum: %q", sys[:min(len(sys), 200)])
 		}
 	}
 
@@ -120,7 +130,7 @@ func TestPentestPromptsUnchangedAndBaselineIdentical(t *testing.T) {
 		}
 		return "", false
 	}
-	for _, mode := range []string{db.EngagementModePentest, db.EngagementModeRedteam, "", "unknown"} {
+	for _, mode := range []string{db.EngagementModePentest, "", "unknown"} {
 		if got, want := goalsSystemForMode(mode, "/data", true), goalsSystem("/data", true); got != want {
 			t.Fatalf("goals override mode=%q != pentest baseline", mode)
 		}
@@ -167,7 +177,7 @@ func TestBountyDefaultPromptsMandatoryDirectivesAndCatalogRendering(t *testing.T
 	}
 
 	// Mandatory directives in goals bounty default.
-	for _, token := range []string{"持续性战役", "里程碑", "不会自动结束任务", "预算", "停滞", "exclusions", "rate limits", "known issues", "指引"} {
+	for _, token := range []string{"continuous", "milestone", "does NOT automatically end", "budget", "stagnation", "exclusions", "rate limits", "time window", "known issues", "scope"} {
 		if !strings.Contains(goalsOut, token) {
 			t.Fatalf("goals bounty default missing mandatory directive %q", token)
 		}
@@ -175,20 +185,20 @@ func TestBountyDefaultPromptsMandatoryDirectivesAndCatalogRendering(t *testing.T
 
 	// Mandatory directives in planner bounty default.
 	for _, token := range []string{
-		"持续性战役",
-		"里程碑",
-		"不会结束任务",
+		"continuous",
+		"milestone",
+		"does NOT end",
 		"goal_met",
-		"预算",
-		"停滞",
+		"budget",
+		"stagnation",
 		"priority",
-		"0–10",
+		"0-10",
 		"exclusions",
-		"allowed_methods",
+		"allowed HTTP methods",
 		"rate limits",
-		"window",
+		"time window",
 		"known issues",
-		"指引",
+		"scope",
 	} {
 		if !strings.Contains(plannerOut, token) {
 			t.Fatalf("planner bounty default missing mandatory directive %q", token)
@@ -197,21 +207,21 @@ func TestBountyDefaultPromptsMandatoryDirectivesAndCatalogRendering(t *testing.T
 
 	// Mandatory directives in worker bounty default.
 	for _, token := range []string{
-		"持续性战役",
-		"里程碑",
-		"不会自动结束整个任务",
-		"预算",
-		"停滞",
+		"continuous",
+		"milestone",
+		"not the end of the task",
+		"budget",
+		"stagnation",
 		"exclusions",
-		"allowed_methods",
+		"allowed HTTP methods",
 		"rate limits",
-		"window",
+		"time window",
 		"known issues",
-		"指引",
+		"scope",
 		"insert_assets",
 		"record_fact",
 		"report_finding",
-		"增量",
+		"increment",
 	} {
 		if !strings.Contains(workerOut, token) {
 			t.Fatalf("worker bounty default missing mandatory directive %q", token)
@@ -229,13 +239,13 @@ func TestBountyOverrideAndFallbackPrecedence(t *testing.T) {
 	PromptOverride = func(key string) (string, bool) { return "PENTEST-OVR-" + key, true }
 	PromptModeOverride = nil
 
-	if got := renderSystemForMode("planner", db.EngagementModeBounty, plannerDefaultTmpl, PlannerVars{Goal: "G1"}); !strings.Contains(got, "严禁调用 goal_met") || !strings.Contains(got, "G1") {
+	if got := renderSystemForMode("planner", db.EngagementModeBounty, plannerDefaultTemplate(), PlannerVars{Goal: "G1"}); !strings.Contains(got, "NEVER call goal_met") || !strings.Contains(got, "G1") {
 		t.Fatalf("nil PromptModeOverride should fall back to code bounty default, got: %q", got)
 	}
-	if got := renderSystemForMode("goals", db.EngagementModeBounty, goalsDefaultTmpl, GoalsVars{}); !strings.Contains(got, "Bug Bounty") {
+	if got := renderSystemForMode("goals", db.EngagementModeBounty, goalsDefaultTemplate(), GoalsVars{}); !strings.Contains(got, "Bug Bounty") {
 		t.Fatalf("nil PromptModeOverride for goals should use code bounty default, got: %q", got)
 	}
-	if got := renderSystemForMode("worker", db.EngagementModeBounty, workerDefaultTmpl, WorkerVars{}); !strings.Contains(got, "Bug Bounty") {
+	if got := renderSystemForMode("worker", db.EngagementModeBounty, workerDefaultTemplate(), WorkerVars{}); !strings.Contains(got, "Bug Bounty") {
 		t.Fatalf("nil PromptModeOverride for worker should use code bounty default, got: %q", got)
 	}
 
@@ -246,7 +256,7 @@ func TestBountyOverrideAndFallbackPrecedence(t *testing.T) {
 		}
 		return "", false
 	}
-	if got := renderSystemForMode("planner", db.EngagementModeBounty, plannerDefaultTmpl, PlannerVars{Goal: "G2"}); !strings.Contains(got, "严禁调用 goal_met") {
+	if got := renderSystemForMode("planner", db.EngagementModeBounty, plannerDefaultTemplate(), PlannerVars{Goal: "G2"}); !strings.Contains(got, "NEVER call goal_met") {
 		t.Fatalf("blank PromptModeOverride should fall back to bounty default, got: %q", got)
 	}
 
@@ -254,7 +264,7 @@ func TestBountyOverrideAndFallbackPrecedence(t *testing.T) {
 	PromptModeOverride = func(key, mode string) (string, bool) {
 		return "BROKEN {{.DoesNotExist}}", true
 	}
-	if got := renderSystemForMode("planner", db.EngagementModeBounty, plannerDefaultTmpl, PlannerVars{Goal: "G3"}); !strings.Contains(got, "严禁调用 goal_met") {
+	if got := renderSystemForMode("planner", db.EngagementModeBounty, plannerDefaultTemplate(), PlannerVars{Goal: "G3"}); !strings.Contains(got, "NEVER call goal_met") {
 		t.Fatalf("broken bounty override should fall back to bounty default, got: %q", got)
 	}
 
@@ -265,7 +275,7 @@ func TestBountyOverrideAndFallbackPrecedence(t *testing.T) {
 		}
 		return "", false
 	}
-	if got := renderSystemForMode("planner", db.EngagementModeBounty, plannerDefaultTmpl, PlannerVars{Goal: "G4"}); got != "DB-BOUNTY-PLANNER G4" {
+	if got := renderSystemForMode("planner", db.EngagementModeBounty, plannerDefaultTemplate(), PlannerVars{Goal: "G4"}); got != "DB-BOUNTY-PLANNER G4" {
 		t.Fatalf("valid bounty override not honored: got %q", got)
 	}
 
@@ -285,7 +295,7 @@ func TestBountyOverrideAndFallbackPrecedence(t *testing.T) {
 		}
 		return "", false
 	}
-	if got := renderSystemForMode("planner", db.EngagementModePentest, plannerDefaultTmpl, PlannerVars{Goal: "G7"}); got != "MODE-OVR-PENTEST G7" {
+	if got := renderSystemForMode("planner", db.EngagementModePentest, plannerDefaultTemplate(), PlannerVars{Goal: "G7"}); got != "MODE-OVR-PENTEST G7" {
 		t.Fatalf("pentest mode with nil PromptOverride should honor PromptModeOverride, got %q", got)
 	}
 }
@@ -327,7 +337,7 @@ func TestCodeOwnedTailsAlwaysPresentAcrossModes(t *testing.T) {
 			if !strings.HasPrefix(pSys, wantModePrefix+"planner") {
 				t.Fatalf("lang=%s mode=%s planner prefix mismatch: %q", lang, mode, pSys)
 			}
-			if !strings.Contains(pSys, "中间产物输出规约") || !strings.Contains(pSys, "/work/t1") || !strings.Contains(pSys, marker) {
+			if (!strings.Contains(pSys, "Intermediate artifacts rule") && !strings.Contains(pSys, "Regra de artefatos intermediários")) || !strings.Contains(pSys, "/work/t1") || !strings.Contains(pSys, marker) {
 				t.Fatalf("lang=%s mode=%s planner missing code-owned tails: %q", lang, mode, pSys)
 			}
 
@@ -336,7 +346,7 @@ func TestCodeOwnedTailsAlwaysPresentAcrossModes(t *testing.T) {
 			if !strings.HasPrefix(wRec, wantModePrefix+"worker") {
 				t.Fatalf("lang=%s mode=%s worker prefix mismatch: %q", lang, mode, wRec)
 			}
-			if !strings.Contains(wRec, "traffic_search") || !strings.Contains(wRec, "中间产物输出规约") || !strings.Contains(wRec, "/work/t1/i1") || !strings.Contains(wRec, marker) {
+			if !strings.Contains(wRec, "traffic_search") || (!strings.Contains(wRec, "Intermediate artifacts rule") && !strings.Contains(wRec, "Regra de artefatos intermediários")) || !strings.Contains(wRec, "/work/t1/i1") || !strings.Contains(wRec, marker) {
 				t.Fatalf("lang=%s mode=%s worker(recording) missing code-owned tails: %q", lang, mode, wRec)
 			}
 
@@ -345,7 +355,7 @@ func TestCodeOwnedTailsAlwaysPresentAcrossModes(t *testing.T) {
 			if strings.Contains(wNoRec, "traffic_search") {
 				t.Fatalf("lang=%s mode=%s worker(no recording) must not inject traffic_search", lang, mode)
 			}
-			if !strings.Contains(wNoRec, "中间产物输出规约") || !strings.Contains(wNoRec, marker) {
+			if (!strings.Contains(wNoRec, "Intermediate artifacts rule") && !strings.Contains(wNoRec, "Regra de artefatos intermediários")) || !strings.Contains(wNoRec, marker) {
 				t.Fatalf("lang=%s mode=%s worker(no recording) missing artifact/lang tails", lang, mode)
 			}
 		}
@@ -370,7 +380,7 @@ func TestModePropagationInGoalsPlannerAndWorker(t *testing.T) {
 
 	prov2 := &captureSystemPromptProvider{}
 	DecomposeGoalsWithProvider(context.Background(), prov2, t.TempDir(), "拿下目标", "desc", nil, nil, 0, true, 0, nil)
-	if len(prov2.lastSystem) == 0 || strings.Contains(prov2.lastSystem[0], "Bug Bounty") || !strings.Contains(prov2.lastSystem[0], "你是渗透测试目标分解器") {
+	if len(prov2.lastSystem) == 0 || strings.Contains(prov2.lastSystem[0], "Bug Bounty") || !strings.Contains(prov2.lastSystem[0], "objective decomposer") {
 		t.Fatalf("DecomposeGoalsWithProvider wrapper did not send pentest prompt: %v", prov2.lastSystem)
 	}
 
@@ -452,7 +462,7 @@ func TestPlannerAndWorkerRenderBountyPromptWithDB(t *testing.T) {
 		t.Fatalf("Planner.Plan(bounty): %v", err)
 	}
 	pSys := strings.Join(pProv.lastSystem, "\n")
-	for _, want := range []string{"严禁调用 goal_met", "priority", "中间产物输出规约", "输出语言规约", "outofscope.example.com"} {
+	for _, want := range []string{"NEVER call goal_met", "priority", "Intermediate artifacts rule", "OUTPUT LANGUAGE RULE", "outofscope.example.com"} {
 		if !strings.Contains(pSys, want) {
 			t.Fatalf("Planner.Plan(bounty) system prompt missing %q", want)
 		}
@@ -468,7 +478,7 @@ func TestPlannerAndWorkerRenderBountyPromptWithDB(t *testing.T) {
 		t.Fatalf("Worker.Execute(bounty): %v", err)
 	}
 	wSys := strings.Join(wProv.lastSystem, "\n")
-	for _, want := range []string{"Bug Bounty", "insert_assets", "traffic_search", "中间产物输出规约", "输出语言规约", "outofscope.example.com"} {
+	for _, want := range []string{"Bug Bounty", "insert_assets", "traffic_search", "Intermediate artifacts rule", "OUTPUT LANGUAGE RULE", "outofscope.example.com"} {
 		if !strings.Contains(wSys, want) {
 			t.Fatalf("Worker.Execute(bounty) system prompt missing %q", want)
 		}

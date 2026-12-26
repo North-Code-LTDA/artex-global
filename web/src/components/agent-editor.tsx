@@ -72,8 +72,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
   const [diffVer, setDiffVer] = React.useState<PromptVersion | null>(null);
 
   const [prompt, setPrompt] = React.useState("");
-  const [promptMode, setPromptMode] = React.useState<"pentest" | "bounty">("pentest");
-  const hasBountyPrompt = agentKey === "goals" || agentKey === "planner" || agentKey === "worker";
+  const [promptMode, setPromptMode] = React.useState<"pentest" | "bounty" | "redteam">("pentest");
   const [mcpVisible, setMcpVisible] = React.useState<number[]>([]);
   const [skillVisible, setSkillVisible] = React.useState<string[]>([]);
   const [preview, setPreview] = React.useState("");
@@ -131,17 +130,14 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       .getAgent(agentKey)
       .then((d) => {
         setDetail(d);
-        setPrompt(d.prompt ?? "");
         setVariables(d.variables ?? []);
-        setVersions(d.versions ?? []);
-        if (promptMode === "bounty" && (agentKey === "goals" || agentKey === "planner" || agentKey === "worker")) {
-          api
-            .agentPromptVersions(agentKey, "bounty")
-            .then((vs) => {
-              setVersions(vs);
-              setPrompt(vs[0]?.template_text ?? "");
-            })
-            .catch(() => undefined);
+        const modeData = d.prompt_modes?.[promptMode];
+        if (modeData) {
+          setPrompt(modeData.prompt ?? "");
+          setVersions(modeData.versions ?? []);
+        } else {
+          setPrompt(promptMode === "pentest" ? (d.prompt ?? "") : "");
+          setVersions(promptMode === "pentest" ? (d.versions ?? []) : []);
         }
         setMcpVisible(d.visibility?.mcp ?? []);
         setSkillVisible(d.visibility?.skill ?? []);
@@ -466,22 +462,27 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
             </div>
           </div>
 
-          {hasBountyPrompt && (
-            <div className="grid gap-1.5">
-              <Label htmlFor="prompt-mode" className="text-xs">
-                {tr("prompt.modeLabel")}
-              </Label>
-              <select
-                id="prompt-mode"
-                className="border-input bg-background h-8 w-56 rounded-md border px-2 text-sm"
-                value={promptMode}
-                onChange={(e) => setPromptMode(e.target.value as "pentest" | "bounty")}
+          <div className="grid gap-1.5">
+            <Label htmlFor="prompt-mode" className="text-xs">
+              {tr("prompt.modeLabel")}
+            </Label>
+            <select
+              id="prompt-mode"
+              className="border-input bg-background h-8 w-56 rounded-md border px-2 text-sm"
+              value={promptMode}
+              onChange={(e) => setPromptMode(e.target.value as "pentest" | "bounty" | "redteam")}
+            >
+              <option value="pentest">{tr("prompt.modePentest")}</option>
+              <option
+                value="bounty"
+                disabled={!detail?.prompt_modes?.bounty?.has_default && !detail?.prompt_modes?.bounty?.prompt}
               >
-                <option value="pentest">{tr("prompt.modePentest")}</option>
-                <option value="bounty">{tr("prompt.modeBounty")}</option>
-              </select>
-            </div>
-          )}
+                {tr("prompt.modeBounty")}
+              </option>
+              <option value="redteam">{tr("prompt.modeRedteam")}</option>
+            </select>
+            {promptMode === "redteam" && <p className="text-muted-foreground text-xs">{tr("prompt.redteamHint")}</p>}
+          </div>
 
           <Textarea
             className="font-mono text-xs"
