@@ -196,9 +196,9 @@ func computeEvalMetrics(suite *evalSuite, findings []evalFindingRow, feedback []
 		switch strings.ToLower(fb.Status) {
 		case "accepted", "paid":
 			m.AcceptedOrPaid++
-		}
-		if fb.Amount != nil && *fb.Amount > 0 {
-			m.TotalPayout += *fb.Amount
+			if fb.Amount != nil && *fb.Amount > 0 {
+				m.TotalPayout += *fb.Amount
+			}
 		}
 	}
 	m.TotalPayout = round4(m.TotalPayout)

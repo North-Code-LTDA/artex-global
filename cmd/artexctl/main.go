@@ -274,6 +274,7 @@ func (c *cli) handleConfig(args []string) error {
 		fs := flag.NewFlagSet("config export", flag.ContinueOnError)
 		fs.SetOutput(c.stderr)
 		out := fs.String("file", "", "output file (default stdout)")
+		force := fs.Bool("force", false, "overwrite an existing output file")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -293,7 +294,7 @@ func (c *cli) handleConfig(args []string) error {
 			_, err = c.stdout.Write(raw)
 			return err
 		}
-		return writeFileNoFollow(*out, raw, true)
+		return writeFileAtomic(*out, raw, *force)
 	case "import":
 		fs := flag.NewFlagSet("config import", flag.ContinueOnError)
 		fs.SetOutput(c.stderr)
@@ -506,24 +507,69 @@ func ensureSafeParentDir(root, dir string) error {
 	return nil
 }
 
-func writeFileNoFollow(path string, data []byte, force bool) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		if os.IsExist(err) && force {
-			st, lerr := os.Lstat(path)
-			if lerr != nil || st.Mode()&os.ModeSymlink != 0 {
-				return errors.New("refusing to overwrite symlink or unreadable file")
-			}
-			return os.WriteFile(path, data, 0o600)
+func writeFileAtomic(path string, data []byte, force bool) error {
+	dir := filepath.Dir(path)
+	base := filepath.Base(path)
+	if base == "" || base == "." || base == ".." || base == string(filepath.Separator) {
+		return errors.New("invalid output path")
+	}
+	if st, err := os.Lstat(path); err == nil {
+		if st.Mode()&os.ModeSymlink != 0 {
+			return errors.New("refusing to overwrite symlink destination")
 		}
+		if !st.Mode().IsRegular() {
+			return errors.New("refusing to overwrite non-regular destination")
+		}
+		if !force {
+			return fmt.Errorf("destination already exists: %s (use --force to replace)", path)
+		}
+	} else if !os.IsNotExist(err) {
 		return err
 	}
-	_, werr := f.Write(data)
-	cerr := f.Close()
-	if werr != nil {
-		return werr
+	tmp, err := os.CreateTemp(dir, ".artexctl-*")
+	if err != nil {
+		return err
 	}
-	return cerr
+	tmpName := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpName) }
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if !force {
+		// os.Link is atomic and fails if the destination appeared meanwhile.
+		if err := os.Link(tmpName, path); err != nil {
+			cleanup()
+			if os.IsExist(err) {
+				return fmt.Errorf("destination already exists: %s (use --force to replace)", path)
+			}
+			return err
+		}
+		cleanup()
+		return nil
+	}
+	// Rename replaces the directory entry atomically (even if a symlink was
+	// swapped in after the Lstat above, the symlink itself is replaced).
+	if err := os.Rename(tmpName, path); err != nil {
+		cleanup()
+		return err
+	}
+	return nil
 }
 
 func main() {

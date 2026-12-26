@@ -165,6 +165,49 @@ func TestArtexctlDownloadExportConfigEvalAndSafety(t *testing.T) {
 	if !strings.Contains(string(raw), `"schema_version":1`) {
 		t.Fatalf("config export file=%q", raw)
 	}
+	if fi, err := os.Stat(cfgPath); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("config export mode=%v err=%v, want 0600", fi.Mode().Perm(), err)
+	}
+	// Existing file: refused without --force (content/mode preserved), replaced atomically with --force.
+	if err := os.WriteFile(cfgPath, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(cfgPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runCLI("config", "export", "--file", cfgPath); code == 0 {
+		t.Fatal("config export overwrote existing file without --force")
+	}
+	if b, _ := os.ReadFile(cfgPath); string(b) != "old" {
+		t.Fatalf("existing file modified without --force: %q", b)
+	}
+	if fi, _ := os.Stat(cfgPath); fi.Mode().Perm() != 0o644 {
+		t.Fatalf("existing file mode changed without --force: %v", fi.Mode().Perm())
+	}
+	if code, _, errb := runCLI("config", "export", "--file", cfgPath, "--force"); code != 0 {
+		t.Fatalf("config export --force failed: %s", errb)
+	}
+	if b, _ := os.ReadFile(cfgPath); !strings.Contains(string(b), `"schema_version":1`) {
+		t.Fatalf("config export --force content=%q", b)
+	}
+	if fi, _ := os.Stat(cfgPath); fi.Mode().Perm() != 0o600 {
+		t.Fatalf("config export --force mode=%v, want 0600", fi.Mode().Perm())
+	}
+	// Symlink target is refused even with --force.
+	symTarget := filepath.Join(t.TempDir(), "target.json")
+	if err := os.WriteFile(symTarget, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	symLink := filepath.Join(t.TempDir(), "link.json")
+	if err := os.Symlink(symTarget, symLink); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := runCLI("config", "export", "--file", symLink, "--force"); code == 0 {
+		t.Fatal("config export wrote through symlink")
+	}
+	if b, _ := os.ReadFile(symTarget); string(b) != "keep" {
+		t.Fatalf("symlink target modified: %q", b)
+	}
 	if code, out, errb := runCLI("config", "import", "--file", cfgPath); code != 0 || !strings.Contains(out, `"skills_applied":1`) {
 		t.Fatalf("config import code=%d out=%q err=%q", code, out, errb)
 	}

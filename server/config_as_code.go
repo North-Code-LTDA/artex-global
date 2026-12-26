@@ -3,8 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -27,6 +27,8 @@ const (
 	configMaxSkills           = 100
 	configMaxSkillFiles       = 500
 	configMaxReportTemplates  = 32
+	configMaxSkillDirSkills   = 100
+	configMaxSkillDirBytes    = 16 << 20
 )
 
 type configPromptEntry struct {
@@ -82,9 +84,14 @@ func (s *Server) buildConfigBundle(pg *db.DB) (*configBundle, error) {
 			return nil, err
 		}
 		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+		totalBytes := 0
 		for _, e := range entries {
 			name := e.Name()
 			if !e.IsDir() || !validSkillName(name) {
+				continue
+			}
+			if len(b.Skills) >= configMaxSkills {
+				log.Printf("[config] skipping skill export beyond count limit: %s", name)
 				continue
 			}
 			files, err := readSkillFilesForConfig(filepath.Join(s.skillDir, name))
@@ -94,6 +101,19 @@ func (s *Server) buildConfigBundle(pg *db.DB) (*configBundle, error) {
 			if len(files) == 0 {
 				continue
 			}
+			if _, ok := files["SKILL.md"]; !ok {
+				log.Printf("[config] skipping skill without SKILL.md during export: %s", name)
+				continue
+			}
+			size := 0
+			for _, content := range files {
+				size += len(content)
+			}
+			if totalBytes+size > configMaxSkillTotalBytes {
+				log.Printf("[config] skipping skill export beyond total size limit: %s", name)
+				continue
+			}
+			totalBytes += size
 			b.Skills = append(b.Skills, configSkillEntry{Name: name, Files: files})
 		}
 	}
@@ -154,17 +174,20 @@ func readSkillFilesForConfig(root string) (map[string]string, error) {
 		}
 		info, err := d.Info()
 		if err != nil {
-			return err
+			return nil
 		}
 		if info.Size() > configMaxSkillFileBytes {
-			return errors.New("skill file exceeds size limit: " + rel)
+			log.Printf("[config] skipping oversized skill file during export: %s", rel)
+			return nil
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
-			return err
+			log.Printf("[config] skipping unreadable skill file during export: %s: %v", rel, err)
+			return nil
 		}
 		if !utf8.Valid(raw) {
-			return errors.New("skill file is not UTF-8 text: " + rel)
+			log.Printf("[config] skipping non-UTF-8 skill file during export: %s", rel)
+			return nil
 		}
 		out[rel] = string(raw)
 		return nil
@@ -185,6 +208,47 @@ func validConfigRelPath(p string) bool {
 		}
 	}
 	return true
+}
+
+func skillDirEntryUsage(path string) (bytes int) {
+	_ = filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
+		if err != nil || p == path {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if d.Type().IsRegular() {
+			if info, ierr := d.Info(); ierr == nil {
+				bytes += int(info.Size())
+			}
+		}
+		return nil
+	})
+	return bytes
+}
+
+// skillDirUsage counts valid skill directories and total regular-file bytes
+// under skillDir for the global import quota.
+func skillDirUsage(root string) (count, bytes int) {
+	if root == "" {
+		return 0, 0
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return 0, 0
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !validSkillName(e.Name()) {
+			continue
+		}
+		count++
+		bytes += skillDirEntryUsage(filepath.Join(root, e.Name()))
+	}
+	return count, bytes
 }
 
 func (s *Server) importConfigAsCode(w http.ResponseWriter, r *http.Request) {
@@ -301,6 +365,16 @@ func (s *Server) importConfigAsCode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	existingSkills, existingBytes := skillDirUsage(s.skillDir)
+	replacedSkills, replacedBytes := 0, 0
+	for _, sk := range b.Skills {
+		live := filepath.Join(s.skillDir, sk.Name)
+		if st, err := os.Lstat(live); err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 {
+			replacedSkills++
+			replacedBytes += skillDirEntryUsage(live)
+		}
+	}
+	newSkillBytes := 0
 	for _, sk := range b.Skills {
 		if !validSkillName(sk.Name) || seenSkill[sk.Name] || len(sk.Files) == 0 || len(sk.Files) > configMaxSkillFiles {
 			cleanupStaged()
@@ -314,7 +388,9 @@ func (s *Server) importConfigAsCode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		total := 0
+		skillSize := 0
 		for rel, content := range sk.Files {
+			skillSize += len(content)
 			if !validConfigRelPath(rel) || len(content) > configMaxSkillFileBytes || !utf8.ValidString(content) {
 				cleanupStaged()
 				writeErr(w, 400, "invalid skill file path or content")
@@ -327,6 +403,7 @@ func (s *Server) importConfigAsCode(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		newSkillBytes += skillSize
 		tmpRoot, err := os.MkdirTemp(s.skillDir, ".config-import-*")
 		if err != nil {
 			cleanupStaged()
@@ -373,6 +450,13 @@ func (s *Server) importConfigAsCode(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		staged = append(staged, stagedSkill{name: sk.Name, root: tmpRoot, dir: dir})
+	}
+	finalSkills := existingSkills - replacedSkills + len(b.Skills)
+	finalBytes := existingBytes - replacedBytes + newSkillBytes
+	if finalSkills > configMaxSkillDirSkills || finalBytes > configMaxSkillDirBytes {
+		cleanupStaged()
+		writeErr(w, 400, "skills directory quota exceeded")
+		return
 	}
 	// Apply DB changes.
 	appliedPrompts := 0

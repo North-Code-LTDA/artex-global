@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -73,6 +74,8 @@ func TestP6APITokensScopesTTLHashRevokeAudit(t *testing.T) {
 		{"name": "p6test-bad", "scopes": []string{}},
 		{"name": "p6test-bad", "scopes": []string{"read"}, "ttl_seconds": 10},
 		{"name": "p6test-bad", "scopes": []string{"read"}, "ttl_seconds": 9999999},
+		{"name": "p6test-bad", "scopes": []string{"read"}, "ttl_seconds": int64(1) << 62},
+		{"name": "p6test-bad", "scopes": []string{"read"}, "ttl_seconds": -60},
 	} {
 		if rec := fx.do("POST", "/api/api-tokens", body); rec.Code != 400 {
 			t.Fatalf("bad token create status=%d body=%s", rec.Code, rec.Body.String())
@@ -109,6 +112,27 @@ func TestP6APITokensScopesTTLHashRevokeAudit(t *testing.T) {
 	}
 	if rec := p6DoToken(fx, "GET", fmt.Sprintf("/api/campaigns/%d/tasks", fx.campaignID), readToken, nil); rec.Code != 200 {
 		t.Fatalf("read token campaign tasks=%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := p6DoToken(fx, "GET", "/api/exploration/findings/export?scope=all&format=csv", readToken, nil); rec.Code != 403 {
+		t.Fatalf("read token legacy findings export=%d, want 403", rec.Code)
+	}
+	_, evidenceToken := p6CreateToken(t, fx, []string{"evidence:read"}, 3600)
+	if rec := p6DoToken(fx, "GET", "/api/exploration/findings/export?scope=all&format=csv", evidenceToken, nil); rec.Code != 200 {
+		t.Fatalf("evidence:read legacy findings export=%d %s", rec.Code, rec.Body.String())
+	}
+	// PAT is accepted only in Authorization: Bearer, never query/cookie.
+	qreq := httptest.NewRequest("GET", "/api/programs?token="+readToken, nil)
+	qrec := httptest.NewRecorder()
+	fx.s.Handler().ServeHTTP(qrec, qreq)
+	if qrec.Code != 401 {
+		t.Fatalf("PAT via query status=%d, want 401", qrec.Code)
+	}
+	creq := httptest.NewRequest("GET", "/api/programs", nil)
+	creq.AddCookie(&http.Cookie{Name: "artex_token", Value: readToken})
+	crec := httptest.NewRecorder()
+	fx.s.Handler().ServeHTTP(crec, creq)
+	if crec.Code != 401 {
+		t.Fatalf("PAT via cookie status=%d, want 401", crec.Code)
 	}
 	if rec := p6DoToken(fx, "GET", "/api/api-tokens", readToken, nil); rec.Code != 403 {
 		t.Fatalf("read token on admin api-tokens=%d, want 403", rec.Code)
@@ -220,6 +244,12 @@ func TestP6ConfigAsCodeExportImportAndSafety(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(skillDir, "notes.txt"), []byte("notes-v1"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(skillDir, "big.txt"), bytes.Repeat([]byte("a"), configMaxSkillFileBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "binary.dat"), []byte{0xff, 0xfe, 0x00, 0x01}, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	// Add a safe symlink that must never be exported.
 	if err := os.Symlink("/etc/hostname", filepath.Join(skillDir, "outside-link")); err != nil {
 		t.Fatal(err)
@@ -250,8 +280,18 @@ func TestP6ConfigAsCodeExportImportAndSafety(t *testing.T) {
 	if sk["name"] != "demo-skill" {
 		t.Fatalf("wrong skill exported: %v", sk)
 	}
-	if _, ok := sk["files"].(map[string]any)["notes.txt"]; !ok {
+	filesMap := sk["files"].(map[string]any)
+	if _, ok := filesMap["notes.txt"]; !ok {
 		t.Fatalf("notes.txt missing: %v", sk)
+	}
+	if _, ok := filesMap["big.txt"]; ok {
+		t.Fatalf("oversized file should be skipped on export: %v", sk)
+	}
+	if _, ok := filesMap["binary.dat"]; ok {
+		t.Fatalf("binary file should be skipped on export: %v", sk)
+	}
+	if _, ok := filesMap["outside-link"]; ok {
+		t.Fatalf("symlink should be skipped on export: %v", sk)
 	}
 	prompts, _ := bundle["prompts"].([]any)
 	if len(prompts) == 0 {
@@ -309,6 +349,36 @@ func TestP6ConfigAsCodeExportImportAndSafety(t *testing.T) {
 	if rec.Code != 400 {
 		t.Fatalf("schema v2 import status=%d body=%s", rec.Code, rec.Body.String())
 	}
+	// Global skill directory quota: fill to 100 skills, a new skill import fails.
+	for i := 0; i < configMaxSkillDirSkills-1; i++ {
+		name := fmt.Sprintf("quota-skill-%03d", i)
+		d := filepath.Join(fx.s.skillDir, name)
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		body := fmt.Sprintf("---\nname: %s\ndescription: quota filler\n---\n# %s\n", name, name)
+		if err := os.WriteFile(filepath.Join(d, "SKILL.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	overflow := map[string]any{
+		"schema_version": 1, "prompts": []any{}, "report_templates": map[string]any{},
+		"skills": []any{map[string]any{"name": "extra-overflow-skill", "files": map[string]any{
+			"SKILL.md": "---\nname: extra-overflow-skill\ndescription: overflow\n---\n# extra\n",
+		}}},
+	}
+	rawOverflow, _ := json.Marshal(overflow)
+	req = httptest.NewRequest("POST", "/api/config/import", bytes.NewReader(rawOverflow))
+	req.Header.Set("Authorization", "Bearer "+fx.token)
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	fx.s.Handler().ServeHTTP(rec, req)
+	if rec.Code != 400 || !strings.Contains(strings.ToLower(rec.Body.String()), "quota") {
+		t.Fatalf("quota overflow status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Lstat(filepath.Join(fx.s.skillDir, "extra-overflow-skill")); !os.IsNotExist(err) {
+		t.Fatalf("overflow skill was created: %v", err)
+	}
 	// API token with config:read can export; without config:write import is denied.
 	_, cfgRead := p6CreateToken(t, fx, []string{"config:read"}, 3600)
 	if rec := p6DoToken(fx, "GET", "/api/config/export", cfgRead, nil); rec.Code != 200 {
@@ -325,6 +395,10 @@ func TestP6LocalEvaluationMetricsAndFeedback(t *testing.T) {
 	// The P5 fixture finding is IDOR + "P5 API finding" => matches juice-shop broken-access.
 	if _, err := fx.pg.Exec(`INSERT INTO submissions(finding_id, program_id, campaign_id, platform, status, amount, currency, feedback)
 VALUES ($1,$2,$3,'bugpay','accepted',50,'USD','clear reproduction, accepted by triage')`, fx.findingID, fx.programID, fx.campaignID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fx.pg.Exec(`INSERT INTO submissions(finding_id, program_id, campaign_id, platform, status, amount, currency, feedback)
+VALUES ($1,$2,$3,'bugpay','rejected',500,'USD','not rewarded')`, fx.findingID, fx.programID, fx.campaignID); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = fx.pg.Exec(`DELETE FROM submissions WHERE finding_id=$1`, fx.findingID) })
@@ -365,7 +439,7 @@ VALUES ($1,$2,$3,'bugpay','accepted',50,'USD','clear reproduction, accepted by t
 	if m["expected_cases"].(float64) != 5 || m["findings_total"].(float64) < 1 || m["findings_matched"].(float64) < 1 || m["matched_cases"].(float64) < 1 || m["recall"].(float64) <= 0 || m["precision"].(float64) <= 0 || m["f1"].(float64) <= 0 {
 		t.Fatalf("bad eval metrics: %v", m)
 	}
-	if m["submissions_total"].(float64) != 1 || m["feedback_provided"].(float64) != 1 || m["accepted_or_paid"].(float64) != 1 || m["total_payout"].(float64) != 50 || m["submission_accept_rate"].(float64) != 1 {
+	if m["submissions_total"].(float64) != 2 || m["feedback_provided"].(float64) != 2 || m["accepted_or_paid"].(float64) != 1 || m["total_payout"].(float64) != 50 || m["submission_accept_rate"].(float64) != 0.5 {
 		t.Fatalf("bad eval feedback metrics: %v", m)
 	}
 	matched, _ := run.Details["matched_case_ids"].([]any)

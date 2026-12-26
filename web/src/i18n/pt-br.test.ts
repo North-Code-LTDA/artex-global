@@ -77,6 +77,35 @@ describe("pt-BR locale", () => {
     }
   });
 
+  it("keeps placeholders, ICU/tag tokens and line breaks in secondary screens and p6Bridge", () => {
+    const namespaces = ["taskDetail", "agentEditor", "llmPage", "notifyPage", "approval", "p6Bridge"];
+    const tokenRe = /(?<!\{)\{[a-zA-Z_][a-zA-Z0-9_]*\}(?!\})|\{\{[^{}]+\}\}|<\/?[a-zA-Z][^>]*>/g;
+    const tokens = (s: string) => (s.match(tokenRe) ?? []).sort();
+    const walk = (a: unknown, b: unknown, path: string, out: string[]) => {
+      if (typeof a === "string" && typeof b === "string") {
+        const ta = tokens(a);
+        const tb = tokens(b);
+        if (ta.length !== tb.length || ta.some((v, i) => v !== tb[i])) out.push(path);
+        return;
+      }
+      if (a && b && typeof a === "object" && typeof b === "object") {
+        for (const key of Object.keys(a as Record<string, unknown>)) {
+          walk(
+            (a as Record<string, unknown>)[key],
+            (b as Record<string, unknown>)[key],
+            `${path}.${key}`,
+            out,
+          );
+        }
+      }
+    };
+    const mismatches: string[] = [];
+    for (const ns of namespaces) {
+      walk(get(en, ns), get(ptBR, ns), ns, mismatches);
+    }
+    expect(mismatches).toEqual([]);
+  });
+
   it("never leaks Korean/Chinese into pt-BR message strings", () => {
     const bad: string[] = [];
     const visit = (node: unknown, path: string) => {

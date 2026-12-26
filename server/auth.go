@@ -452,6 +452,17 @@ func extractToken(r *http.Request) string {
 	return r.URL.Query().Get("token")
 }
 
+// bearerToken returns only the Authorization: Bearer value. Scoped API tokens
+// (artex_pat_) are accepted exclusively through this header so they never
+// travel in URLs, cookies, logs or referrers.
+func bearerToken(r *http.Request) string {
+	h := r.Header.Get("Authorization")
+	if strings.HasPrefix(h, "Bearer ") {
+		return strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+	}
+	return ""
+}
+
 // requireAuth wraps h with JWT validation.
 // /api/auth/* and /api/health are exempt.
 func (s *Server) requireAuth(h http.Handler) http.Handler {
@@ -473,8 +484,10 @@ func (s *Server) requireAuth(h http.Handler) http.Handler {
 			return
 		}
 		if !s.verifyToken(tok) {
-			if s.handleAPITokenAuth(w, r, h) {
-				return
+			if bt := bearerToken(r); strings.HasPrefix(bt, apiTokenPrefix) {
+				if s.handleAPITokenAuth(w, r, bt, h) {
+					return
+				}
 			}
 			writeErr(w, 401, authErrTokenInvalid)
 			return

@@ -115,6 +115,11 @@ func apiTokenScopeForRequest(method, path string) (string, bool) {
 		return "", false
 	}
 	if method == http.MethodGet {
+		// Legacy findings export can bundle evidence/reports; never expose it to
+		// a plain read token.
+		if len(segs) == 4 && segs[1] == "exploration" && segs[2] == "findings" && segs[3] == "export" {
+			return "evidence:read", true
+		}
 		if segs[1] == "findings" && len(segs) >= 4 {
 			switch segs[3] {
 			case "submissions", "attachments", "report":
@@ -203,9 +208,7 @@ func apiTokenScopeForRequest(method, path string) (string, bool) {
 	}
 	return "", false
 }
-func (s *Server) handleAPITokenAuth(w http.ResponseWriter, r *http.Request, h http.Handler) bool {
-	// requireAuth extracts the bearer token before calling this helper.
-	tok := extractToken(r)
+func (s *Server) handleAPITokenAuth(w http.ResponseWriter, r *http.Request, tok string, h http.Handler) bool {
 	if !strings.HasPrefix(tok, apiTokenPrefix) {
 		return false
 	}
@@ -283,13 +286,17 @@ func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	ttl := time.Duration(req.TTLSeconds) * time.Second
-	if req.TTLSeconds == 0 {
-		ttl = apiTokenDefaultTTL
-	}
-	if ttl < apiTokenMinTTL || ttl > apiTokenMaxTTL {
-		writeErr(w, 400, "ttl_seconds must be between 60 and 2592000")
-		return
+	ttl := apiTokenDefaultTTL
+	if req.TTLSeconds != 0 {
+		// Validate in seconds before duration multiplication to avoid int64
+		// overflow wrapping an absurd value into the accepted range.
+		minSec := int64(apiTokenMinTTL / time.Second)
+		maxSec := int64(apiTokenMaxTTL / time.Second)
+		if req.TTLSeconds < minSec || req.TTLSeconds > maxSec {
+			writeErr(w, 400, "ttl_seconds must be between 60 and 2592000")
+			return
+		}
+		ttl = time.Duration(req.TTLSeconds) * time.Second
 	}
 	plain, prefix, hash, err := newAPITokenValue()
 	if err != nil {
