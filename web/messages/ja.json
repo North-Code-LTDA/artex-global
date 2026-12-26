@@ -3366,7 +3366,7 @@
     },
     "webSearch": {
       "title": "Web 検索",
-      "desc": "Web 検索の<b>マスタースイッチ + ソース設定</b>です。オンにしたときのみ、<b>各エージェントの設定</b>で <b>web_search</b> を使うかどうかを個別に選択できます (タイトル/リンク/要約のみを返し、本文は取得しません。本文の収集は WebFetch が担当します)。Web 検索は記録プロキシを<b>経由せず</b>、トラフィックキャプチャとは独立しています。<br></br>ソースは <b>DuckDuckGo(ddgs)</b> (Key 不要)、<b>Brave(無料版)</b> (Brave API Key の入力が必要)、<b>Tavily</b> (Tavily API Key の入力が必要)、<b>DeepSeek</b> (現在の LLM 設定を再利用) から選べます。マスタースイッチがオフの間は、各エージェントの Web 検索スイッチを使えません。",
+      "desc": "Web 検索の<b>マスタースイッチとソース設定</b>です。オンのときのみ、<b>各エージェントの設定</b>で <b>web_search</b> の利用を個別に選択できます（タイトル/リンク/概要のみ返し、本文は取得しません。本文取得は WebFetch が担当）。P11 では web_search は<b>許可リスト付き制御検索プロキシ</b>経由（バックエンドホストのみ、トラフィックキャプチャとは独立）で、直接接続しません。ソースは DuckDuckGo (ddgs)、Brave（無料枠、API Key）、Tavily（API Key）、DeepSeek（現在の LLM 設定を再利用）。デフォルトでオン。キャンペーン/スコープ/RoE と機能プロファイルが利用を制御します。",
       "on": "マスタースイッチ オン · 各エージェントの設定で個別にオンにできます",
       "off": "オフ · 各エージェントで Web 検索をオンにできません",
       "sourceLabel": "検索ソース",
@@ -3476,7 +3476,7 @@
       "proxyActive": "固定 IP エグレスプロキシ: 有効 (P1.1)",
       "proxyInactive": "固定 IP エグレスプロキシ: 利用不可(保護タスクは fail-closed)",
       "nonProxyLabel": "bounty でプロキシ外ネットワークツールを許可（診断用）",
-      "nonProxyNote": "既定では無効です。許可されたキャンペーンでは無効のままにしてください：MCP/ブラウザ/Web検索ツールは固定エグレスプロキシを経由しません。有効化は診断専用です。"
+      "nonProxyNote": "旧診断トグル（P1.2）。P11 では MCP/ブラウザ/web_search がサンドボックス/制御プロキシ経由になるため、この設定でガードを迂回できません。モード別の機能プロファイルを使用してください。"
     },
     "findingVerification": {
       "title": "脆弱性の独立検証",
@@ -4526,7 +4526,7 @@
   },
   "capabilities": {
     "title": "モード別ケイパビリティプロファイル",
-    "desc": "モードごとに機能（deep-dive、toolchain、検証、ツール）を切り替えます。プロファイルの上限は下に表示され、API/Config で設定できます。bounty のハードブロックと egress キルスイッチが常に優先されます。",
+    "desc": "エンゲージメントモードごとに機能（deep-dive、toolchain、検証、ツール）を制御します。プロファイル上限は以下に表示され API/Config で設定できます。サンドボックス未対応機能、キャンペーン/スコープ/RoE の前提条件、egress kill switch が常に優先されます。",
     "loading": "プロファイルを読み込み中…",
     "loadFailed": "プロファイルの読み込みに失敗: {error}",
     "saved": "ケイパビリティプロファイルを更新しました",
@@ -4536,7 +4536,7 @@
     "resetFailed": "リセットに失敗: {error}",
     "killSwitchWarning": "Egress キルスイッチが有効: ガード設定で無効化するまでネットワーク/ツール機能はブロックされます。",
     "campaignOffWarning": "キャンペーンが無効: campaign_enabled を有効にするまで bounty キャンペーン機能は利用できません。",
-    "hardBlocked": "bounty でハードブロック",
+    "hardBlocked": "bounty サンドボックスでは未対応",
     "featuresTitle": "機能",
     "limitsTitle": "モード別上限",
     "limitsHint": "上限はこのパネルでは読み取り専用です（プロファイルごとに API/Config で設定可能）。グローバル上限は各モードの最小値を採用し Global と表示されます。",
@@ -4546,8 +4546,9 @@
       "pentest": "ペンテスト",
       "bounty": "Bug Bounty",
       "redteam": "レッドチーム",
-      "bountyNote": "bounty では非プロキシツール、Web 検索、MCP、対話シェル、バックグラウンドタスクがハードブロックされます。",
-      "redteamNote": "レッドチームは独自のケイパビリティプロファイルを使用し、プロンプトは pentest + ATT&CK/OPSEC/クリーンアップ追記です。"
+      "bountyNote": "bounty ではキャンペーン/スコープ/RoE の前提条件が toolchain と MCP/ブラウザ/web_search を制御します。MCP/ブラウザは rootless サンドボックスから固定プロキシ経由で動作し、web_search は許可リスト付き検索プロキシを使います。生ソケットは bounty ではプロキシ専用のままです。対話 PTY シェルとバックグラウンドタスクは run ごとのサンドボックスでは未対応です。",
+      "redteamNote": "Red Team は独自の機能プロファイルを持ち、redteam プロンプトは pentest 本文 + ATT&CK/OPSEC/クリーンアップ補足を使用します。生ソケットには明示的な raw_sockets オプトインとタスクのスコープ/RoE/時間枠が必要です。",
+      "pentestNote": "pentest/redteam のエージェントツールも run ごとの rootless サンドボックスで実行されます。生ソケット（非プロキシ）は既定で無効で、明示的な raw_sockets オプトインと有効なタスクのスコープ/RoE/時間枠が必要です。許可リストはスコープから除外を差し引いて導出されます。対話 PTY シェルとバックグラウンドタスクはサンドボックスでは未対応です。"
     },
     "prereq": {
       "killSwitch": "The kill switch and egress guard control effective network capability availability.",
@@ -4556,10 +4557,11 @@
     "origin": {
       "override": "オーバーライド",
       "default": "既定",
-      "hardBlocked": "ハードブロック",
+      "hardBlocked": "未対応",
       "killSwitch": "キルスイッチ",
       "prerequisite": "前提条件",
-      "setting": "設定"
+      "setting": "設定",
+      "optIn": "オプトイン（既定無効）"
     },
     "features": {
       "deep_dive": "Deep-dive (extended budget)",
@@ -4571,7 +4573,8 @@
       "web_search": "Agent web search",
       "mcp_tools": "MCP tools",
       "interactive_shell": "Interactive shell",
-      "background_tasks": "Background tasks"
+      "background_tasks": "Background tasks",
+      "raw_sockets": "生ソケット（RoE オプトイン）"
     },
     "featureHints": {
       "deep_dive": "Allows deep_dive intents with extra turns/time and persistent scratchpad.",
@@ -4579,11 +4582,12 @@
       "toolchain": "Enables structured wrappers (httpx/katana/nuclei/etc.) behind the guard.",
       "active_tools": "Allows active toolchain scanning (always under scope/guard/rate).",
       "finding_verification": "Requires independent verification before confirming findings.",
-      "non_proxy_tools": "Allows tools outside the pinned proxy (hard-blocked in bounty).",
-      "web_search": "Enables web search for agents.",
-      "mcp_tools": "Exposes MCP server tools.",
-      "interactive_shell": "Allows interactive shell sessions.",
-      "background_tasks": "Allows background processes/tasks."
+      "non_proxy_tools": "ブラウザ/Playwright ツールは rootless サンドボックスで動作し、固定プロキシ経由でのみ対象に到達します（キャンペーン/スコープ/RoE がある場合デフォルト有効）。",
+      "web_search": "許可リスト付き制御検索プロキシ経由で web_search を有効にします。",
+      "mcp_tools": "MCP ツールを公開します。stdio MCP は rootless サンドボックス、HTTP/SSE MCP はタスク固定プロキシを使用します。",
+      "interactive_shell": "対話 PTY シェルセッション（現在 run ごとの rootless サンドボックスでは未対応）。",
+      "background_tasks": "バックグラウンドシェルタスク（現在 run ごとの rootless サンドボックスでは未対応）。",
+      "raw_sockets": "明示的なオプトイン後、タスクのスコープ/RoE の宛先にのみ直接（非プロキシ）ソケットを許可します（pentest/redteam、既定無効、bounty 不可）。"
     },
     "limits": {
       "deep_dive_default_turns": "Deep-dive default turns",

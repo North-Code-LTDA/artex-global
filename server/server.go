@@ -216,9 +216,15 @@ type Server struct {
 	campaignEnabledFlag atomic.Bool
 	// toolTokenMu serializes lazy creation of the internal tool-wrapper API token.
 	toolTokenMu sync.Mutex
-	// revokedToolTokens tracks short-lived wrapper tokens revoked after a run.
-	toolRevokedMu     sync.Mutex
+	// resolved persistent tool-token broker ledger path and its guards. Raw
+	// wrapper tokens are never persisted (SHA-256 hashes only).
+	toolTokenLedgerFile string
+	toolTokenLedgerMu   sync.Mutex
+	// issuedToolTokens tracks issued wrapper token hashes -> expiry; revokedToolTokens
+	// tracks revoked hashes -> expiry so revocation survives restarts.
 	revokedToolTokens map[string]int64
+	issuedToolTokens  map[string]int64
+	toolRevokedMu     sync.Mutex
 	// toolchainTokenMu guards the server-side per-run token registry keyed by
 	// the 0600 token file path, so revocation never depends on reading the file
 	// (which the agent could truncate/delete/overwrite) and stale files/entries
@@ -228,6 +234,7 @@ type Server struct {
 	// campaignEval evaluates shared campaign and per-task hard budgets for bounty tasks.
 	campaignEval   *CampaignEvaluator
 	egressEngine   *egress.Engine
+	webSearchGuard *webSearchProxy
 	egressResolver egress.Resolver
 	egressProxy    *egress.Proxy
 
@@ -272,6 +279,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
 		verificationWake: make(chan struct{}, 1)}
 	agent.CapabilityFeature = s.capabilityFeatureEnabled
+	s.initToolTokenBroker()
 	s.gcToolchainTokenFiles()
 	s.applyCapabilityHooks()
 	s.engine.SetDeepDiveFeatureResolver(s.deepDiveEnabledForMode)
@@ -291,6 +299,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.sandboxClient = sandbox.NewClient(sbxRT.socket)
 	proxyCfg := egress.ProxyConfig{
 		CAFile:     filepath.Join(proxyDir, "egress-proxy-ca.pem"),
+		LedgerPath: filepath.Join(proxyDir, "runtime", "token-broker", "egress-tokens.json"),
 		Authorizer: s.authorizeEgressProxy,
 		OnExchange: func(ex egress.ProxyExchange) {
 			if s.m == nil || !s.m.TrafficEnabled() {
@@ -309,6 +318,11 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		log.Fatalf("[egress-proxy] init: %v", proxyErr)
 	}
 	s.egressProxy = egressProxy
+	wsProxy, wsErr := newWebSearchProxy(s)
+	if wsErr != nil {
+		log.Fatalf("[web-search-proxy] init: %v", wsErr)
+	}
+	s.webSearchGuard = wsProxy
 	agent.SandboxExec = s.sandboxExecHook
 	agent.SandboxFetch = s.agentBountyFetch
 	m.SetTaskForgottenHook(func(taskID int64) {
@@ -320,6 +334,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		go func() {
 			<-ctx.Done()
 			egressProxy.Close()
+			if s.webSearchGuard != nil {
+				s.webSearchGuard.Close()
+			}
 		}()
 	}
 	s.campaignEval = s.engine.CampaignEvaluator()
@@ -426,9 +443,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		resolveLang := s.outputLanguage
 		agent.OutputLanguage = resolveLang
 		config.CurrentLanguage = resolveLang
-		notify.Lang = resolveLang                       // 푸시·이메일의 심각도·상태 라벨도 같은 언어를 따른다
-		evidence.AutoBindEnabled = s.campaignEnabled    // P5 auto-bind only in campaign mode (legacy preserved)
-		wireAgentAugment(m.pg, s.skillDir, s.hostTools) // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
+		notify.Lang = resolveLang                                        // 푸시·이메일의 심각도·상태 라벨도 같은 언어를 따른다
+		evidence.AutoBindEnabled = s.campaignEnabled                     // P5 auto-bind only in campaign mode (legacy preserved)
+		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.connectForRun) // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
 		domainReg := buildDomainReg(m.Assets())
 		wireTools(m.pg, domainReg) // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
 		seedPrompts(m.pg)          // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
@@ -662,6 +679,18 @@ func (s *Server) webSearchFor(key string) agent.WebSearchOpts {
 	if a, err := s.m.pg.GetAgentByKey(key); err != nil || a == nil || !a.WebSearch {
 		o.Enabled = false
 	}
+	return s.webSearchRuntimeOpts(o)
+}
+
+// webSearchRuntimeOpts forces the controlled search proxy (P11) so every
+// web_search request goes through the allowlisted host guard; if the guard is
+// unavailable the tool fails closed (disabled).
+func (s *Server) webSearchRuntimeOpts(o agent.WebSearchOpts) agent.WebSearchOpts {
+	if s == nil || s.webSearchGuard == nil {
+		o.Enabled = false
+		return o
+	}
+	o.Proxy = s.webSearchGuard.ProxyURL()
 	return o
 }
 
@@ -727,7 +756,7 @@ func (s *Server) applyLLM(cfg agent.Config) error {
 	// (backend/key) and gates Enabled per-conversation-agent at Chat time. 对话始终用激活配置。
 	s.chatAgent = agent.NewChatAgent(prov, cfg.Model, s.m.dir, tx, win) // chat page runner
 	s.chatAgent.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
-	s.chatAgent.SetWebSearch(s.m.WebSearchOpts())
+	s.chatAgent.SetWebSearch(s.webSearchRuntimeOpts(s.m.WebSearchOpts()))
 	s.chatAgent.SetGuard(s.chatGuard())
 	s.chatAgent.SetNonStreaming(nonStreamingResolver(cfg))
 	s.chatAgent.SetMaxTokens(maxTokensResolver(cfg))
@@ -885,7 +914,7 @@ func (s *Server) chatAgentForProfile(id int64) *agent.ChatAgent {
 	tx := transcript.NewStore(filepath.Join(s.m.dir, "transcripts"))
 	ca := agent.NewChatAgent(s.poolForBinding(id, prov, cfg), cfg.Model, s.m.dir, tx, cfg.CompactionWindow())
 	ca.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
-	ca.SetWebSearch(s.m.WebSearchOpts())
+	ca.SetWebSearch(s.webSearchRuntimeOpts(s.m.WebSearchOpts()))
 	ca.SetGuard(s.chatGuard())
 	ca.SetNonStreaming(nonStreamingResolver(cfg))
 	ca.SetMaxTokens(maxTokensResolver(cfg))
@@ -4132,6 +4161,9 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 		tavilyKey = req.TavilyKey
 	}
 	cfg := actool.WebSearchConfig{Backend: backend, BraveAPIKey: braveKey, TavilyAPIKey: tavilyKey, Proxy: proxy}
+	if s.webSearchGuard != nil {
+		cfg.Proxy = s.webSearchGuard.ProxyURL()
+	}
 	// Hard cap so a slow/blocked proxy can't hang the request.
 	wall := 30 * time.Second
 	// deepseek 的凭据不在表单里，来自当前激活的 LLM 配置；同时它每次搜索都跑一次

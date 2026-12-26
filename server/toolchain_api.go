@@ -27,6 +27,8 @@ var toolchainWrappers = map[string]string{
 	"ffuf":        "active",
 	"nuclei":      "active",
 	"sqlmap":      "active",
+	"dalfox":      "active",
+	"arjun":       "active",
 }
 
 // Passive datasource names each wrapper is allowed to contact. Anything not in

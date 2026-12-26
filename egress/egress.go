@@ -912,9 +912,9 @@ func ExtractTargets(toolName string, input []byte) ([]Target, error) {
 	if (toolName == "WebFetch" || toolName == "web_fetch") && len(targets) == 0 {
 		return nil, errors.New("egress: WebFetch requires a URL target")
 	}
-	if strings.HasPrefix(toolName, "mcp__") && len(targets) == 0 {
-		return nil, errors.New("egress: MCP tool without determinable target is blocked in bounty mode (fail-closed)")
-	}
+	// P11: MCP/browser tools without a URL argument (tabs/snapshot/tools list)
+	// are allowed preflight; their actual stdio process runs in the rootless
+	// sandbox and every network request is validated by the pinned egress proxy.
 	return dedupeTargets(targets), nil
 }
 

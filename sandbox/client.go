@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -105,3 +107,93 @@ func (c *Client) Exec(ctx context.Context, req ExecRequest) (ExecResult, error) 
 	}
 	return out, nil
 }
+
+// StartSession starts a long-lived stdio session in the isolated sidecar. Like
+// Exec it consumes a one-shot per-run grant and carries no credentials.
+func (c *Client) StartSession(ctx context.Context, req SessionStartRequest) (SessionStartResponse, error) {
+	var out SessionStartResponse
+	raw, err := json.Marshal(req)
+	if err != nil {
+		return out, err
+	}
+	body, err := c.do(ctx, http.MethodPost, "/v1/session/start", raw)
+	if err != nil {
+		return out, err
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return out, fmt.Errorf("sandbox: invalid runner response: %w", err)
+	}
+	if !sessionIDRe.MatchString(out.SessionID) {
+		return out, errors.New("sandbox: invalid session id in runner response")
+	}
+	return out, nil
+}
+
+// AttachSession opens the single stdio attach connection for a session. The
+// returned ReadWriteCloser streams child stdout/stdin; Close (or EOF on the
+// connection) terminates and cleans up the sandboxed session on the runner.
+func (c *Client) AttachSession(ctx context.Context, sessionID string) (io.ReadWriteCloser, error) {
+	if c == nil || strings.TrimSpace(c.socketPath) == "" {
+		return nil, errors.New("sandbox: runner socket is not configured (fail-closed)")
+	}
+	if !sessionIDRe.MatchString(sessionID) {
+		return nil, errors.New("sandbox: invalid session id")
+	}
+	d := &net.Dialer{Timeout: 5 * time.Second}
+	conn, err := d.DialContext(ctx, "unix", c.socketPath)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: runner unavailable: %w", err)
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	req := fmt.Sprintf("GET /v1/session/attach?id=%s HTTP/1.1\r\nHost: unix\r\nConnection: Upgrade\r\nUpgrade: %s\r\n\r\n",
+		url.QueryEscape(sessionID), upgradeProtocol)
+	if _, err := io.WriteString(conn, req); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("sandbox: attach request failed: %w", err)
+	}
+	br := bufio.NewReader(conn)
+	line, err := br.ReadString('\n')
+	if err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("sandbox: attach response failed: %w", err)
+	}
+	parts := strings.Fields(strings.TrimSpace(line))
+	if len(parts) < 2 || parts[1] != "101" {
+		_ = conn.Close()
+		return nil, fmt.Errorf("sandbox: attach rejected: %s", strings.TrimSpace(line))
+	}
+	gotUpgrade := false
+	for {
+		h, err := br.ReadString('\n')
+		if err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("sandbox: attach response failed: %w", err)
+		}
+		h = strings.TrimRight(h, "\r\n")
+		if h == "" {
+			break
+		}
+		if k, v, ok := strings.Cut(h, ":"); ok {
+			if strings.EqualFold(strings.TrimSpace(k), "Upgrade") && strings.EqualFold(strings.TrimSpace(v), upgradeProtocol) {
+				gotUpgrade = true
+			}
+		}
+	}
+	if !gotUpgrade {
+		_ = conn.Close()
+		return nil, errors.New("sandbox: attach upgrade header missing")
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return &clientSessionConn{conn: conn, r: br}, nil
+}
+
+type clientSessionConn struct {
+	conn net.Conn
+	r    *bufio.Reader
+}
+
+func (c *clientSessionConn) Read(p []byte) (int, error)  { return c.r.Read(p) }
+func (c *clientSessionConn) Write(p []byte) (int, error) { return c.conn.Write(p) }
+func (c *clientSessionConn) Close() error                { return c.conn.Close() }

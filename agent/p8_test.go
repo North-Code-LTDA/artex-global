@@ -32,29 +32,36 @@ func TestP8PentestAndRedteamToolsUnlocked(t *testing.T) {
 				t.Fatalf("%s mode missing legit tool %s", mode, want)
 			}
 		}
-		if RequiresSandbox(mode) {
-			t.Fatalf("%s mode must not require bounty sandbox", mode)
+		if !RequiresSandbox(mode) {
+			t.Fatalf("%s mode must use the P11 rootless sandbox", mode)
 		}
 		base := append(append(actool.DefaultTools(), actool.ShellSessionTools()...), staticTestTool("WebFetch"))
 		prepared := prepareBaseToolsForMode(mode, base)
-		for _, want := range []string{"Bash", "WebFetch", "shell_open", "shell_send", "shell_list"} {
+		for _, want := range []string{"Bash", "WebFetch"} {
 			tl := findTool(prepared, want)
 			if tl == nil {
 				t.Fatalf("%s mode dropped %s", mode, want)
 			}
-			if _, sandboxed := tl.(*sandboxBashTool); sandboxed {
-				t.Fatalf("%s Bash wrongly sandboxed", mode)
+			if _, sandboxed := tl.(*sandboxBashTool); sandboxed && want == "Bash" {
+				continue
 			}
-			if _, sandboxed := tl.(*sandboxWebFetchTool); sandboxed {
-				t.Fatalf("%s WebFetch wrongly sandboxed", mode)
+			if _, sandboxed := tl.(*sandboxWebFetchTool); sandboxed && want == "WebFetch" {
+				continue
+			}
+			t.Fatalf("%s %s is not sandboxed (%T)", mode, want, tl)
+		}
+		for _, dropped := range []string{"shell_open", "shell_send", "shell_read", "shell_close", "shell_list"} {
+			if findTool(prepared, dropped) != nil {
+				t.Fatalf("%s exposed unconfined shell tool %s", mode, dropped)
 			}
 		}
 	}
-	// Bounty keeps non-proxied surfaces hard-blocked without pinned proxy routing.
+	// P11: bounty exposes MCP/browser/web_search via sandbox/proxy routing when
+	// the capability profile allows them (no artificial hard block).
 	got := filterModeDisallowedTools(db.EngagementModeBounty, tools)
-	for _, denied := range []string{"web_search", "mcp__browser__navigate", "playwright_click", "browser_eval"} {
-		if findTool(got, denied) != nil {
-			t.Fatalf("bounty exposed non-proxied tool %s", denied)
+	for _, allowed := range []string{"web_search", "mcp__browser__navigate", "playwright_click", "browser_eval"} {
+		if findTool(got, allowed) == nil {
+			t.Fatalf("P11 bounty dropped capability tool %s", allowed)
 		}
 	}
 	// Redteam chat keeps web_search enabled (not filtered like bounty).
@@ -117,8 +124,11 @@ func TestP8CapabilityFeatureOverridesRuntimeToolsAndSearch(t *testing.T) {
 	if !WebSearchDisabled(db.EngagementModePentest) || !BackgroundTasksDisabled(db.EngagementModePentest) {
 		t.Fatal("pentest override false did not disable web search/background tasks")
 	}
-	if WebSearchDisabled(db.EngagementModeRedteam) || BackgroundTasksDisabled(db.EngagementModeRedteam) {
-		t.Fatal("redteam features should stay enabled")
+	if WebSearchDisabled(db.EngagementModeRedteam) {
+		t.Fatal("redteam web_search should stay enabled")
+	}
+	if !BackgroundTasksDisabled(db.EngagementModeRedteam) {
+		t.Fatal("P11 background tasks are disabled in the rootless sandbox")
 	}
 	// Deferred/global MCP names are filtered using the same capability rules.
 	if filtered := filterCapabilityDisabledNames(db.EngagementModePentest, []string{"mcp__browser__navigate", "Skill", "web_search"}); len(filtered) != 1 || filtered[0] != "Skill" {
@@ -127,11 +137,17 @@ func TestP8CapabilityFeatureOverridesRuntimeToolsAndSearch(t *testing.T) {
 	if filtered := filterCapabilityDisabledNames(db.EngagementModeRedteam, []string{"mcp__browser__navigate", "Skill"}); len(filtered) != 2 {
 		t.Fatalf("redteam deferred names should remain: %v", filtered)
 	}
-	// Bounty hard block stays regardless of the hook returning true.
+	// Bounty uses the same capability hook (all enabled when hook returns true).
 	CapabilityFeature = func(string, string) bool { return true }
+	if got := filterModeDisallowedTools(db.EngagementModeBounty, tools); findTool(got, "web_search") == nil ||
+		findTool(got, "mcp__browser__navigate") == nil || findTool(got, "playwright_click") == nil {
+		t.Fatalf("bounty capability hook did not enable tools: %v", toolNames(got))
+	}
+	// Hook false for bounty removes the capability-gated tools.
+	CapabilityFeature = func(feature, mode string) bool { return mode != db.EngagementModeBounty }
 	if got := filterModeDisallowedTools(db.EngagementModeBounty, tools); findTool(got, "web_search") != nil ||
 		findTool(got, "mcp__browser__navigate") != nil || findTool(got, "playwright_click") != nil {
-		t.Fatalf("bounty hard block bypassed via feature hook: %v", toolNames(got))
+		t.Fatalf("bounty capability override bypassed: %v", toolNames(got))
 	}
 	// Agent chat removes web_search/MCP when the pentest override is false.
 	CapabilityFeature = func(feature, mode string) bool {
@@ -157,9 +173,10 @@ func TestP8CapabilityFeatureOverridesRuntimeToolsAndSearch(t *testing.T) {
 			t.Fatalf("pentest override false exposed %s: %v", name, prov.lastTools)
 		}
 	}
-	// Default (nil hook) keeps legacy behavior for pentest.
+	// Default (nil hook): web_search stays enabled; background tasks are
+	// disabled because P11 runs every mode in the rootless sandbox.
 	CapabilityFeature = nil
-	if WebSearchDisabled(db.EngagementModePentest) || BackgroundTasksDisabled(db.EngagementModePentest) {
-		t.Fatal("nil hook must preserve legacy non-bounty defaults")
+	if WebSearchDisabled(db.EngagementModePentest) || !BackgroundTasksDisabled(db.EngagementModePentest) {
+		t.Fatal("nil hook defaults wrong (web_search enabled, background disabled in sandbox)")
 	}
 }

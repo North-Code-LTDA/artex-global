@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	"log"
 	"sort"
 	"strconv"
 	"strings"
@@ -182,48 +183,62 @@ func (s *Server) toolTokenForTTL(taskID, intentID int64, ttl time.Duration) (str
 	payload := fmt.Sprintf("v1.%d.%d.%d", taskID, intentID, exp)
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = mac.Write([]byte("artex-tool-wrapper|" + payload))
-	return payload + "." + hex.EncodeToString(mac.Sum(nil)), nil
+	token := payload + "." + hex.EncodeToString(mac.Sum(nil))
+	// P11 persistent broker ledger: issue must be durable so revocation state
+	// survives restart and a failed ledger write never yields an untracked token.
+	if err := s.registerIssuedToolToken(token, time.Unix(exp, 0)); err != nil {
+		return "", err
+	}
+	return token, nil
 }
 
-// revokeToolToken records a token revocation until its natural expiry so the
-// stateless HMAC verifier rejects it immediately.
+// revokeToolToken records a token revocation (hashed) until its natural expiry
+// and persists it so the revocation survives a server restart.
 func (s *Server) revokeToolToken(token string, until time.Time) {
 	if s == nil || strings.TrimSpace(token) == "" {
 		return
 	}
 	now := time.Now()
-	s.toolRevokedMu.Lock()
-	if s.revokedToolTokens == nil {
-		s.revokedToolTokens = map[string]int64{}
-	}
-	for t, exp := range s.revokedToolTokens {
-		if exp <= now.Unix() {
-			delete(s.revokedToolTokens, t)
-		}
-	}
+	hash := tokenSHA256(token)
 	exp := until.Unix()
 	if exp <= now.Unix() {
 		exp = now.Add(5 * time.Minute).Unix()
 	}
-	s.revokedToolTokens[token] = exp
-	s.toolRevokedMu.Unlock()
+	s.toolTokenLedgerMu.Lock()
+	if s.revokedToolTokens == nil {
+		s.revokedToolTokens = map[string]int64{}
+	}
+	if s.issuedToolTokens != nil {
+		delete(s.issuedToolTokens, hash)
+	}
+	for t, e := range s.revokedToolTokens {
+		if e <= now.Unix() {
+			delete(s.revokedToolTokens, t)
+		}
+	}
+	s.revokedToolTokens[hash] = exp
+	if err := s.persistToolTokenLedgerLocked(); err != nil {
+		log.Printf("[token-broker] revoke ledger persist failed: %v", err)
+	}
+	s.toolTokenLedgerMu.Unlock()
 }
 
 func (s *Server) isToolTokenRevoked(token string, now int64) bool {
 	if s == nil || token == "" {
 		return false
 	}
-	s.toolRevokedMu.Lock()
-	defer s.toolRevokedMu.Unlock()
+	hash := tokenSHA256(token)
+	s.toolTokenLedgerMu.Lock()
+	defer s.toolTokenLedgerMu.Unlock()
 	if s.revokedToolTokens == nil {
 		return false
 	}
-	exp, ok := s.revokedToolTokens[token]
+	exp, ok := s.revokedToolTokens[hash]
 	if !ok {
 		return false
 	}
 	if exp <= now {
-		delete(s.revokedToolTokens, token)
+		delete(s.revokedToolTokens, hash)
 		return false
 	}
 	return true
@@ -266,5 +281,10 @@ func (s *Server) validateToolToken(token string, taskID, intentID int64) bool {
 	if len(parts[4]) != len(expected) {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(parts[4]), []byte(expected)) == 1
+	if subtle.ConstantTimeCompare([]byte(parts[4]), []byte(expected)) != 1 {
+		return false
+	}
+	// Signature valid: require a ledger issuance record (unrevoked) as the
+	// persistent broker source of truth.
+	return s.isToolTokenIssued(token, now)
 }

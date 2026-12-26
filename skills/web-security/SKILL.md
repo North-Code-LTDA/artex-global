@@ -34,3 +34,8 @@ Escopo: somente alvos autorizados. Únicos limites: autorização/escopo/RoE e p
 - Real request + response, status, relevant body and reproduction steps.
 - Never report "looks injectable" or version/CVE matches as confirmed; record as inferred fact.
 - Keep secrets/PII out of reports (type/location only).
+
+
+## P11 — uso de MCP/browser/web_search (pt-BR / EN)
+- **pt-BR:** para validar XSS/DOM, fluxos de auth, CSRF/CORS e lógica client-side, use browser/Playwright/MCP no sandbox (proxy fixado/guard) e web_search controlado para pesquisa de contexto; todo tráfego de alvo permanece no escopo/janela/rate. Não tente sockets crus nem bypass de proxy; registre evidência reproduzível (request/response, snapshot, PoC).
+- **EN:** to validate XSS/DOM, auth flows, CSRF/CORS and client-side logic, use browser/Playwright/MCP in the sandbox (pinned proxy/guard) and controlled web_search for context research; all target traffic stays within scope/window/rate. Do not attempt raw sockets or proxy bypass; record reproducible evidence (request/response, snapshot, PoC).

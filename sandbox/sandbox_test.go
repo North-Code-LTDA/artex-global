@@ -201,19 +201,23 @@ func TestBuildChildEnvStripsSecretsAndResetsProxy(t *testing.T) {
 		"HTTP_PROXY=http://evil:1",
 		"SSL_CERT_FILE=/etc/evil",
 		"ARTEX_TASK_ID=999",
-	}, 3456, 4567, "/tmp/ca.pem", "/tmp/artex-run-test")
+		"PLAYWRIGHT_BROWSERS_PATH=/ms-playwright",
+	}, 3456, 4567)
 	joined := strings.Join(env, "\n")
-	for _, bad := range []string{"leak", "evil", "ARTEX_TOOL_TOKEN", "HTTP_PROXY=http://evil"} {
+	for _, bad := range []string{"leak", "evil", "ARTEX_TOOL_TOKEN", "HTTP_PROXY=http://evil", "ARTEX_TASK_ID=999"} {
 		if strings.Contains(joined, bad) {
 			t.Fatalf("child env leaked %q:\n%s", bad, joined)
 		}
 	}
 	for _, want := range []string{
-		"HOME=/tmp/artex-run-test",
-		"TMPDIR=/tmp/artex-run-test",
+		"HOME=/tmp",
+		"TMPDIR=/tmp",
+		"TMP=/tmp",
+		"TEMP=/tmp",
 		"HTTP_PROXY=http://127.0.0.1:3456",
 		"HTTPS_PROXY=http://127.0.0.1:3456",
-		"SSL_CERT_FILE=/tmp/ca.pem",
+		"SSL_CERT_FILE=/tmp/artex-egress-ca.pem",
+		"PLAYWRIGHT_BROWSERS_PATH=/ms-playwright",
 		"ARTEX_TASK_ID=7",
 		"ARTEX_INTENT_ID=11",
 		"ARTEX_TOOL_API_URL=http://127.0.0.1:4567",
@@ -225,9 +229,48 @@ func TestBuildChildEnvStripsSecretsAndResetsProxy(t *testing.T) {
 			t.Fatalf("child env missing %q:\n%s", want, joined)
 		}
 	}
+	if strings.Contains(joined, "artex-run-") {
+		t.Fatalf("child env must not reference host run dir:\n%s", joined)
+	}
 	// Debug JSON encoding of grant is never placed into env.
 	if strings.Contains(joined, "proxy_token") {
 		t.Fatal("grant leaked into env")
+	}
+}
+
+func TestResolveArgvAbsoluteAndWorkspaceRelative(t *testing.T) {
+	abs, err := resolveArgv([]string{"bash", "-c", "true"}, t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve bash: %v", err)
+	}
+	if len(abs) != 3 || !strings.HasSuffix(abs[0], "/bash") || abs[1] != "-c" || abs[2] != "true" {
+		t.Fatalf("resolved argv = %#v", abs)
+	}
+	rel, err := resolveArgv([]string{"./server.py", "--stdio"}, t.TempDir())
+	if err != nil {
+		t.Fatalf("resolve relative: %v", err)
+	}
+	if rel[0] != "/workspace/server.py" || rel[1] != "--stdio" {
+		t.Fatalf("relative argv = %#v", rel)
+	}
+	if _, err := resolveArgv([]string{"/bin/echo", "hi"}, t.TempDir()); err != nil {
+		t.Fatalf("absolute argv rejected: %v", err)
+	}
+	if _, err := resolveArgv([]string{"definitely-missing-cmd-p11"}, t.TempDir()); err == nil {
+		t.Fatal("missing command must fail")
+	}
+}
+
+func TestSessionClientValidatesIDsAndFailsClosed(t *testing.T) {
+	c := NewClient("")
+	if _, err := c.StartSession(context.Background(), SessionStartRequest{}); err == nil {
+		t.Fatal("empty socket StartSession must fail closed")
+	}
+	if _, err := c.AttachSession(context.Background(), "0123456789abcdef0123456789abcdef"); err == nil {
+		t.Fatal("empty socket AttachSession must fail closed")
+	}
+	if _, err := NewClient(filepath.Join(t.TempDir(), "s")).AttachSession(context.Background(), "not-a-session-id"); err == nil {
+		t.Fatal("invalid session id must be rejected")
 	}
 }
 

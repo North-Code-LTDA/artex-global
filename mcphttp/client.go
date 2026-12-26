@@ -97,13 +97,22 @@ func normalizeHeaders(headers map[string]string) (map[string]string, error) {
 // When insecure is true, TLS certificate verification is skipped so servers that
 // present a self-signed certificate can still be reached (issue #108).
 func New(ctx context.Context, server, url string, headers map[string]string, insecure bool) (*Client, error) {
+	hc := &http.Client{Timeout: 120 * time.Second}
+	if insecure {
+		hc.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+	}
+	return NewWithHTTPClient(ctx, server, url, headers, hc)
+}
+
+// NewWithHTTPClient connects using a caller-supplied HTTP client (P11: the
+// pinned per-task egress proxy client for bounty/pentest/redteam MCP routing).
+func NewWithHTTPClient(ctx context.Context, server, url string, headers map[string]string, hc *http.Client) (*Client, error) {
 	cleanHeaders, err := normalizeHeaders(headers)
 	if err != nil {
 		return nil, err
 	}
-	hc := &http.Client{Timeout: 120 * time.Second}
-	if insecure {
-		hc.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+	if hc == nil {
+		hc = &http.Client{Timeout: 120 * time.Second}
 	}
 	c := &Client{
 		server:   server,
@@ -122,13 +131,23 @@ func New(ctx context.Context, server, url string, headers map[string]string, ins
 // announces a per-session POST /message endpoint, while JSON-RPC responses are
 // delivered asynchronously as SSE message events.
 func NewSSE(ctx context.Context, server, sseURL string, headers map[string]string, insecure bool) (*Client, error) {
+	hc := &http.Client{} // the SSE stream is intentionally long-lived.
+	if insecure {
+		hc.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+	}
+	return NewSSEWithHTTPClient(ctx, server, sseURL, headers, hc)
+}
+
+// NewSSEWithHTTPClient is NewSSE with a caller-supplied HTTP client (pinned
+// per-task egress proxy + CA). The caller owns any credential tied to the
+// client's transport and must revoke it when Close is called.
+func NewSSEWithHTTPClient(ctx context.Context, server, sseURL string, headers map[string]string, hc *http.Client) (*Client, error) {
 	cleanHeaders, err := normalizeHeaders(headers)
 	if err != nil {
 		return nil, err
 	}
-	hc := &http.Client{} // the SSE stream is intentionally long-lived.
-	if insecure {
-		hc.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+	if hc == nil {
+		hc = &http.Client{}
 	}
 	streamCtx, cancel := context.WithCancel(context.Background())
 	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, sseURL, nil)

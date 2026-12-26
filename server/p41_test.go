@@ -195,13 +195,16 @@ func TestP41SandboxBrokerGrantsRevocationAndFailClosed(t *testing.T) {
 		t.Fatal("kill switch must block sandbox execution")
 	}
 	_ = f.pg.SetBool(settingEgressKillSwitch, false)
+	// P11: pentest/redteam tasks also route agent execution through the sandbox.
 	nonBounty := agent.WithRunInfo(f.ctx, agent.RunInfo{TaskID: f.taskID, EngagementMode: db.EngagementModePentest})
-	if _, err := f.s.sandboxExecHook(nonBounty, agent.SandboxExecRequest{Command: "id", WorkingDir: "/app/data/tasks/1/i0"}); err == nil {
-		t.Fatal("non-bounty context must not use sandbox broker")
+	if resNB, err := f.s.sandboxExecHook(nonBounty, agent.SandboxExecRequest{Command: "id", WorkingDir: "/app/data/tasks/1/i0"}); err != nil || resNB.Output != "runner-ok" {
+		t.Fatalf("P11 pentest context must use sandbox broker: res=%+v err=%v", resNB, err)
 	}
+	<-captCh
 
 	// Worker toolchain env never contains the wrapper token; toolchain authorize
-	// never returns a proxy credential; non-proxy tools stay hard-blocked.
+	// never returns a proxy credential; P11 MCP/browser tools require a valid
+	// engagement policy/scope and sandbox/proxy routing (no hard block).
 	env := f.s.toolchainEnv(f.taskID, 4, db.EngagementModeBounty)
 	for _, kv := range env {
 		if strings.Contains(kv, "ARTEX_TOOL_TOKEN") || strings.Contains(kv, "TOKEN") {
@@ -213,8 +216,11 @@ func TestP41SandboxBrokerGrantsRevocationAndFailClosed(t *testing.T) {
 	}
 	_ = f.pg.SetBool(settingBountyNonProxyToolsEnabled, true)
 	for _, tool := range []string{"mcp__browser__navigate", "browser_eval", "playwright_click"} {
-		if ok, reason, _ := f.s.checkEgress(ctx, tool, json.RawMessage(`{}`)); ok || !strings.Contains(reason, "disabled") {
-			t.Fatalf("non-proxy tool %s not hard-blocked: ok=%v reason=%q", tool, ok, reason)
+		if ok, reason, _ := f.s.checkEgress(ctx, tool, json.RawMessage(`{}`)); !ok {
+			t.Fatalf("P11 capability tool %s blocked without target (should be sandbox/proxy enforced): %s", tool, reason)
+		}
+		if ok, _, _ := f.s.checkEgress(ctx, tool, json.RawMessage(`{"url":"https://evil.example/"}`)); ok {
+			t.Fatalf("out-of-scope URL via %s allowed", tool)
 		}
 	}
 }
@@ -439,9 +445,9 @@ func TestP41BountyFetchUsesPinnedProxyOnly(t *testing.T) {
 		t.Fatal("kill switch did not block fetch")
 	}
 	_ = f.pg.SetBool(settingEgressKillSwitch, false)
-	// Non-bounty context refused.
-	if _, err := f.s.agentBountyFetch(agent.WithRunInfo(f.ctx, agent.RunInfo{TaskID: f.taskID, EngagementMode: db.EngagementModePentest}), agent.SandboxFetchRequest{URL: "http://" + f.host + ":" + port + "/"}); err == nil {
-		t.Fatal("non-bounty fetch accepted")
+	// P11: pentest/redteam fetch also uses the pinned egress proxy (never direct).
+	if out, err := f.s.agentBountyFetch(agent.WithRunInfo(f.ctx, agent.RunInfo{TaskID: f.taskID, EngagementMode: db.EngagementModePentest}), agent.SandboxFetchRequest{URL: "http://" + f.host + ":" + port + "/"}); err != nil || !strings.Contains(out, "Hello") {
+		t.Fatalf("P11 pentest pinned fetch failed: out=%q err=%v", out, err)
 	}
 }
 

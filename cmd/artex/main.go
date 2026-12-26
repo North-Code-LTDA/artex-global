@@ -49,6 +49,9 @@ func printBanner(addr string) {
 // whether to relaunch us (see selfupdate.ExitRestart) — so the body has to live
 // in a function that can *return* rather than os.Exit past its own defers.
 func main() {
+	if handled, code := sandbox.HandleHelperArgs(os.Args); handled {
+		os.Exit(code)
+	}
 	os.Exit(run())
 }
 

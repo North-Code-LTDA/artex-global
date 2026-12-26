@@ -44,21 +44,37 @@ func (s *Server) checkEgress(ctx context.Context, tool string, input json.RawMes
 		}
 		mode = pt.EngagementMode
 	}
+	ltool := strings.ToLower(strings.TrimSpace(tool))
+	isWebSearch := ltool == "websearch" || ltool == "web_search"
+	isNonProxy := isNonProxyNetworkToolName(ltool)
 	if mode == db.EngagementModeBounty {
-		if tool == "WebSearch" || tool == "web_search" {
-			log.Printf("[egress] BLOCK task_id=%d tool=%s reason=web_search_not_allowed", taskID, tool)
-			return false, "egress: web search is disabled in bounty mode (no verified pinned-proxy/sandbox route)", nil
-		}
-		if ltool := strings.ToLower(strings.TrimSpace(tool)); strings.HasPrefix(ltool, "mcp__") ||
-			strings.HasPrefix(ltool, "browser") || strings.Contains(ltool, "browser") ||
-			strings.HasPrefix(ltool, "playwright") || strings.Contains(ltool, "playwright") {
-			log.Printf("[egress] BLOCK task_id=%d tool=%s reason=nonproxy_network_tool_disabled", taskID, tool)
-			return false, "egress: non-proxied network tools (MCP/browser/Playwright) are disabled in bounty mode (no verified pinned-proxy route)", nil
-		}
 		if rawTool, ok := bountyDirectToolchainInvocation(tool, input); ok {
 			reason := "egress: direct invocation of bundled recon tool " + rawTool + " is not allowed in bounty mode; use the structured artex-bounty-tool wrapper"
 			log.Printf("[egress] BLOCK task_id=%d tool=%s reason=raw_toolchain_binary tool=%s", taskID, tool, rawTool)
 			return false, reason, nil
+		}
+	}
+	// P11: browser/MCP/web_search are gated by campaign + task scope/RoE before
+	// use. Browser/MCP processes run in the rootless sandbox and all target
+	// traffic goes through the pinned egress proxy (scope/window/rate enforced
+	// there); web_search uses the controlled server-side search proxy allowlist.
+	if isWebSearch || isNonProxy {
+		if mode == db.EngagementModeBounty && !s.campaignEnabled() {
+			log.Printf("[egress] BLOCK task_id=%d tool=%s reason=prerequisite_campaign_off", taskID, tool)
+			return false, "egress: campaign is disabled; browser/MCP/web_search require an active campaign, scope and RoE", nil
+		}
+		data, err := s.m.pg.LoadTaskEgressPolicy(taskID)
+		if err != nil {
+			log.Printf("[egress] BLOCK task_id=%d tool=%s reason=policy_load_failed:%v", taskID, tool, err)
+			return false, "egress: failed to load engagement policy/scope", nil
+		}
+		if data == nil {
+			log.Printf("[egress] BLOCK task_id=%d tool=%s reason=no_engagement_policy mode=%s", taskID, tool, mode)
+			return false, "egress: no engagement policy/scope available (fail-closed)", nil
+		}
+		if isWebSearch {
+			log.Printf("[egress] ALLOW task_id=%d tool=%s route=search_proxy", taskID, tool)
+			return true, "", nil
 		}
 	}
 	if !s.m.pg.GetBool(settingEgressGuardEnabled, true) {
@@ -87,7 +103,7 @@ func (s *Server) checkEgress(ctx context.Context, tool string, input json.RawMes
 	// which enforces rate/concurrency per actual request. Preflight here still
 	// validates scope/exclusions/forbidden IPs/methods/window (and proxy bypass),
 	// but must not consume rate/concurrency tokens a second time.
-	proxyHandled := egress.IsProxyEgressTool(tool)
+	proxyHandled := egress.IsProxyEgressTool(tool) || isNonProxyNetworkToolName(ltool)
 	var releases []func()
 	releaseAll := func() {
 		for _, fn := range releases {
@@ -125,4 +141,13 @@ func (s *Server) checkEgress(ctx context.Context, tool string, input json.RawMes
 		release = releaseAll
 	}
 	return true, "", release
+}
+
+// isNonProxyNetworkToolName reports the browser/Playwright/MCP names whose
+// execution is routed through the sandbox/proxy rather than the HTTP guard's
+// direct-tool path.
+func isNonProxyNetworkToolName(tool string) bool {
+	l := strings.ToLower(strings.TrimSpace(tool))
+	return strings.HasPrefix(l, "mcp__") || strings.HasPrefix(l, "browser") || strings.Contains(l, "browser") ||
+		strings.HasPrefix(l, "playwright") || strings.Contains(l, "playwright") || strings.Contains(l, "chromium")
 }

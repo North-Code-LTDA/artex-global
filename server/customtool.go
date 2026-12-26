@@ -409,6 +409,14 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 			return actool.Errorf(err.Error()), nil
 		}
 		defer os.Remove(tmp)
+		// In the rootless sandbox the run's WorkingDir is bound at /workspace,
+		// so pass the script by its sandbox-visible path rather than the host
+		// workDir path (which is not present in the private rootfs).
+		rel, rerr := filepath.Rel(workDir, tmp)
+		if rerr != nil || rel == ".." || strings.HasPrefix(rel, "../") || filepath.IsAbs(rel) {
+			return actool.Errorf("custom script path escapes workspace"), nil
+		}
+		sandboxScript := filepath.Join("/workspace", rel)
 		var env []string
 		for k, v := range params {
 			if sv, ok := scalarStr(v); ok {
@@ -417,7 +425,7 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 		}
 		pj, _ := json.Marshal(params)
 		res, err := s.sandboxExecHook(ctx, agent.SandboxExecRequest{
-			Tool: "custom_script", Command: shellQuote(interp) + " " + shellQuote(tmp),
+			Tool: "custom_script", Command: shellQuote(interp) + " " + shellQuote(sandboxScript),
 			WorkingDir: workDir, Timeout: timeout, Env: env, Stdin: pj,
 		})
 		if err != nil {

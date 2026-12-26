@@ -318,7 +318,7 @@ func BuildRedTeamRuntimeContext(d RedTeamContextData) string {
 	if pt {
 		b.WriteString(`
 Instruções operacionais de execução real (não apenas recomendar):
-- Execute de verdade as ações autorizadas usando as ferramentas locais disponíveis (Bash, toolchain/wrappers habilitados, skills/MCP permitidos). Cada passo deve produzir evidência real (saída de comando, requisição/resposta, artefato).
+- Execute de verdade as ações autorizadas usando as ferramentas locais disponíveis (Bash, toolchain/wrappers habilitados, skills/MCP/browser/Playwright e web_search permitidos). Todo processo/script/MCP/browser roda no sandbox rootless por run; egresso de alvo somente pelo proxy fixado/guard/RoE e web_search pelo proxy controlado com allowlist. Cada passo deve produzir evidência real (saída de comando, requisição/resposta, artefato).
 - Respeite integralmente RoE/escopo/no_touch/janela/fuso/OPSEC/limites/guard/proxy. Nunca contorne guard, proxy ou sandbox; fora da janela ou sem escopo, não faça rede. No-touch nunca deve ser tocado (host/curinga/IP/CIDR; URL bloqueia host+subdomínios).
 - Progrida o plano com as ferramentas: redteam_plan_status (ler), redteam_advance_phase (fase/status), redteam_record_technique (ATT&CK/alvo/status), redteam_record_node (credential/pivot/loot/target/identity; secret_ref opaco obrigatório para credential), redteam_record_cleanup (adicionar/atualizar limpeza). Registre cada técnica/achado/limpeza imediatamente; não deixe para o final.
 - Vulnerabilidades confirmadas e evidências seguem o fluxo normal (report_finding/record_fact/insert_assets + verificação independente). Técnicas planned/executed sem evidência não viram finding.
@@ -329,7 +329,7 @@ Instruções operacionais de execução real (não apenas recomendar):
 	} else {
 		b.WriteString(`
 Operational instructions for real execution (not just recommendations):
-- Actually execute the authorized steps with the available local tools (Bash, enabled toolchain/wrappers, permitted skills/MCP). Every step must produce real evidence (command output, request/response, artifact).
+- Actually execute the authorized steps with the available local tools (Bash, enabled toolchain/wrappers, permitted skills/MCP/browser/Playwright and web_search). Every process/script/MCP/browser runs in the per-run rootless sandbox; target egress only through the pinned proxy/guard/RoE and web_search through the allowlisted controlled proxy. Every step must produce real evidence (command output, request/response, artifact).
 - Respect RoE/scope/no_touch/window/timezone/OPSEC/limits/guard/proxy in full. Never bypass guard, proxy or sandbox; outside the window or without scope do not use the network. Never touch no-touch targets (host/wildcard/IP/CIDR; URL blocks the host and subdomains).
 - Advance the plan with the tools: redteam_plan_status (read), redteam_advance_phase (phase/status), redteam_record_technique (ATT&CK/target/status), redteam_record_node (credential/pivot/loot/target/identity; opaque secret_ref required for credential), redteam_record_cleanup (add/update cleanup). Record every technique/finding/cleanup immediately; do not defer to the end.
 - Confirmed vulnerabilities and evidence still follow the normal flow (report_finding/record_fact/insert_assets + independent verification). Planned/executed techniques without evidence are not findings.

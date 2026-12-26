@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -80,23 +81,35 @@ func TestP8CapabilitiesProfilesAdminAPIOverridesAuditAndLimits(t *testing.T) {
 	bounty := profiles["bounty"].(map[string]any)
 	bountyFeatures := bounty["features"].(map[string]any)
 	bountyOrigins := bounty["feature_origins"].(map[string]any)
-	for _, feat := range []string{"deep_dive", "recon_ingest", "toolchain", "active_tools", "finding_verification"} {
+	for _, feat := range []string{"deep_dive", "recon_ingest", "toolchain", "active_tools", "finding_verification", "non_proxy_tools", "web_search", "mcp_tools"} {
 		if bountyFeatures[feat] != true || bountyOrigins[feat] != "default" {
 			t.Fatalf("bounty feature %s default wrong: %v origin=%v", feat, bountyFeatures[feat], bountyOrigins[feat])
 		}
 	}
-	for _, blocked := range []string{"non_proxy_tools", "web_search", "mcp_tools", "interactive_shell", "background_tasks"} {
-		if bountyFeatures[blocked] != false || !strings.Contains(bountyOrigins[blocked].(string), "hard_blocked") {
-			t.Fatalf("bounty hard-blocked feature %s exposed: %v origin=%v", blocked, bountyFeatures[blocked], bountyOrigins[blocked])
+	for _, blocked := range []string{"interactive_shell", "background_tasks"} {
+		if bountyFeatures[blocked] != false || !strings.Contains(fmt.Sprint(bountyOrigins[blocked]), "unsupported_in_sandbox") {
+			t.Fatalf("bounty sandbox-unsupported feature %s exposed: %v origin=%v", blocked, bountyFeatures[blocked], bountyOrigins[blocked])
 		}
+	}
+	if bountyFeatures["raw_sockets"] != false || !strings.Contains(fmt.Sprint(bountyOrigins["raw_sockets"]), "bounty_proxy_only") {
+		t.Fatalf("bounty raw_sockets must be proxy-only/off: %v origin=%v", bountyFeatures["raw_sockets"], bountyOrigins["raw_sockets"])
 	}
 	for _, mode := range []string{"pentest", "redteam"} {
 		m := profiles[mode].(map[string]any)
 		feats := m["features"].(map[string]any)
-		for _, feat := range []string{"non_proxy_tools", "web_search", "mcp_tools", "interactive_shell", "background_tasks", "toolchain", "active_tools"} {
+		origins := m["feature_origins"].(map[string]any)
+		for _, feat := range []string{"non_proxy_tools", "web_search", "mcp_tools", "toolchain", "active_tools"} {
 			if feats[feat] != true {
 				t.Fatalf("%s feature %s must be unlocked: %v", mode, feat, feats[feat])
 			}
+		}
+		for _, blocked := range []string{"interactive_shell", "background_tasks"} {
+			if feats[blocked] != false || !strings.Contains(fmt.Sprint(origins[blocked]), "unsupported_in_sandbox") {
+				t.Fatalf("%s sandbox-unsupported feature %s must be off: %v origin=%v", mode, blocked, feats[blocked], origins[blocked])
+			}
+		}
+		if feats["raw_sockets"] != false || !strings.Contains(fmt.Sprint(origins["raw_sockets"]), "explicit_roes_opt_in") {
+			t.Fatalf("%s raw_sockets must default off with explicit opt-in: %v origin=%v", mode, feats["raw_sockets"], origins["raw_sockets"])
 		}
 	}
 	limits := bounty["limits"].(map[string]any)
@@ -114,9 +127,9 @@ func TestP8CapabilitiesProfilesAdminAPIOverridesAuditAndLimits(t *testing.T) {
 		t.Fatalf("unknown feature should 400, got %d", rec.Code)
 	}
 	if rec, _ := p8Do(t, f, http.MethodPut, "/api/capabilities", map[string]any{
-		"profiles": map[string]any{"bounty": map[string]any{"features": map[string]any{"non_proxy_tools": true}}},
-	}, token); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "proxy") {
-		t.Fatalf("bounty non-proxy unlock should 400 without proxy routing: %d %s", rec.Code, rec.Body.String())
+		"profiles": map[string]any{"bounty": map[string]any{"features": map[string]any{"interactive_shell": true}}},
+	}, token); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "sandbox") {
+		t.Fatalf("bounty interactive shell unlock should 400 (unsupported in sandbox): %d %s", rec.Code, rec.Body.String())
 	}
 	if rec, _ := p8Do(t, f, http.MethodPut, "/api/capabilities", map[string]any{
 		"profiles": map[string]any{"bounty": map[string]any{"limits": map[string]any{"toolchain_max_output_bytes": 1}}},

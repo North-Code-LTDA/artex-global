@@ -164,11 +164,16 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 		proxyURL = "http://" + "task:" + proxyToken + "@" + s.egressProxy.Addr()
 		caPath = s.egressProxy.CAFile()
 	}
-	// Tools that write structured output to a file (ffuf) get a dedicated
-	// server-side path.
+	// Tools that write structured output to a file (ffuf, arjun) get a
+	// dedicated server-side path inside the per-run temp dir.
 	ffufOut := ""
-	if tool == "ffuf" {
+	outputFile := ""
+	switch tool {
+	case "ffuf":
 		ffufOut = filepath.Join(tmpDir, "ffuf.json")
+		outputFile = ffufOut
+	case "arjun":
+		outputFile = filepath.Join(tmpDir, "arjun.json")
 	}
 	upper := strings.ToUpper(tool)
 	finalArgs := make([]string, 0, len(args))
@@ -248,8 +253,8 @@ func (s *Server) toolchainExec(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	outStr := stdout.buf.String()
-	if tool == "ffuf" && ffufOut != "" {
-		if raw, rerr := os.ReadFile(ffufOut); rerr == nil {
+	if outputFile != "" {
+		if raw, rerr := os.ReadFile(outputFile); rerr == nil {
 			outStr = string(raw)
 			if len(outStr) > maxOutput {
 				outStr = outStr[:maxOutput]
@@ -464,6 +469,36 @@ func (s *Server) buildToolchainArgv(ctx context.Context, tool, action string, po
 			args = append(args, "-p", p)
 		}
 		return args, "", true, nil
+	case "dalfox":
+		u, err := parseToolchainHTTPURL(target)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if err := s.checkToolchainScope(ctx, pol, mode, u.Hostname(), u.Path, target); err != nil {
+			return nil, "", false, err
+		}
+		// JSON to stdout, silent logs, single worker and a low fixed request
+		// rate; the pinned proxy enforces scope/rate at request time.
+		return []string{
+			"scan", target, "-f", "json", "-S", "--no-color",
+			"--proxy", "{{PROXY_URL}}", "--workers", "1", "--rate-limit", "5",
+			"--timeout", "10", "--scan-timeout", "60",
+		}, "", true, nil
+	case "arjun":
+		u, err := parseToolchainHTTPURL(target)
+		if err != nil {
+			return nil, "", false, err
+		}
+		if err := s.checkToolchainScope(ctx, pol, mode, u.Hostname(), u.Path, target); err != nil {
+			return nil, "", false, err
+		}
+		// arjun has no --proxy flag; toolchainExec injects the pinned proxy via
+		// HTTP(S)_PROXY/ALL_PROXY env. JSON results are written inside the
+		// per-run temp dir and read back by toolchainExec.
+		return []string{
+			"-u", target, "-o", "{{TMPDIR}}/arjun.json",
+			"-t", "1", "-T", "10", "--rate-limit", "5", "-q",
+		}, "", true, nil
 	default:
 		_ = action
 		return nil, "", false, errors.New("unsupported tool wrapper")

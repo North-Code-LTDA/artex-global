@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -13,10 +12,10 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,6 +50,7 @@ type Runner struct {
 	usedGIDs map[int]bool
 	taskGIDs map[int64]int
 	active   map[string]context.CancelFunc
+	sessions map[string]*session
 	wg       sync.WaitGroup
 	closed   bool
 }
@@ -61,6 +61,9 @@ var runIDRe = regexp.MustCompile(`^[a-f0-9]{16,64}$`)
 // prepares the broker directories. It fails closed if isolation cannot be set
 // up.
 func NewRunner(cfg RunnerConfig) (*Runner, error) {
+	if runtime.GOARCH != "amd64" {
+		return nil, fmt.Errorf("sandbox: rootless isolation requires GOARCH=amd64 (got %s)", runtime.GOARCH)
+	}
 	if strings.TrimSpace(cfg.SocketPath) == "" {
 		cfg.SocketPath = DefaultSocketPath
 	}
@@ -140,6 +143,7 @@ func NewRunner(cfg RunnerConfig) (*Runner, error) {
 		usedGIDs: map[int]bool{},
 		taskGIDs: map[int64]int{},
 		active:   map[string]context.CancelFunc{},
+		sessions: map[string]*session{},
 	}
 	return r, nil
 }
@@ -169,6 +173,8 @@ func (r *Runner) Start() error {
 		_, _ = io.WriteString(w, `{"ok":true,"service":"artex-sandbox"}`)
 	})
 	mux.HandleFunc("POST /v1/exec", r.handleExec)
+	mux.HandleFunc("POST /v1/session/start", r.handleSessionStart)
+	mux.HandleFunc("GET /v1/session/attach", r.handleSessionAttach)
 	r.ln = ln
 	r.srv = &http.Server{
 		Handler:           mux,
@@ -197,9 +203,16 @@ func (r *Runner) Close() {
 		for _, c := range r.active {
 			cancels = append(cancels, c)
 		}
+		sessions := make([]*session, 0, len(r.sessions))
+		for _, s := range r.sessions {
+			sessions = append(sessions, s)
+		}
 		r.mu.Unlock()
 		for _, c := range cancels {
 			c()
+		}
+		for _, s := range sessions {
+			s.requestTerminate()
 		}
 		if r.srv != nil {
 			_ = r.srv.Close()
@@ -267,109 +280,27 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 		writeErr(http.StatusForbidden, err.Error())
 		return
 	}
-	uid, gid, err := r.allocRunIDs(grant.TaskID)
+	pr, err := r.prepareRun(grant, workDir, in.DirectCIDRs)
 	if err != nil {
-		writeErr(http.StatusTooManyRequests, err.Error())
+		var se *sandboxError
+		if errors.As(err, &se) {
+			writeErr(se.code, se.msg)
+		} else {
+			writeErr(http.StatusInternalServerError, "sandbox setup failed")
+		}
 		return
 	}
-	proxyPort, apiPort := 0, 0
-	rulesAdded := true // conservative: cleanup will try to delete any partial rules
-	uidFinalized := false
-	defer func() {
-		if uidFinalized {
-			return
-		}
-		killUID(uid)
-		if rulesAdded {
-			if rerr := r.ipt.removeRun(uid, proxyPort, apiPort); rerr != nil {
-				log.Printf("[sandbox] WARN keeping uid=%d reserved after rule cleanup failure: %v", uid, rerr)
-				return // never recycle a UID whose iptables rule may still exist
-			}
-		}
-		r.releaseUID(uid)
-	}()
+	defer pr.cleanup()
 
-	proxyFwd, err := newProxyForwarder(r.cfg.EgressSocket, grant.ProxyToken)
+	// The command script lives 0400 owner=run UID in the private run dir on
+	// the host and is copied by the inner helper into the private rootfs tmpfs.
+	scriptPath, err := pr.writeScript("umask 0007\n" + in.Command)
 	if err != nil {
-		writeErr(http.StatusServiceUnavailable, "sandbox proxy forwarder unavailable")
-		return
-	}
-	defer proxyFwd.Close()
-	proxyPort = proxyFwd.Port()
-
-	var apiFwd *toolAPIForwarder
-	if strings.TrimSpace(grant.ToolToken) != "" {
-		apiFwd, err = newToolAPIForwarder(r.cfg.ArtexAPIURL, grant.ToolToken)
-		if err != nil {
-			writeErr(http.StatusServiceUnavailable, "sandbox toolchain broker unavailable")
-			return
-		}
-		defer apiFwd.Close()
-		apiPort = apiFwd.Port()
-	}
-
-	if err := r.ipt.addRun(uid, proxyPort, apiPort); err != nil {
-		writeErr(http.StatusInternalServerError, "sandbox isolation setup failed")
-		return
-	}
-
-	// Per-run private HOME/TMPDIR: root-owned group=taskGID 0770+setgid, so
-	// cross-task access is impossible even if the child chmods its files, and
-	// same-task runs share the directory through the task GID.
-	runTmp := filepath.Join("/tmp", "artex-run-"+in.RunID)
-	if err := os.Mkdir(runTmp, 0o770); err != nil {
-		writeErr(http.StatusInternalServerError, "sandbox runtime dir setup failed")
-		return
-	}
-	defer os.RemoveAll(runTmp)
-	if err := os.Lchown(runTmp, 0, gid); err != nil {
-		writeErr(http.StatusInternalServerError, "sandbox runtime dir setup failed")
-		return
-	}
-	if err := os.Chmod(runTmp, os.FileMode(0o770)|os.ModeSetgid|os.ModeSticky); err != nil {
-		writeErr(http.StatusInternalServerError, "sandbox runtime dir setup failed")
-		return
-	}
-
-	caPath := ""
-	if strings.TrimSpace(grant.CAPEM) != "" {
-		block, _ := pem.Decode([]byte(grant.CAPEM))
-		if block == nil || block.Type != "CERTIFICATE" {
-			writeErr(http.StatusForbidden, "invalid sandbox CA grant")
-			return
-		}
-		caPath = filepath.Join(runTmp, "ca.pem")
-		if err := writeFileExclusive(caPath, []byte(grant.CAPEM), 0o640, 0, gid); err != nil {
-			writeErr(http.StatusInternalServerError, "sandbox CA setup failed")
-			return
-		}
-	} else {
-		writeErr(http.StatusForbidden, "sandbox proxy CA missing")
-		return
-	}
-
-	isoRoot, err := r.isolationRoot(workDir)
-	if err != nil {
-		writeErr(http.StatusForbidden, err.Error())
-		return
-	}
-	if err := prepareWorkDir(isoRoot, gid); err != nil {
-		writeErr(http.StatusInternalServerError, "sandbox workdir setup failed")
-		return
-	}
-
-	// Put the command in a script inside the task/run-protected directory so
-	// /proc/<pid>/cmdline never contains command lines/credentials.
-	scriptPath := filepath.Join(runTmp, "cmd.sh")
-	scriptBody := "umask 0007\n" + in.Command
-	// Owner = run UID, group = task GID, mode 0400: only this run can read its
-	// command script; same-task concurrent runs get no group/other access.
-	if err := writeFileExclusive(scriptPath, []byte(scriptBody), 0o400, uid, gid); err != nil {
 		writeErr(http.StatusInternalServerError, "sandbox command setup failed")
 		return
 	}
 
-	env := buildChildEnv(&grant, in.Env, proxyPort, apiPort, caPath, runTmp)
+	env := buildChildEnv(&grant, in.Env, pr.proxyPort, pr.apiPort)
 	timeout := normalizeTimeout(in.TimeoutMS)
 
 	runCtx, cancel := context.WithCancel(req.Context())
@@ -391,16 +322,9 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 		r.wg.Done()
 	}()
 
-	res := runCommand(runCtx, in, workDir, env, uid, gid, timeout, scriptPath)
+	res := runRootlessExec(runCtx, in, pr, timeout, env, scriptPath)
+	pr.cleanup()
 	res.DurationMS = time.Since(start).Milliseconds()
-	killUID(uid)
-	if rerr := r.ipt.removeRun(uid, proxyPort, apiPort); rerr != nil {
-		log.Printf("[sandbox] WARN keeping uid=%d reserved after rule cleanup failure: %v", uid, rerr)
-	} else {
-		rulesAdded = false
-		r.releaseUID(uid)
-	}
-	uidFinalized = true
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(res)
@@ -605,14 +529,16 @@ func normalizeTimeout(ms int) time.Duration {
 	return d
 }
 
-func buildChildEnv(g *Grant, supplied []string, proxyPort, apiPort int, caPath, runTmp string) []string {
+func buildChildEnv(g *Grant, supplied []string, proxyPort, apiPort int) []string {
 	proxyURL := fmt.Sprintf("http://127.0.0.1:%d", proxyPort)
+	caPath := DefaultCARuntimePath
 	env := []string{
-		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-		"HOME=" + runTmp,
-		"TMPDIR=" + runTmp,
-		"TMP=" + runTmp,
-		"TEMP=" + runTmp,
+		"PATH=" + childPath,
+		"HOME=/tmp",
+		"TMPDIR=/tmp",
+		"TMP=/tmp",
+		"TEMP=/tmp",
+		"HOSTNAME=" + sandboxHostname(g.RunID),
 		"LANG=C.UTF-8",
 		"TERM=dumb",
 		"PAGER=cat",
@@ -635,6 +561,11 @@ func buildChildEnv(g *Grant, supplied []string, proxyPort, apiPort int, caPath, 
 		"NODE_EXTRA_CA_CERTS=" + caPath,
 		fmt.Sprintf("ARTEX_TASK_ID=%d", g.TaskID),
 	}
+	pwPathDefault := false
+	if _, err := os.Stat("/ms-playwright"); err == nil {
+		env = append(env, "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright")
+		pwPathDefault = true
+	}
 	if g.IntentID > 0 {
 		env = append(env, fmt.Sprintf("ARTEX_INTENT_ID=%d", g.IntentID))
 	}
@@ -644,8 +575,9 @@ func buildChildEnv(g *Grant, supplied []string, proxyPort, apiPort int, caPath, 
 	// Only non-secret, allowlisted values from the caller are accepted. Proxy,
 	// CA and token variables are always discarded and rebuilt above.
 	allowed := map[string]bool{
-		"ARTEX_ENGAGEMENT_MODE": true,
-		"ARTEX_TOOL_TIMEOUT":    true,
+		"ARTEX_ENGAGEMENT_MODE":    true,
+		"ARTEX_TOOL_TIMEOUT":       true,
+		"PLAYWRIGHT_BROWSERS_PATH": true,
 	}
 	seen := map[string]bool{}
 	for _, kv := range supplied {
@@ -663,6 +595,9 @@ func buildChildEnv(g *Grant, supplied []string, proxyPort, apiPort int, caPath, 
 			continue
 		}
 		if seen[k] {
+			continue
+		}
+		if k == "PLAYWRIGHT_BROWSERS_PATH" && pwPathDefault {
 			continue
 		}
 		seen[k] = true
@@ -699,85 +634,6 @@ func (b *limitedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
-}
-
-func runCommand(ctx context.Context, req ExecRequest, workDir string, env []string, uid, gid int, timeout time.Duration, scriptPath string) ExecResult {
-	shell := "/bin/bash"
-	if _, err := os.Stat(shell); err != nil {
-		shell = "/bin/sh"
-	}
-	cmd := exec.Command(shell, scriptPath)
-	cmd.Dir = workDir
-	cmd.Env = env
-	if len(req.Stdin) > 0 {
-		cmd.Stdin = bytes.NewReader(req.Stdin)
-	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{uint32(gid)}},
-		Setpgid:    true,
-	}
-	lb := &limitedBuffer{limit: maxOutputBytes}
-	cmd.Stdout = lb
-	cmd.Stderr = lb
-	if err := cmd.Start(); err != nil {
-		log.Printf("[sandbox] start command failed (uid=%d): %v", uid, err)
-		return ExecResult{ExitCode: -1, Error: "start failed"}
-	}
-	pid := cmd.Process.Pid
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- cmd.Wait() }()
-
-	var res ExecResult
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	var waitErr error
-	select {
-	case waitErr = <-waitCh:
-	case <-timer.C:
-		res.TimedOut = true
-		killProcessGroup(pid)
-		select {
-		case waitErr = <-waitCh:
-		case <-time.After(3 * time.Second):
-			waitErr = errors.New("process did not exit after kill")
-		}
-	case <-ctx.Done():
-		res.Canceled = true
-		killProcessGroup(pid)
-		select {
-		case waitErr = <-waitCh:
-		case <-time.After(3 * time.Second):
-			waitErr = errors.New("process did not exit after cancel")
-		}
-	}
-	out := lb.String()
-	if lb.truncated {
-		out += "\n[output truncated by sandbox]\n"
-	}
-	res.Output = out
-	res.Truncated = lb.truncated
-	if waitErr == nil {
-		res.ExitCode = 0
-	} else {
-		var ee *exec.ExitError
-		if errors.As(waitErr, &ee) {
-			res.ExitCode = ee.ExitCode()
-		} else {
-			res.ExitCode = -1
-			if !res.TimedOut && !res.Canceled {
-				res.Error = "command failed"
-			}
-		}
-	}
-	return res
-}
-
-func killProcessGroup(pid int) {
-	if pid <= 0 {
-		return
-	}
-	_ = unix.Kill(-pid, unix.SIGKILL)
-	_ = unix.Kill(pid, unix.SIGKILL)
 }
 
 // killUID kills every process whose real/effective/saved/fs UID matches uid.

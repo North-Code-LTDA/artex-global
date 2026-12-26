@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"net"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -98,33 +99,118 @@ func (m *iptablesManager) setup() error {
 	return nil
 }
 
+// directCIDR is a validated raw-socket destination prefix.
+type directCIDR struct {
+	prefix string
+	v6     bool
+}
+
+const maxDirectCIDRs = 512
+
+func parseDirectCIDRs(in []string) ([]directCIDR, error) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	if len(in) > maxDirectCIDRs {
+		return nil, fmt.Errorf("too many direct CIDRs (%d > %d)", len(in), maxDirectCIDRs)
+	}
+	seen := map[string]bool{}
+	out := make([]directCIDR, 0, len(in))
+	for _, raw := range in {
+		v := strings.TrimSpace(raw)
+		if v == "" || v != raw || strings.ContainsAny(v, " \t\r\n") {
+			return nil, fmt.Errorf("invalid direct CIDR %q", raw)
+		}
+		var prefix string
+		isV6 := false
+		if ip := net.ParseIP(v); ip != nil {
+			if ip.To4() != nil {
+				prefix = ip.To4().String() + "/32"
+			} else {
+				prefix = ip.String() + "/128"
+				isV6 = true
+			}
+		} else if _, n, err := net.ParseCIDR(v); err == nil {
+			prefix = n.String()
+			isV6 = n.IP.To4() == nil
+		} else {
+			return nil, fmt.Errorf("invalid direct CIDR %q", raw)
+		}
+		if seen[prefix] {
+			continue
+		}
+		seen[prefix] = true
+		out = append(out, directCIDR{prefix: prefix, v6: isV6})
+	}
+	return out, nil
+}
+
 // addRun restricts uid to 127.0.0.1:<proxyPort> and 127.0.0.1:<apiPort> (apiPort
-// may be 0 when toolchain is disabled).
-func (m *iptablesManager) addRun(uid, proxyPort, apiPort int) error {
+// may be 0 when toolchain is disabled), plus explicit DirectCIDRs when the
+// operator enabled raw_sockets for the task/user scope (also allows the Docker
+// embedded DNS 127.0.0.11:53 so raw tools can resolve names; DNS answers still
+// cannot widen the iptables destination allowlist). Every rule is owner-matched
+// to the run's unique outer UID; cleanup removes all of them.
+func (m *iptablesManager) addRun(uid, proxyPort, apiPort int, directCIDRs []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	uidS := strconv.Itoa(uid)
 	portS := strconv.Itoa(proxyPort)
-	if _, err := m.run(m.ip4, "-I", iptablesChain, "2", "-m", "owner", "--uid-owner", uidS,
+	addAccept := func(bin string, args ...string) error {
+		_, err := m.run(bin, append([]string{"-I", iptablesChain, "2"}, args...)...)
+		return err
+	}
+	rollback := func() {
+		_ = m.removeRunLocked(uid, proxyPort, apiPort, directCIDRs)
+	}
+	if err := addAccept(m.ip4, "-m", "owner", "--uid-owner", uidS,
 		"-d", "127.0.0.1/32", "-p", "tcp", "--dport", portS, "-j", "ACCEPT"); err != nil {
 		return fmt.Errorf("sandbox: iptables allow proxy: %w", err)
 	}
 	if apiPort > 0 {
-		if _, err := m.run(m.ip4, "-I", iptablesChain, "2", "-m", "owner", "--uid-owner", uidS,
+		if err := addAccept(m.ip4, "-m", "owner", "--uid-owner", uidS,
 			"-d", "127.0.0.1/32", "-p", "tcp", "--dport", strconv.Itoa(apiPort), "-j", "ACCEPT"); err != nil {
-			if rerr := m.removeRunLocked(uid, proxyPort, 0); rerr != nil {
-				return fmt.Errorf("sandbox: iptables allow api failed (%v); rollback failed (%v)", err, rerr)
-			}
+			rollback()
 			return fmt.Errorf("sandbox: iptables allow api: %w", err)
+		}
+	}
+	direct, err := parseDirectCIDRs(directCIDRs)
+	if err != nil {
+		rollback()
+		return fmt.Errorf("sandbox: iptables direct scope: %w", err)
+	}
+	if len(direct) > 0 {
+		for _, d := range direct {
+			bin := m.ip4
+			if d.v6 {
+				if !m.ipv6OK || m.ip6 == "" {
+					rollback()
+					return fmt.Errorf("sandbox: IPv6 direct CIDR %s requested but ip6tables isolation unavailable", d.prefix)
+				}
+				bin = m.ip6
+			}
+			if err := addAccept(bin, "-m", "owner", "--uid-owner", uidS,
+				"-d", d.prefix, "-j", "ACCEPT"); err != nil {
+				rollback()
+				return fmt.Errorf("sandbox: iptables direct CIDR %s: %w", d.prefix, err)
+			}
+		}
+		// Docker embedded DNS on 127.0.0.11 (UDP+TCP 53) for name resolution.
+		for _, proto := range []string{"udp", "tcp"} {
+			if err := addAccept(m.ip4, "-m", "owner", "--uid-owner", uidS,
+				"-d", "127.0.0.11/32", "-p", proto, "--dport", "53", "-j", "ACCEPT"); err != nil {
+				rollback()
+				return fmt.Errorf("sandbox: iptables direct DNS (%s): %w", proto, err)
+			}
 		}
 	}
 	return nil
 }
 
-func (m *iptablesManager) removeRun(uid, proxyPort, apiPort int) error {
+func (m *iptablesManager) removeRun(uid, proxyPort, apiPort int, directCIDRs []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.removeRunLocked(uid, proxyPort, apiPort)
+	return m.removeRunLocked(uid, proxyPort, apiPort, directCIDRs)
 }
 
 func ruleAbsentErr(err error) bool {
@@ -135,17 +221,15 @@ func ruleAbsentErr(err error) bool {
 	return strings.Contains(s, "bad rule") || strings.Contains(s, "does a matching rule exist")
 }
 
-func (m *iptablesManager) removeRunLocked(uid, proxyPort, apiPort int) error {
+func (m *iptablesManager) removeRunLocked(uid, proxyPort, apiPort int, directCIDRs []string) error {
 	uidS := strconv.Itoa(uid)
 	var firstErr error
-	del := func(port int) {
-		if port <= 0 {
+	delRule := func(bin string, args []string) {
+		if bin == "" {
 			return
 		}
-		args := []string{"-D", iptablesChain, "-m", "owner", "--uid-owner", uidS,
-			"-d", "127.0.0.1/32", "-p", "tcp", "--dport", strconv.Itoa(port), "-j", "ACCEPT"}
 		for i := 0; i < 4; i++ {
-			_, err := m.run(m.ip4, args...)
+			_, err := m.run(bin, append([]string{"-D", iptablesChain}, args...)...)
 			if err == nil {
 				continue // deleted one; loop until no matching rule remains
 			}
@@ -158,11 +242,33 @@ func (m *iptablesManager) removeRunLocked(uid, proxyPort, apiPort int) error {
 			return
 		}
 		if firstErr == nil {
-			firstErr = fmt.Errorf("too many duplicate iptables ACCEPT rules for uid %s port %d", uidS, port)
+			firstErr = fmt.Errorf("too many duplicate iptables rules for uid %s (%s)", uidS, strings.Join(args, " "))
 		}
 	}
-	del(proxyPort)
-	del(apiPort)
+	delPort := func(port int) {
+		if port <= 0 {
+			return
+		}
+		delRule(m.ip4, []string{"-m", "owner", "--uid-owner", uidS,
+			"-d", "127.0.0.1/32", "-p", "tcp", "--dport", strconv.Itoa(port), "-j", "ACCEPT"})
+	}
+	delPort(proxyPort)
+	delPort(apiPort)
+	direct, _ := parseDirectCIDRs(directCIDRs)
+	if len(direct) > 0 {
+		for _, d := range direct {
+			bin := m.ip4
+			if d.v6 {
+				bin = m.ip6
+			}
+			delRule(bin, []string{"-m", "owner", "--uid-owner", uidS,
+				"-d", d.prefix, "-j", "ACCEPT"})
+		}
+		for _, proto := range []string{"udp", "tcp"} {
+			delRule(m.ip4, []string{"-m", "owner", "--uid-owner", uidS,
+				"-d", "127.0.0.11/32", "-p", proto, "--dport", "53", "-j", "ACCEPT"})
+		}
+	}
 	return firstErr
 }
 

@@ -1,0 +1,47 @@
+#include <tunables/global>
+
+# AppArmor profile for the ARTEX sandbox sidecar (P11 rootless Option A).
+#
+# The runner (root, reduced capabilities) and its per-run rootless helpers run
+# under this profile. It allows the user/PID/mount namespaces, pivot_root and
+# tmpfs/bind mounts required by sandbox/helper.go while keeping the dangerous
+# kernel surfaces below denied. It does NOT grant capabilities itself: the
+# container capability set still restricts root to CHOWN, DAC_OVERRIDE,
+# FOWNER, KILL, NET_ADMIN, SETGID, SETUID (with no-new-privileges), and the
+# sandboxed child drops all capabilities/bounding bits before seccomp + exec.
+#
+# Loaded temporarily by tests/deploy (apparmor_parser -r -W); never loaded
+# permanently by the dev workspace itself.
+profile artex-p11-sandbox flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # capability sys_admin is required by AppArmor on kernels with
+  # apparmor_restrict_unprivileged_userns=1 to permit the unprivileged
+  # launcher's CLONE_NEWUSER; the container capability set still does not
+  # grant CAP_SYS_ADMIN (runner keeps only the sidecar capability list and
+  # drops/modifies caps before exec).
+  capability sys_admin,
+  capability chown,
+  capability dac_override,
+  capability fowner,
+  capability kill,
+  capability net_admin,
+  capability setgid,
+  capability setpcap,
+  capability setuid,
+
+  network,
+  unix,
+  signal,
+  mount,
+  umount,
+  pivot_root,
+  userns,
+  file,
+
+  deny /proc/sysrq-trigger rwklmx,
+  deny /proc/kcore rwklmx,
+  deny /sys/firmware/** rwlkm,
+  deny /sys/kernel/security/** rwlkm,
+  deny /sys/kernel/debug/** rwlkm,
+}

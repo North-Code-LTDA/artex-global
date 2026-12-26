@@ -3366,7 +3366,7 @@
     },
     "webSearch": {
       "title": "Web Search",
-      "desc": "The <b>master switch + source settings</b> for web search. Only when it is on can you choose <b>web_search</b> usage individually in <b>each agent's settings</b> (it returns only the title/link/summary and does not fetch the body; body collection is handled by WebFetch). Web search <b>does not go through</b> the recording proxy and is independent of Traffic Capture.<br></br>For the source, you can choose among <b>DuckDuckGo (ddgs)</b> (no Key needed), <b>Brave (free tier)</b> (requires a Brave API Key), <b>Tavily</b> (requires a Tavily API Key), and <b>DeepSeek</b> (reuses the current LLM settings). When the master switch is off, each agent's web search switch is unavailable.",
+      "desc": "The <b>master switch + source settings</b> for web search. Only when it is on can you choose <b>web_search</b> usage individually in <b>each agent’s settings</b> (it returns only title/link/summary and does not fetch the body; body collection is handled by WebFetch). In P11 web_search runs through the <b>controlled allowlisted search proxy</b> (backend host only; independent of Traffic Capture), never direct. Sources: DuckDuckGo (ddgs), Brave (free tier, API key), Tavily (API key) and DeepSeek (reuses current LLM settings). Defaults on; campaign/scope/RoE and the capability profile gate usage.",
       "on": "Master switch on · Can be enabled individually in each agent's settings",
       "off": "Off · Web search can't be enabled for any agent",
       "sourceLabel": "Search source",
@@ -3476,7 +3476,7 @@
       "proxyActive": "Pinned-IP egress proxy: active (P1.1)",
       "proxyInactive": "Pinned-IP egress proxy: unavailable (fail-closed for guarded tasks)",
       "nonProxyLabel": "Allow non-proxied network tools in bounty (diagnostic)",
-      "nonProxyNote": "Default off. Keep off for authorized campaigns: MCP/browser/web-search tools bypass the pinned egress proxy. Enabling is diagnostic only."
+      "nonProxyNote": "Legacy diagnostic toggle (P1.2). P11 routes MCP/browser/web_search through the sandbox/controlled proxy, so this setting no longer bypasses the guard; use the capability profiles per mode."
     },
     "findingVerification": {
       "title": "Independent Finding Verification",
@@ -4526,7 +4526,7 @@
   },
   "capabilities": {
     "title": "Per-mode capability profiles",
-    "desc": "Toggle capabilities (deep-dive, toolchain, verification, tools) per engagement mode. Profile limits are displayed below and configurable via API/Config; bounty hard-blocks and the egress kill switch always win.",
+    "desc": "Toggle capabilities (deep-dive, toolchain, verification, tools) per engagement mode. Profile limits are displayed below and configurable via API/Config; sandbox-unsupported features, campaign/scope/RoE prerequisites and the egress kill switch always win.",
     "loading": "Loading profiles…",
     "loadFailed": "Failed to load profiles: {error}",
     "saved": "Capability profile updated",
@@ -4536,7 +4536,7 @@
     "resetFailed": "Failed to reset overrides: {error}",
     "killSwitchWarning": "Egress kill switch is on: network/tool capabilities stay blocked until disabled in guard settings.",
     "campaignOffWarning": "Campaign is off: bounty campaign features stay unavailable until campaign_enabled is turned on.",
-    "hardBlocked": "Hard-blocked in bounty",
+    "hardBlocked": "Unsupported in bounty sandbox",
     "featuresTitle": "Features",
     "limitsTitle": "Per-mode limits",
     "limitsHint": "Limits are read-only in this panel (configurable via API/Config per profile). Global limits use the minimum across modes and are marked Global.",
@@ -4546,8 +4546,9 @@
       "pentest": "Pentest",
       "bounty": "Bug Bounty",
       "redteam": "Red Team",
-      "bountyNote": "In bounty, non-proxied tools, web search, MCP, interactive shell and background tasks are hard-blocked.",
-      "redteamNote": "Red Team has its own capability profile; redteam prompts use the pentest text plus the ATT&CK/OPSEC/cleanup addendum."
+      "bountyNote": "In bounty, campaign/scope/RoE prerequisites gate toolchain and MCP/browser/web_search; MCP/browser run in the rootless sandbox through the pinned proxy and web_search uses the allowlisted search proxy. Raw sockets stay proxy-only in bounty; interactive PTY shells and background tasks are unsupported in the per-run sandbox.",
+      "redteamNote": "Red Team has its own capability profile; redteam prompts use the pentest text plus the ATT&CK/OPSEC/cleanup addendum. Raw sockets require the explicit raw_sockets opt-in and task scope/RoE/window.",
+      "pentestNote": "Pentest/redteam agent tools also run in the per-run rootless sandbox. Raw sockets (non-proxy) are off by default and require the explicit raw_sockets capability opt-in plus a valid task scope/RoE/window; the allowlist is derived from scope minus exclusions. Interactive PTY shells and background tasks are unsupported in the sandbox."
     },
     "prereq": {
       "killSwitch": "The kill switch and egress guard control effective network capability availability.",
@@ -4556,10 +4557,11 @@
     "origin": {
       "override": "Override",
       "default": "Default",
-      "hardBlocked": "Hard-block",
+      "hardBlocked": "Unsupported",
       "killSwitch": "Kill switch",
       "prerequisite": "Prerequisite",
-      "setting": "Setting"
+      "setting": "Setting",
+      "optIn": "Opt-in (off by default)"
     },
     "features": {
       "deep_dive": "Deep-dive (extended budget)",
@@ -4571,7 +4573,8 @@
       "web_search": "Agent web search",
       "mcp_tools": "MCP tools",
       "interactive_shell": "Interactive shell",
-      "background_tasks": "Background tasks"
+      "background_tasks": "Background tasks",
+      "raw_sockets": "Raw sockets (RoE opt-in)"
     },
     "featureHints": {
       "deep_dive": "Allows deep_dive intents with extra turns/time and persistent scratchpad.",
@@ -4579,11 +4582,12 @@
       "toolchain": "Enables structured wrappers (httpx/katana/nuclei/etc.) behind the guard.",
       "active_tools": "Allows active toolchain scanning (always under scope/guard/rate).",
       "finding_verification": "Requires independent verification before confirming findings.",
-      "non_proxy_tools": "Allows tools outside the pinned proxy (hard-blocked in bounty).",
-      "web_search": "Enables web search for agents.",
-      "mcp_tools": "Exposes MCP server tools.",
-      "interactive_shell": "Allows interactive shell sessions.",
-      "background_tasks": "Allows background processes/tasks."
+      "non_proxy_tools": "Browser/Playwright tools run in the rootless sandbox and reach targets only through the pinned proxy (enabled by default when campaign/scope/RoE exist).",
+      "web_search": "Enables web_search through the controlled search-backend allowlist proxy.",
+      "mcp_tools": "Exposes MCP tools; stdio MCP runs in the rootless sandbox and HTTP/SSE MCP uses the pinned task proxy.",
+      "interactive_shell": "Interactive PTY shell sessions (currently unsupported in the per-run rootless sandbox).",
+      "background_tasks": "Background shell tasks (currently unsupported in the per-run rootless sandbox).",
+      "raw_sockets": "Allows direct (non-proxy) sockets only to task-scope/RoE destinations after explicit opt-in (pentest/redteam; off by default, never in bounty)."
     },
     "limits": {
       "deep_dive_default_turns": "Deep-dive default turns",

@@ -15,11 +15,12 @@ recon tools. It:
 
 Exit codes: 0 ok, 2 usage/env, 3 denied, 4 tool failure/timeout.
 
-P10 note: the dalfox/arjun subcommands are client-side forward-compatible
-wrappers. The server allowlist/argv (toolchain_api.go/toolchain_exec.go) still
-only knows the original 9 tools, so in production the server denies them
-fail-closed (no local execution/bypass); they are available via direct PATH in
-pentest/redteam until a server-side extension lands.
+P11 note: dalfox/arjun are active opt-in wrappers supported server-side
+(toolchain_api.go/toolchain_exec.go). The server authorizes them through the
+same campaign/scope/policy and active_tools gate as ffuf/nuclei/sqlmap, builds
+a fixed argv server-side (no shell), and injects the pinned egress proxy
+(dalfox via --proxy, arjun via HTTP(S)_PROXY env). Their output is parsed into
+leads/params only and ingested via /api/toolchain/ingest (never findings).
 """
 from __future__ import annotations
 
@@ -556,10 +557,10 @@ def main() -> None:
     p.add_argument("--target", required=True)
     p.add_argument("--param", default="")
 
-    p = sub.add_parser("dalfox", help="XSS scan (active, opt-in only; leads only; requires server-side allowlist)")
+    p = sub.add_parser("dalfox", help="XSS scan (active, opt-in only; leads only; pinned proxy)")
     p.add_argument("--target", required=True)
 
-    p = sub.add_parser("arjun", help="HTTP parameter discovery (active, opt-in only; requires server-side allowlist)")
+    p = sub.add_parser("arjun", help="HTTP parameter discovery (active, opt-in only; pinned proxy)")
     p.add_argument("--target", required=True)
 
     try:

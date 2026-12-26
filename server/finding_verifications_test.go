@@ -1051,8 +1051,8 @@ func TestFindingVerificationAPIWorkflowSubmissionGateAndReporterTrigger(t *testi
 		t.Fatalf("invalid manual duplicate status=%d body=%s", w.Code, w.Body.String())
 	}
 	// Reporter provider writes the final report with the normal reporter tool
-	// after proving the triggered bounty runtime pins egress/proxy and hides
-	// web_search even when the agent/config enable it.
+	// after proving the triggered bounty runtime pins egress/proxy and exposes
+	// web_search through the P11 controlled proxy when campaign/scope allow it.
 	var reporterHits atomic.Int32
 	probeTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reporterHits.Add(1)
@@ -1118,12 +1118,20 @@ func TestFindingVerificationAPIWorkflowSubmissionGateAndReporterTrigger(t *testi
 	if reporterHits.Load() != 1 {
 		t.Fatalf("triggered reporter Bash did not use pinned proxy/guard: hits=%d", reporterHits.Load())
 	}
+	sawReporterWebSearch := false
 	for _, names := range reporterProv.allToolNames() {
 		for _, name := range names {
-			if strings.Contains(strings.ToLower(name), "web_search") || strings.HasPrefix(strings.ToLower(name), "mcp__") {
-				t.Fatalf("triggered bounty reporter exposed non-proxy tool %q in %v", name, names)
+			if name == "web_search" {
+				sawReporterWebSearch = true
+				continue
+			}
+			if strings.HasPrefix(strings.ToLower(name), "mcp__") {
+				t.Fatalf("triggered bounty reporter exposed MCP tool without visibility %q in %v", name, names)
 			}
 		}
+	}
+	if !sawReporterWebSearch {
+		t.Fatal("P11 triggered bounty reporter did not get web_search despite campaign/scope and agent web_search=true")
 	}
 	var reporterReservations int
 	if err := pg.QueryRow(`SELECT count(*) FROM llm_budget_reservations WHERE task_id=$1 AND agent='reporter'`, f.taskID).Scan(&reporterReservations); err != nil || reporterReservations == 0 {

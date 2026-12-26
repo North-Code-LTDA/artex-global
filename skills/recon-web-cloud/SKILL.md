@@ -28,3 +28,8 @@ Somente ativos autorizados. Respeite escopo mínimo, exclusões, rate limits e j
 ### Output
 - Structured assets with host, type, tech, source and confidence; mapped endpoints and parameters; prioritized hypotheses for the planner.
 - Never report a finding without reproducible evidence; recon facts go to `insert_assets`/`record_fact`.
+
+
+## P11 — browser/MCP/web_search no recon (pt-BR / EN)
+- **pt-BR:** para SPAs/JS e fluxos autenticados dentro do escopo, prefira as ferramentas MCP/browser/Playwright (sandbox rootless + proxy fixado) e `web_search` (proxy controlado) quando campanha/escopo/RoE/perfil permitirem; colete requests/snapshots como evidência. Use WebFetch/Bash sandbox para conteúdo estático/API; nunca contorne proxy/guard/escopo.
+- **EN:** for in-scope SPAs/JS and authenticated flows, prefer MCP/browser/Playwright tools (rootless sandbox + pinned proxy) and `web_search` (controlled proxy) when campaign/scope/RoE/profile allow; collect requests/snapshots as evidence. Use sandboxed WebFetch/Bash for static/API content; never bypass proxy/guard/scope.

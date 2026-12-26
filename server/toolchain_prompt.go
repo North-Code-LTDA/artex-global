@@ -91,6 +91,7 @@ func (s *Server) gcToolchainTokenFiles() {
 	if s == nil {
 		return
 	}
+	s.gcToolTokenLedger()
 	now := time.Now()
 	expiredPaths := []string{}
 	active := map[string]bool{}
@@ -129,8 +130,20 @@ func (s *Server) gcToolchainTokenFiles() {
 // task engagement mode. It describes only the structured wrappers, never raw non-proxied
 // tools; browser/Playwright remain disabled in bounty (P1.2 gate).
 func (s *Server) toolchainPromptBlock(mode string) string {
+	lang := agent.PromptLanguage()
+	capacityPT := `【Capacidades P11 — sandbox rootless, navegador/MCP e web_search】
+- Todo processo/script/interpretador/Bash roda confinado no sandbox rootless por run (sem egresso direto; apenas proxy fixado/API internos). Não tente burlar guard/proxy/sandbox; credenciais nunca vão para env/argv/transcript.
+- Browser/Playwright/MCP e web_search ficam disponíveis por padrão quando campanha/escopo/RoE existem e o perfil de capacidade permite (sem hard-block em bounty). MCP stdio roda dentro do sandbox com proxy fixado; MCP HTTP/SSE usa o proxy da tarefa; web_search usa o proxy controlado com allowlist do backend de busca.
+- Use ferramentas MCP/browser e web_search para mapear superfícies e coletar evidências reais dentro do escopo; requisições fora do escopo/janela/rate continuam bloqueadas pelo guard/proxy. Shell interativo PTY e tarefas em background seguem indisponíveis no sandbox por run.`
+	capacityEN := `【P11 capabilities — rootless sandbox, browser/MCP and web_search】
+- Every process/script/interpreter/Bash runs confined in the per-run rootless sandbox (no direct egress; pinned proxy/internal APIs only). Never bypass guard/proxy/sandbox; credentials never go into env/argv/transcript.
+- Browser/Playwright/MCP and web_search are available by default when campaign/scope/RoE exist and the capability profile allows them (no bounty hard block). Stdio MCP runs inside the sandbox through the pinned proxy; HTTP/SSE MCP uses the task proxy; web_search uses the controlled search-backend allowlist proxy.
+- Use MCP/browser tools and web_search to map surface and collect real evidence inside scope; out-of-scope/window/rate requests remain blocked by the guard/proxy. Interactive PTY shells and background tasks remain unavailable in the per-run sandbox.`
 	if !s.toolchainEnabledForMode(mode) {
-		return ""
+		if lang == "pt-BR" {
+			return capacityPT
+		}
+		return capacityEN
 	}
 	passive := s.passiveDatasources()
 	passiveText := "(no passive third-party datasource configured — subfinder/gau/waybackurls will be denied)"
@@ -141,22 +154,24 @@ func (s *Server) toolchainPromptBlock(mode string) string {
 	if s.activeToolsEnabledForMode(mode) {
 		activeText = "enabled, still bound by scope/guard/proxy/rate/time window"
 	}
-	if agent.PromptLanguage() == "pt-BR" {
-		return fmt.Sprintf(`【Wrappers de toolchain de bounty (bounty_toolchain_enabled habilitado no servidor)】
+	if lang == "pt-BR" {
+		return fmt.Sprintf(`【Wrappers de toolchain (toolchain habilitado no servidor)】
 Use apenas via Bash os wrappers estruturados `+"`artex-bounty-tool <tool> ...`"+`; não chame ferramentas cruas nem tente contornar proxy/guard.
 - Sondagem HTTP ativa (proxy fixo + guard/rate/budget): artex-bounty-tool httpx --target URL; artex-bounty-tool katana --target URL --depth 2
 - Resolução DNS ativa (somente escopo autorizado + rate limit): artex-bounty-tool dnsx --target HOST
 - Fontes passivas de terceiros (somente allowlist configurada: %s): artex-bounty-tool subfinder --target DOMAIN; gau --target DOMAIN; waybackurls --target DOMAIN
-- Varredura ativa (%s): ffuf --target URL --wordlist NAME; nuclei --target URL; sqlmap --target URL
-Os wrappers retornam somente JSON estruturado e gravam ativos/fatos no grafo da tarefa via API interna (itens fora do escopo são rejeitados e contados). Hits de nuclei/ffuf/sqlmap são apenas pistas: candidatos continuam exigindo report_finding com evidência reproduzível e verificação independente; nunca são confirmados automaticamente. Navegador/Playwright/MCP permanecem desabilitados no modo bounty.`, passiveText, activeText)
+- Varredura ativa (%s): ffuf --target URL --wordlist NAME; nuclei --target URL; sqlmap --target URL; dalfox --target URL; arjun --target URL
+Os wrappers retornam somente JSON estruturado e gravam ativos/fatos no grafo da tarefa via API interna (itens fora do escopo são rejeitados e contados). Hits de nuclei/ffuf/sqlmap/dalfox/arjun são apenas pistas: candidatos continuam exigindo report_finding com evidência reproduzível e verificação independente; nunca são confirmados automaticamente.
+%s`, passiveText, activeText, capacityPT)
 	}
-	return fmt.Sprintf(`【Bounty toolchain wrappers (server bounty_toolchain_enabled is on)】
+	return fmt.Sprintf(`【Toolchain wrappers (server toolchain is on)】
 Use only the structured wrappers via Bash: `+"`artex-bounty-tool <tool> ...`"+`; never invoke raw tools or attempt to bypass proxy/guard.
 - Active HTTP probing (pinned proxy + guard/rate/budget): artex-bounty-tool httpx --target URL; artex-bounty-tool katana --target URL --depth 2
 - Active DNS resolution (authorized scope + rate limit only): artex-bounty-tool dnsx --target HOST
 - Passive third-party sources (configured allowlist only: %s): artex-bounty-tool subfinder --target DOMAIN; gau --target DOMAIN; waybackurls --target DOMAIN
-- Active scanning (%s): ffuf --target URL --wordlist NAME; nuclei --target URL; sqlmap --target URL
-Wrappers return structured JSON only and automatically write in-scope assets/facts to the task graph through the internal API (out-of-scope items are rejected and counted). nuclei/ffuf/sqlmap hits are leads only: candidates still require report_finding with reproducible evidence and independent verification; they are never auto-confirmed. Browser/Playwright/MCP stay disabled in bounty mode.`, passiveText, activeText)
+- Active scanning (%s): ffuf --target URL --wordlist NAME; nuclei --target URL; sqlmap --target URL; dalfox --target URL; arjun --target URL
+Wrappers return structured JSON only and automatically write in-scope assets/facts to the task graph through the internal API (out-of-scope items are rejected and counted). nuclei/ffuf/sqlmap/dalfox/arjun hits are leads only: candidates still require report_finding with reproducible evidence and independent verification; they are never auto-confirmed.
+%s`, passiveText, activeText, capacityEN)
 }
 
 // toolAPIBaseURL is the loopback ARTEX API used by wrapper commands in

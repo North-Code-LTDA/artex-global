@@ -14,12 +14,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
-// SandboxExecRequest is the host-side contract for one isolated bounty command.
+// SandboxExecRequest is the host-side contract for one isolated sandboxed command.
 // It carries no credentials: the server broker issues/revokes them per run.
 type SandboxExecRequest struct {
 	Tool       string
@@ -54,9 +53,11 @@ var SandboxExec func(ctx context.Context, req SandboxExecRequest) (SandboxExecRe
 var SandboxFetch func(ctx context.Context, req SandboxFetchRequest) (string, error)
 
 // RequiresSandbox reports whether a task engagement mode must execute agent
-// tools inside the isolated sidecar. Bounty tasks are hard-gated by P4.1/P1.3.
-func RequiresSandbox(mode string) bool {
-	return ResolvePromptMode(mode) == db.EngagementModeBounty
+// tools inside the isolated sidecar. P11 routes every engagement mode
+// (bounty/pentest/redteam) through the per-run rootless sandbox so no
+// agent-launched process runs unconfined in the platform container.
+func RequiresSandbox(string) bool {
+	return true
 }
 
 func sandboxSafeEnv(env []string) []string {
@@ -92,9 +93,9 @@ func newSandboxBashTool(base actool.CoreTool) actool.CoreTool {
 func (t *sandboxBashTool) Name() string { return "Bash" }
 
 func (t *sandboxBashTool) Description() string {
-	desc := "Executes a shell command inside the isolated bounty sandbox. There is no direct network route: HTTP(S) must go through the platform's pinned egress proxy (HTTP(S)_PROXY is injected automatically). Background tasks are disabled; use timeout_ms (bounded by the server sandbox timeout ceiling)."
+	desc := "Executes a shell command inside the per-run rootless sandbox. By default there is no direct network route: HTTP(S) must go through the platform's pinned egress proxy (HTTP(S)_PROXY is injected automatically); direct raw sockets exist only when the operator explicitly enabled the raw_sockets capability for an authorized scope/RoE. Background tasks are disabled; use timeout_ms (bounded by the server sandbox timeout ceiling)."
 	if t.base != nil && strings.TrimSpace(t.base.Description()) != "" {
-		desc = t.base.Description() + "\n\n[P4.1 sandbox] Runs in the isolated bounty sidecar (no direct network; pinned proxy only; run_in_background disabled)."
+		desc = t.base.Description() + "\n\n[P11 sandbox] Runs in the per-run rootless sandbox (namespaces/rootfs/seccomp; no direct network except explicit raw_sockets scope opt-in; pinned proxy for HTTP(S); run_in_background disabled)."
 	}
 	return desc
 }
@@ -135,7 +136,7 @@ func (t *sandboxBashTool) CheckPermissions(ctx context.Context, in json.RawMessa
 
 func (t *sandboxBashTool) Call(ctx context.Context, input json.RawMessage, tc *actool.ToolContext) (actool.Result, error) {
 	if !RequiresSandbox(RunInfoFrom(ctx).EngagementMode) {
-		return actool.Errorf("Error: sandboxed Bash is only available for bounty tasks"), nil
+		return actool.Errorf("Error: sandboxed Bash is unavailable for this run (fail-closed)"), nil
 	}
 	var in struct {
 		Command         string `json:"command"`
@@ -149,7 +150,7 @@ func (t *sandboxBashTool) Call(ctx context.Context, input json.RawMessage, tc *a
 		return actool.Errorf("Error: command is required"), nil
 	}
 	if in.RunInBackground {
-		return actool.Errorf("Error: run_in_background is disabled in the isolated bounty sandbox; pass timeout_ms (bounded by server profile) and run synchronously"), nil
+		return actool.Errorf("Error: run_in_background is disabled in the per-run sandbox; pass timeout_ms (bounded by server profile) and run synchronously"), nil
 	}
 	if SandboxExec == nil {
 		return actool.Errorf("Error: bounty sandbox is unavailable (fail-closed); no command was executed"), nil
@@ -271,7 +272,7 @@ func (t *sandboxWebFetchTool) CheckPermissions(ctx context.Context, _ json.RawMe
 
 func (t *sandboxWebFetchTool) Call(ctx context.Context, input json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 	if !RequiresSandbox(RunInfoFrom(ctx).EngagementMode) {
-		return actool.Errorf("Error: sandboxed WebFetch is only available for bounty tasks"), nil
+		return actool.Errorf("Error: sandboxed WebFetch is unavailable for this run (fail-closed)"), nil
 	}
 	var in struct {
 		URL     string `json:"url"`

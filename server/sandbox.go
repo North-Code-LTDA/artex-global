@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/egress"
 	"github.com/Autumn-27/artex/sandbox"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -159,7 +160,7 @@ func writeSandboxGrant(path string, g sandbox.Grant) error {
 func (s *Server) sandboxExecHook(ctx context.Context, req agent.SandboxExecRequest) (agent.SandboxExecResult, error) {
 	ri := agent.RunInfoFrom(ctx)
 	if ri.TaskID <= 0 || !agent.RequiresSandbox(ri.EngagementMode) {
-		return agent.SandboxExecResult{}, errors.New("sandbox execution requires a bounty task")
+		return agent.SandboxExecResult{}, errors.New("sandbox execution requires a task")
 	}
 	if s == nil || s.sandboxClient == nil || s.sandboxDir == "" || s.sandboxGrantsDir == "" {
 		return agent.SandboxExecResult{}, errors.New("sandbox sidecar is not configured (fail-closed)")
@@ -204,13 +205,36 @@ func (s *Server) sandboxExecHook(ctx context.Context, req agent.SandboxExecReque
 	}
 
 	var toolToken string
-	if s.bountyToolchainEnabledBool() {
+	if s.toolchainEnabledForMode(ri.EngagementMode) {
 		tok, err := s.toolTokenForTTL(ri.TaskID, ri.IntentID, ttl)
 		if err != nil || tok == "" {
 			return agent.SandboxExecResult{}, errors.New("failed to issue wrapper credential")
 		}
 		toolToken = tok
 		defer s.revokeToolToken(toolToken, time.Now().Add(ttl))
+	}
+	// P11: raw (non-proxy) sockets are only allowed when the operator explicitly
+	// enabled the raw_sockets capability for this mode AND the task has a valid
+	// scope/RoE policy/window. The allowlist is derived server-side from the
+	// effective scope minus exclusions and enforced by per-run iptables rules.
+	var directCIDRs []string
+	if s.capabilityFeatureEnabled(CapFeatureRawSockets, ri.EngagementMode) {
+		data, derr := s.m.pg.LoadTaskEgressPolicy(ri.TaskID)
+		if derr != nil {
+			return agent.SandboxExecResult{}, errors.New("raw_sockets policy load failed (fail-closed)")
+		}
+		if data == nil {
+			return agent.SandboxExecResult{}, errors.New("raw_sockets requires an engagement policy/scope (fail-closed)")
+		}
+		pol := egress.BuildPolicy(data, s.egressResolver)
+		if werr := egress.CheckWindow(pol.Window, time.Now().UTC()); werr != nil {
+			return agent.SandboxExecResult{}, werr
+		}
+		cidrs, cerr := egress.DirectScopeCIDRs(ctx, data, s.egressResolver, 512)
+		if cerr != nil {
+			return agent.SandboxExecResult{}, cerr
+		}
+		directCIDRs = cidrs
 	}
 
 	grant := sandbox.Grant{
@@ -232,12 +256,13 @@ func (s *Server) sandboxExecHook(ctx context.Context, req agent.SandboxExecReque
 	cctx, cancel := context.WithTimeout(ctx, timeout+30*time.Second)
 	defer cancel()
 	res, err := s.sandboxClient.Exec(cctx, sandbox.ExecRequest{
-		RunID:      runID,
-		Command:    req.Command,
-		WorkingDir: req.WorkingDir,
-		TimeoutMS:  int(timeout / time.Millisecond),
-		Env:        sanitizeSandboxEnv(req.Env),
-		Stdin:      req.Stdin,
+		RunID:       runID,
+		Command:     req.Command,
+		WorkingDir:  req.WorkingDir,
+		TimeoutMS:   int(timeout / time.Millisecond),
+		Env:         sanitizeSandboxEnv(req.Env),
+		Stdin:       req.Stdin,
+		DirectCIDRs: directCIDRs,
 	})
 	if err != nil {
 		return agent.SandboxExecResult{}, err

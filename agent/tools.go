@@ -200,11 +200,11 @@ func (t *ToolSet) isBountyMode() bool {
 // bounty mode (goal_met would terminate the campaign by goal satisfaction).
 var bountyDisallowedTools = map[string]bool{"goal_met": true}
 
-// BountyAllowNonProxyTools gates non-proxied network surfaces (MCP/browser/
-// web_search) in bounty mode. Default false (P1.2 gate): they are removed from
-// the model tool list unless explicitly enabled. Server wires this to setting
-// bounty_nonproxy_tools_enabled. Direct-socket scripts via Bash remain a
-// documented residual covered by the deterministic pre-tool guard.
+// BountyAllowNonProxyTools is retained for API/test compatibility only. P11
+// removed the bounty hard block: MCP/browser/web_search are routed through the
+// rootless sandbox/pinned egress proxy and web_search through the controlled
+// search-backend allowlist proxy, gated by capability profiles and campaign/
+// scope/RoE prerequisites.
 var BountyAllowNonProxyTools func() bool
 
 // Capability feature identifiers read from the server capability profiles.
@@ -212,13 +212,15 @@ const (
 	CapFeatureNonProxyTools    = "non_proxy_tools"
 	CapFeatureWebSearch        = "web_search"
 	CapFeatureMCPTools         = "mcp_tools"
+	CapFeatureRawSockets       = "raw_sockets"
 	CapFeatureInteractiveShell = "interactive_shell"
 	CapFeatureBackgroundTasks  = "background_tasks"
 )
 
 // CapabilityFeature, when wired by the server, returns whether a capability
 // feature is enabled for an engagement mode (pentest|bounty|redteam). nil keeps
-// the legacy behavior (enabled for non-bounty; bounty hard blocks still apply).
+// the default-enabled behavior for capability features (P11: sandbox/proxy
+// routes enforce scope/RoE at call time).
 var CapabilityFeature func(feature, mode string) bool
 
 func capabilityMode(mode string) string {
@@ -267,18 +269,16 @@ func isNonProxyNetworkTool(name string) bool {
 		strings.Contains(l, "browser")
 }
 
-// toolAvailableForMode applies capability-profile overrides in every mode, and
-// keeps the bounty hard block on non-proxied network surfaces (no verified
-// pinned-proxy routing).
+// toolAvailableForMode applies capability-profile overrides in every mode.
+// P11: MCP/browser/web_search are routed through the per-run sandbox/proxy
+// guard (and web_search through the controlled search proxy), so bounty uses
+// the same capability-feature resolution as pentest/redteam; prerequisites
+// (campaign/scope/RoE/kill switch) are enforced by CapabilityFeatureEnabled and
+// at call time by the egress guard/proxy.
 func toolAvailableForMode(mode, name string) bool {
 	cm := capabilityMode(mode)
-	if cm == db.EngagementModeBounty {
-		if bountyDisallowedTools[name] {
-			return false
-		}
-		if isNonProxyNetworkTool(name) {
-			return false
-		}
+	if cm == db.EngagementModeBounty && bountyDisallowedTools[name] {
+		return false
 	}
 	if feature := capabilityFeatureForTool(name); feature != "" {
 		return CapabilityFeatureEnabled(feature, cm)
@@ -287,9 +287,9 @@ func toolAvailableForMode(mode, name string) bool {
 }
 
 // webSearchDisabled reports whether the web_search tool must be hidden/disabled
-// for a run: bounty hard block OR capability override / kill switch.
+// for a run: capability override / prerequisite / kill switch.
 func webSearchDisabled(mode string) bool {
-	return bountyNonProxyToolsDisabled(mode) || !CapabilityFeatureEnabled(CapFeatureWebSearch, mode)
+	return !CapabilityFeatureEnabled(CapFeatureWebSearch, mode)
 }
 
 // backgroundTasksDisabled reports whether SDK background tasks must be disabled
@@ -299,20 +299,17 @@ func backgroundTasksDisabled(mode string) bool {
 }
 
 func bountyAllowsNonProxyTools() bool {
-	// P4.1/P1.3 hard gate: non-proxied network surfaces (MCP/browser/Playwright/
-	// web_search) stay disabled in bounty even if the legacy diagnostic setting
-	// is toggled, until pinned-proxy routing for them is implemented and tested.
-	return false
+	// P11: the legacy hard gate is replaced by verified sandbox/proxy routing
+	// plus capability-profile/prerequisite enforcement. Kept for callers/tests.
+	return true
 }
 
-// bountyNonProxyToolsDisabled reports whether a run in mode must hide/disable
-// non-proxied network tools (bounty without the diagnostic opt-in).
-func bountyNonProxyToolsDisabled(mode string) bool {
-	return ResolvePromptMode(mode) == db.EngagementModeBounty && !bountyAllowsNonProxyTools()
-}
+// bountyNonProxyToolsDisabled is retained for compatibility; the hard block
+// was removed in P11 and tool availability is now capability-driven.
+func bountyNonProxyToolsDisabled(string) bool { return false }
 
-// filterModeDisallowedTools removes tools forbidden for the mode or disabled by
-// capability-profile feature overrides (pentest/redteam) and bounty hard blocks.
+// filterModeDisallowedTools removes tools forbidden for the mode (goal_met in
+// bounty) or disabled by capability-profile feature overrides/prerequisites.
 func filterModeDisallowedTools(mode string, tools []actool.CoreTool) []actool.CoreTool {
 	out := make([]actool.CoreTool, 0, len(tools))
 	for _, tool := range tools {

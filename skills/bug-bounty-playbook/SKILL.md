@@ -40,3 +40,8 @@ Campanha contínua: objetivos são marcos; a tarefa só termina por orçamento, 
 ### Quality
 - Avoid duplicates/noise; confirm in a comparable environment; attach requests and real impact.
 - Serial chains: plan with TodoWrite and dispatch only the step whose prerequisites are met.
+
+
+## P11 — capacidades e isolamento (pt-BR / EN)
+- **pt-BR:** Bash/scripts/interpretadores, MCP stdio e browser/Playwright rodam no sandbox rootless por run; todo egresso de alvo passa pelo proxy fixado/guard/RoE e web_search pelo proxy controlado com allowlist do backend. Com campanha/escopo/RoE válidos e perfil de capacidade ativo, use browser/MCP/web_search para mapear e validar superfícies; não há hard-block artificial em bounty. Credenciais nunca vão para env/argv/transcript; sockets crus não são permitidos no sandbox (use wrappers/proxy). Shell PTY interativo e background tasks continuam indisponíveis no sandbox por run.
+- **EN:** Bash/scripts/interpreters, stdio MCP and browser/Playwright run in the per-run rootless sandbox; all target egress goes through the pinned proxy/guard/RoE and web_search through the allowlisted controlled search proxy. With a valid campaign/scope/RoE and capability profile enabled, use browser/MCP/web_search to map and validate surface; there is no artificial bounty hard block. Credentials never enter env/argv/transcript; raw sockets are not permitted in the sandbox (use wrappers/proxy). Interactive PTY shells and background tasks remain unavailable in the per-run sandbox.

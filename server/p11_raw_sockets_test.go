@@ -1,0 +1,98 @@
+package server
+
+import (
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/sandbox"
+)
+
+func TestP11RawSocketsExplicitOptInAndScopeAllowlist(t *testing.T) {
+	f := newP4Fixture(t)
+	restore := p8SaveCapabilitySetting(t, f)
+	t.Cleanup(restore)
+	_, _ = f.pg.Exec(`DELETE FROM settings WHERE key=$1`, settingCapabilityProfiles)
+	f.s.applyCapabilityHooks()
+	jwt, _ := signJWT(f.s.jwtKey)
+
+	// Default: raw sockets are explicit opt-in (off) for pentest/redteam and
+	// never available in bounty proxy-only mode.
+	for _, mode := range []string{db.EngagementModePentest, db.EngagementModeRedteam, db.EngagementModeBounty} {
+		if f.s.capabilityFeatureEnabled(CapFeatureRawSockets, mode) {
+			t.Fatalf("raw_sockets must default off in %s", mode)
+		}
+	}
+	if _, origin := f.s.capabilityFeatureValue(CapFeatureRawSockets, db.EngagementModePentest); origin != "explicit_roes_opt_in" {
+		t.Fatalf("raw default origin=%q", origin)
+	}
+	// Bounty raw opt-in is rejected; pentest/redteam explicit opt-in succeeds.
+	if rec, _ := p8Do(t, f, http.MethodPut, "/api/capabilities", map[string]any{
+		"profiles": map[string]any{"bounty": map[string]any{"features": map[string]any{"raw_sockets": true}}},
+	}, jwt); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "raw sockets") {
+		t.Fatalf("bounty raw_sockets opt-in should 400: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec, _ := p8Do(t, f, http.MethodPut, "/api/capabilities", map[string]any{
+		"profiles": map[string]any{"pentest": map[string]any{"features": map[string]any{"raw_sockets": true}}},
+	}, jwt); rec.Code != http.StatusOK {
+		t.Fatalf("pentest raw_sockets opt-in failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if !f.s.capabilityFeatureEnabled(CapFeatureRawSockets, db.EngagementModePentest) || f.s.capabilityFeatureEnabled(CapFeatureRawSockets, db.EngagementModeRedteam) {
+		t.Fatal("raw_sockets opt-in leaked to another mode")
+	}
+	// Sandbox-supported exclusions must remain resolvable/subtractable; map the
+	// fixture policy exclusion host so raw allowlist derivation succeeds.
+	f.s.egressResolver = fakeEgressResolver{
+		f.host:               {net.ParseIP("127.0.0.1")},
+		"excluded." + f.host: {net.ParseIP("192.0.2.9")},
+		"app." + f.host:      {net.ParseIP("127.0.0.1")},
+	}
+
+	// Create a pentest task with company scope, wire a fake runner and verify
+	// the hook passes the derived CIDRs in the ExecRequest.
+	task, err := f.m.CreateTaskWithOptions("p11 raw pentest", "authorized scope", db.TaskCreateOptions{
+		EngagementMode: db.EngagementModePentest, CompanyIDs: []int64{f.company},
+	})
+	if err != nil {
+		t.Fatalf("create pentest task: %v", err)
+	}
+	t.Cleanup(func() { _, _ = f.m.DeleteTask(task.ID, DeleteTaskOptions{}) })
+	ptID, _ := parseTaskID(task.ID)
+	dir := t.TempDir()
+	grants := filepath.Join(dir, "grants")
+	if err := os.MkdirAll(grants, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(dir, "runner.sock")
+	f.s.sandboxDir = dir
+	f.s.sandboxGrantsDir = grants
+	f.s.sandboxSocket = socket
+	f.s.sandboxClient = sandbox.NewClient(socket)
+	capt := startFakeSandboxRunner(t, socket, grants, f.s, f.host)
+	ctx := agent.WithRunInfo(f.ctx, agent.RunInfo{TaskID: ptID, IntentID: 0, EngagementMode: db.EngagementModePentest})
+	res, err := f.s.sandboxExecHook(ctx, agent.SandboxExecRequest{Command: "id", WorkingDir: "/app/data/tasks/1/i0", Timeout: 10 * time.Second})
+	if err != nil || res.Output != "runner-ok" {
+		t.Fatalf("raw enabled sandbox hook: res=%+v err=%v", res, err)
+	}
+	cap := <-capt
+	if len(cap.req.DirectCIDRs) == 0 {
+		t.Fatal("raw_sockets enabled did not pass DirectCIDRs to sandbox")
+	}
+	joinedCIDRs := strings.Join(cap.req.DirectCIDRs, ",")
+	if !strings.Contains(joinedCIDRs, "127.0.0.1/32") {
+		t.Fatalf("resolved scope host IP missing from raw CIDRs: %v", cap.req.DirectCIDRs)
+	}
+	if strings.Contains(joinedCIDRs, "192.0.2.9") {
+		t.Fatalf("excluded host IP leaked into raw CIDRs: %v", cap.req.DirectCIDRs)
+	}
+	// Raw token request body never carries credentials.
+	if strings.Contains(cap.rawBody, cap.grant.ProxyToken) || strings.Contains(cap.rawBody, cap.grant.ToolToken) && cap.grant.ToolToken != "" {
+		t.Fatal("raw hook leaked credentials into sandbox RPC body")
+	}
+}

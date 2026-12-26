@@ -6,10 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
 )
 
 func TestRenderTemplateCommand(t *testing.T) {
@@ -117,10 +121,14 @@ print("port=" + str(a["port"]))
 	}
 }
 
-// TestRunHTTPTool functionally exercises the http executor against a local server:
-// method/url/header/body templates are rendered from params, the request is sent,
-// and the response status+body are returned. No recording proxy → s.m untouched.
+// TestRunHTTPTool functionally exercises the http executor against a local server
+// through the P11 pinned per-task egress proxy: method/url/header/body templates
+// are rendered from params, the request is sent, and status+body are returned.
 func TestRunHTTPTool(t *testing.T) {
+	f := newP4Fixture(t)
+	if _, _, _, errs := f.pg.Companies().AddScope(f.company, []string{"127.0.0.1/32"}, "http tool local upstream"); len(errs) > 0 {
+		t.Fatalf("AddScope loopback: %v", errs)
+	}
 	var gotMethod, gotAuth, gotBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotMethod = r.Method
@@ -131,14 +139,17 @@ func TestRunHTTPTool(t *testing.T) {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	}))
 	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	target := "http://" + f.host + ":" + u.Port() + "/submit?flag={flag}"
 
 	execRaw, _ := json.Marshal(map[string]any{
 		"method":  "POST",
-		"url":     srv.URL + "/submit?flag={flag}",
+		"url":     target,
 		"headers": map[string]string{"Authorization": "Bearer {token}"},
 		"body":    `{"flag":"{flag}"}`,
 	})
-	res, err := (&Server{}).runHTTPTool(context.Background(), execRaw,
+	ctx := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: f.taskID, EngagementMode: db.EngagementModeBounty})
+	res, err := f.s.runHTTPTool(ctx, execRaw,
 		map[string]any{"flag": "CTF{x}", "token": "sekret"}, nil)
 	if err != nil {
 		t.Fatalf("runHTTPTool: %v", err)
@@ -179,19 +190,24 @@ func TestDetectPython(t *testing.T) {
 // same valve every other tool uses — a session with no OutputDir falls back to a
 // head+tail cut, so a body far past the default cap comes back shortened.
 func TestHTTPToolTruncatesLargeBody(t *testing.T) {
+	f := newP4Fixture(t)
+	if _, _, _, errs := f.pg.Companies().AddScope(f.company, []string{"127.0.0.1/32"}, "http tool local upstream"); len(errs) > 0 {
+		t.Fatalf("AddScope loopback: %v", errs)
+	}
 	big := strings.Repeat("x", 40000) // past Capture's 30000 default
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(big))
 	}))
 	defer srv.Close()
-
-	execRaw, _ := json.Marshal(map[string]any{"method": "GET", "url": srv.URL})
-	res, err := (&Server{}).runHTTPTool(context.Background(), execRaw, map[string]any{}, nil)
+	u, _ := url.Parse(srv.URL)
+	execRaw, _ := json.Marshal(map[string]any{"method": "GET", "url": "http://" + f.host + ":" + u.Port() + "/"})
+	ctx := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: f.taskID, EngagementMode: db.EngagementModeBounty})
+	res, err := f.s.runHTTPTool(ctx, execRaw, map[string]any{}, nil)
 	if err != nil {
 		t.Fatalf("runHTTPTool: %v", err)
 	}
 	out := res.Flatten()
-	if len(out) >= 40000 {
-		t.Fatalf("oversized http body was not truncated: len=%d", len(out))
+	if res.IsError || len(out) >= 40000 {
+		t.Fatalf("oversized http body was not truncated/ok: isErr=%v len=%d", res.IsError, len(out))
 	}
 }

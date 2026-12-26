@@ -26,6 +26,7 @@ const FEATURE_KEYS = [
   "non_proxy_tools",
   "web_search",
   "mcp_tools",
+  "raw_sockets",
   "interactive_shell",
   "background_tasks",
 ] as const;
@@ -75,14 +76,11 @@ const GLOBAL_LIMIT_KEYS = [
   "api_token_max_ttl_sec",
 ] as const;
 
-// Backend hard-blocks these in bounty mode: enabling them requires pinned proxy routing.
-const BOUNTY_HARD_BLOCKED = new Set([
-  "non_proxy_tools",
-  "web_search",
-  "mcp_tools",
-  "interactive_shell",
-  "background_tasks",
-]);
+// P11: MCP/browser/web_search are routed through the sandbox/pinned proxy and
+// are no longer hard-blocked. Every mode runs agent tools in the per-run
+// rootless sandbox, which has no PTY shell/background task manager yet; raw
+// sockets require an explicit operator opt-in (raw_sockets, pentest/redteam).
+const SANDBOX_UNSUPPORTED = new Set(["interactive_shell", "background_tasks"]);
 
 function originLabel(origin: string | undefined, t: ReturnType<typeof useTranslations>) {
   switch (origin) {
@@ -90,8 +88,13 @@ function originLabel(origin: string | undefined, t: ReturnType<typeof useTransla
       return t("origin.override");
     case "default":
       return t("origin.default");
+    case "unsupported_in_sandbox":
+    case "unsupported_in_bounty_sandbox":
     case "hard_blocked_proxy_routing_unavailable":
+    case "bounty_proxy_only":
       return t("origin.hardBlocked");
+    case "explicit_roes_opt_in":
+      return t("origin.optIn");
     case "kill_switch":
       return t("origin.killSwitch");
     case "prerequisite_campaign_off":
@@ -145,7 +148,7 @@ export function CapabilityProfilesPanel() {
   };
 
   const toggleFeature = (key: string, checked: boolean) => {
-    if (mode === "bounty" && BOUNTY_HARD_BLOCKED.has(key) && checked) return;
+    if (SANDBOX_UNSUPPORTED.has(key) && checked) return;
     void savePatch({ features: { [key]: checked } });
   };
 
@@ -216,6 +219,7 @@ export function CapabilityProfilesPanel() {
         ) : null}
 
         {mode === "bounty" ? <p className="text-muted-foreground text-xs">{t("mode.bountyNote")}</p> : null}
+        {mode === "pentest" ? <p className="text-muted-foreground text-xs">{t("mode.pentestNote")}</p> : null}
         {mode === "redteam" ? <p className="text-muted-foreground text-xs">{t("mode.redteamNote")}</p> : null}
 
         {loading && !data ? (
@@ -225,7 +229,7 @@ export function CapabilityProfilesPanel() {
             <div className="flex flex-col gap-2">
               <Label className="text-xs font-medium">{t("featuresTitle")}</Label>
               {FEATURE_KEYS.map((key) => {
-                const hardBlocked = mode === "bounty" && BOUNTY_HARD_BLOCKED.has(key);
+                const hardBlocked = SANDBOX_UNSUPPORTED.has(key) || (mode === "bounty" && key === "raw_sockets");
                 const checked = !!profile.features?.[key];
                 return (
                   <div key={key} className="flex items-center justify-between gap-2">

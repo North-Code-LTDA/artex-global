@@ -253,17 +253,60 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 		}
 		_ = d.SetSetting("interactive_shell_default_v1", "true")
 	}
-	// Seed the built-in browser (Playwright) MCP once — DISABLED by default (用户
-	// 需要时自行启用), no proxy by default. The traffic-capture toggle injects/strips
-	// the recording proxy + CA at runtime (server.Manager.syncBrowserMCPProxy).
-	// Insert only if absent so we never clobber user edits (args/env/enabled/
-	// visibility) on restart.
+	// Seed the built-in browser (Playwright) MCP once. P11: enabled by default
+	// and routed through the per-run sandbox/pinned proxy; the traffic-capture
+	// toggle still injects/strips the recording proxy + CA at runtime when in use.
+	// Insert only if absent so we never clobber user edits on restart.
 	if _, err := d.Exec(`
 INSERT INTO mcp_servers(name, transport, command, args, env, enabled)
-VALUES ('browser', 'stdio', 'npx', $1, '{}', false)
+VALUES ('browser', 'stdio', '/usr/local/bin/playwright-mcp', $1, '{}', true)
 ON CONFLICT (name) DO NOTHING`,
-		`["@playwright/mcp","--headless"]`); err != nil {
+		`["--headless"]`); err != nil {
 		return fmt.Errorf("seed browser mcp: %w", err)
+	}
+	// P11 versioned default migration: enable browser MCP + agent visibility and
+	// per-agent web_search once for existing installs when campaign/scope/RoE
+	// exist. Guarded by a settings flag so later operator toggles survive.
+	if v, _, _ := d.GetSetting("p11_default_capabilities_v1"); v != "true" {
+		tx, terr := d.Begin()
+		if terr != nil {
+			return fmt.Errorf("p11 defaults tx: %w", terr)
+		}
+		rollback := func(err error) error { _ = tx.Rollback(); return err }
+		if _, err := tx.Exec(`UPDATE agents SET web_search=true WHERE builtin=true`); err != nil {
+			return rollback(fmt.Errorf("p11 defaults agents web_search: %w", err))
+		}
+		// Legacy browser MCP rows seeded as disabled/npx are upgraded to the
+		// pinned global binary (works offline in the sandbox) and enabled.
+		if _, err := tx.Exec(`UPDATE mcp_servers SET command='/usr/local/bin/playwright-mcp', args='["--headless"]'::jsonb, enabled=true
+WHERE name='browser' AND command='npx' AND args::text LIKE '%@playwright/mcp%'`); err != nil {
+			return rollback(fmt.Errorf("p11 defaults browser mcp: %w", err))
+		}
+		if _, err := tx.Exec(`UPDATE mcp_servers SET enabled=true WHERE name='browser'`); err != nil {
+			return rollback(fmt.Errorf("p11 defaults browser enable: %w", err))
+		}
+		var browserID int64
+		if err := tx.QueryRow(`SELECT id FROM mcp_servers WHERE name='browser'`).Scan(&browserID); err == nil && browserID > 0 {
+			if _, err := tx.Exec(`
+INSERT INTO agent_visibility(agent_id, resource_kind, resource_id, enabled)
+SELECT a.id, 'mcp', $1, true FROM agents a
+WHERE a.builtin=true AND a.key IN ('mainagent','planner','worker','auto','pentest')
+ON CONFLICT (agent_id, resource_kind, resource_id, mcp_tool_name) DO UPDATE SET enabled=true`, browserID); err != nil {
+				return rollback(fmt.Errorf("p11 defaults browser visibility: %w", err))
+			}
+		} else if err != nil && err.Error() != "sql: no rows in result set" {
+			return rollback(fmt.Errorf("p11 defaults browser lookup: %w", err))
+		}
+		if _, err := tx.Exec(`ALTER TABLE agents ALTER COLUMN web_search SET DEFAULT true`); err != nil {
+			return rollback(fmt.Errorf("p11 defaults agent column default: %w", err))
+		}
+		if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES('p11_default_capabilities_v1','true')
+ON CONFLICT (key) DO UPDATE SET value='true'`); err != nil {
+			return rollback(fmt.Errorf("p11 defaults flag: %w", err))
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("p11 defaults commit: %w", err)
+		}
 	}
 	// NOTE: the placeholder ScopeSentry data-source MCP (empty URL + empty X-API-Key,
 	// disabled) is seeded directly in schema.sql §F so a raw `psql < schema.sql` init

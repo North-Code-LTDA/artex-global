@@ -425,3 +425,8 @@ playwright-cli show --annotate
 * **Tracing** [references/tracing.md](references/tracing.md)
 * **Video recording** [references/video-recording.md](references/video-recording.md)
 * **Inspecting element attributes** [references/element-attributes.md](references/element-attributes.md)
+
+
+## P11 — execução confinada (pt-BR / EN)
+- **pt-BR:** em campanhas autorizadas, o browser/MCP roda no sandbox rootless por run e só alcança alvos pelo proxy fixado/guard/RoE; use `--proxy-server`/variáveis de proxy injetadas pelo sandbox e nunca desative o isolamento. `playwright-mcp` é o binário fixado da imagem; web_search usa o proxy controlado. Evidências (snapshot/screenshot/requests) ficam no workspace da tarefa; segredos nunca em logs/relatórios.
+- **EN:** in authorized campaigns, browser/MCP runs in the per-run rootless sandbox and only reaches targets through the pinned proxy/guard/RoE; use the sandbox-injected proxy settings and never disable isolation. `playwright-mcp` is the image-pinned binary; web_search uses the controlled proxy. Evidence (snapshot/screenshot/requests) stays in the task workspace; secrets never in logs/reports.

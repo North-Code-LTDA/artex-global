@@ -23,13 +23,10 @@ func toolNames(ts []actool.CoreTool) []string {
 	return out
 }
 
-func TestRequiresSandboxBountyOnly(t *testing.T) {
-	if !RequiresSandbox(db.EngagementModeBounty) {
-		t.Fatal("bounty must require sandbox")
-	}
-	for _, m := range []string{"", "pentest", "redteam", "unknown"} {
-		if RequiresSandbox(m) {
-			t.Fatalf("mode %q must not require sandbox", m)
+func TestRequiresSandboxAllModes(t *testing.T) {
+	for _, m := range []string{"", db.EngagementModeBounty, db.EngagementModePentest, db.EngagementModeRedteam, "unknown"} {
+		if !RequiresSandbox(m) {
+			t.Fatalf("P11 mode %q must require the rootless sandbox", m)
 		}
 	}
 }
@@ -63,19 +60,24 @@ func TestPrepareBaseToolsBountyReplacesBashWebFetchAndDropsShellTools(t *testing
 	if _, hasBG := props["run_in_background"]; hasBG {
 		t.Fatal("sandbox Bash schema must not advertise run_in_background")
 	}
-	// Non-bounty keeps the legacy SDK tools.
-	legacy := prepareBaseToolsForMode(db.EngagementModePentest, base)
-	foundBash := false
-	for _, tl := range legacy {
-		if tl.Name() == "Bash" {
-			if _, ok := tl.(*sandboxBashTool); ok {
-				t.Fatal("pentest mode must not replace SDK Bash")
-			}
-			foundBash = true
+	// P11: every mode uses the sandboxed tools; shell PTY tools are dropped.
+	pentestPrepared := prepareBaseToolsForMode(db.EngagementModePentest, base)
+	var pBash, pFetch actool.CoreTool
+	for _, tl := range pentestPrepared {
+		switch tl.Name() {
+		case "Bash":
+			pBash = tl
+		case "WebFetch":
+			pFetch = tl
+		case "shell_open", "shell_send", "shell_read", "shell_close", "shell_list":
+			t.Fatalf("pentest base exposed unconfined shell tool %s", tl.Name())
 		}
 	}
-	if !foundBash {
-		t.Fatal("legacy Bash missing")
+	if _, ok := pBash.(*sandboxBashTool); !ok {
+		t.Fatalf("pentest Bash is not sandboxed: %T", pBash)
+	}
+	if _, ok := pFetch.(*sandboxWebFetchTool); !ok {
+		t.Fatalf("pentest WebFetch is not sandboxed: %T", pFetch)
 	}
 }
 
@@ -125,14 +127,15 @@ func TestSandboxBashToolForwardsSafeEnvAndFailsClosed(t *testing.T) {
 	if res, _ := tool.Call(ctx, json.RawMessage(`{"command":"id"}`), tc); !res.IsError || !strings.Contains(strings.ToLower(res.Flatten()), "fail-closed") {
 		t.Fatalf("nil hook must fail closed: %+v", res.Flatten())
 	}
-	// Non-bounty context refuses (defense in depth).
+	// P11: pentest/redteam contexts are sandboxed through the same hook.
 	pentest := WithRunInfo(context.Background(), RunInfo{TaskID: 7, EngagementMode: db.EngagementModePentest})
-	SandboxExec = func(context.Context, SandboxExecRequest) (SandboxExecResult, error) {
-		t.Fatal("hook called for non-bounty context")
-		return SandboxExecResult{}, nil
+	var sawPentest bool
+	SandboxExec = func(_ context.Context, req SandboxExecRequest) (SandboxExecResult, error) {
+		sawPentest = true
+		return SandboxExecResult{Output: "pentest-sandbox-ok", ExitCode: 0}, nil
 	}
-	if res, _ := tool.Call(pentest, json.RawMessage(`{"command":"id"}`), tc); !res.IsError {
-		t.Fatal("sandbox Bash accepted non-bounty context")
+	if res, _ := tool.Call(pentest, json.RawMessage(`{"command":"id"}`), tc); res.IsError || !strings.Contains(res.Flatten(), "pentest-sandbox-ok") || !sawPentest {
+		t.Fatalf("pentest sandbox Bash failed: %+v saw=%v", res.Flatten(), sawPentest)
 	}
 	// Nonzero exit / timeout shape.
 	SandboxExec = func(context.Context, SandboxExecRequest) (SandboxExecResult, error) {

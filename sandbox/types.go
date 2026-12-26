@@ -57,6 +57,29 @@ type ExecRequest struct {
 	TimeoutMS  int      `json:"timeout_ms"`
 	Env        []string `json:"env,omitempty"`
 	Stdin      []byte   `json:"stdin,omitempty"`
+	// DirectCIDRs lists destination prefixes allowed for raw (non-proxy)
+	// sockets under an explicit raw_sockets RoE/capability override. Empty
+	// keeps the run strictly proxy-only. Validated and enforced by iptables
+	// owner-match per run UID.
+	DirectCIDRs []string `json:"direct_cidrs,omitempty"`
+}
+
+// SessionStartRequest starts a long-lived stdio session (e.g. an MCP server)
+// inside the same per-run rootless isolation used by Exec. Like ExecRequest it
+// carries no credential fields: proxy/tool tokens come only from the per-run
+// grant file and are injected by the runner-side forwarders.
+type SessionStartRequest struct {
+	RunID      string   `json:"run_id"`
+	Command    []string `json:"command"`
+	WorkingDir string   `json:"working_dir"`
+	TimeoutMS  int      `json:"timeout_ms"`
+	Env        []string `json:"env,omitempty"`
+}
+
+// SessionStartResponse returns the opaque id used to attach once to the
+// session over the runner Unix socket.
+type SessionStartResponse struct {
+	SessionID string `json:"session_id"`
 }
 
 // ExecResult is the bounded command outcome returned to ARTEX.

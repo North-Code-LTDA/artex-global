@@ -67,11 +67,17 @@ services:
         condition: service_started
     restart: unless-stopped
 
-  # P4.1/P1.3: isolated command execution sidecar. Attached ONLY to an internal
-  # Docker network (no internet route). Commands run under unique unprivileged
-  # UIDs restricted by iptables to their per-run loopback proxy/API forwarders;
-  # raw toolchain binaries are hidden (tmpfs) and only the trusted ARTEX server
-  # executes them. It never receives database/LLM secrets.
+  # P4.1/P1.3 + P11: isolated command execution sidecar with a per-run rootless
+  # sandbox (user/pid/mnt/ipc/uts namespaces, private rootfs/proc, seccomp
+  # allowlist, dropped caps). Every agent process runs under a unique outer UID
+  # restricted by iptables owner-match to its per-run loopback proxy/API
+  # forwarders (proxy-only) plus, when the operator explicitly enabled
+  # raw_sockets for an authorized pentest/redteam scope, exact scope-derived
+  # destination CIDRs (and Docker DNS). The default network route exists only so
+  # those explicit iptables-allowed destinations can be reached; the catch-all
+  # REJECT blocks everything else. Raw toolchain binaries are hidden (tmpfs) and
+  # only the trusted ARTEX server executes them. It never receives database/LLM
+  # secrets.
   sandbox:
     image: ghcr.io/north-code-ltda/artex-global:${ARTEX_TAG:?set ARTEX_TAG to an immutable sha-<12> image tag}
     entrypoint: ["/app/artex"]
@@ -86,6 +92,7 @@ services:
       - /opt/artex-tools/bin:size=1m,mode=0755,noexec,nosuid,nodev
       - /opt/sqlmap:size=1m,mode=0755,noexec,nosuid,nodev
     networks:
+      - default
       - sandbox_net
     cap_drop:
       - ALL
@@ -99,6 +106,14 @@ services:
       - SETUID
     security_opt:
       - no-new-privileges:true
+      # P11 Option A rootless per-run sandbox: the launcher child (non-root)
+      # creates user/pid/mnt/ipc/uts namespaces with its own in-process seccomp
+      # BPF allowlist; AppArmor profile is loaded on the host by deploy-prod.sh
+      # (sandbox/apparmor/artex-p11-sandbox) and systempaths unconfined lets the
+      # private /proc mount inside the userns work.
+      - seccomp=unconfined
+      - apparmor=artex-p11-sandbox
+      - systempaths=unconfined
     pids_limit: 512
     restart: unless-stopped
 

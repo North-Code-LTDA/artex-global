@@ -49,8 +49,9 @@ func TestP10BountyDirectToolchainCoversExpandedBinaries(t *testing.T) {
 	}
 }
 
-func TestP10NewWrappersFailClosedInServerAllowlist(t *testing.T) {
+func TestP11NewWrappersAllowedActiveInServerAllowlist(t *testing.T) {
 	f := newP4Fixture(t)
+	_ = f.pg.SetBool(settingBountyActiveToolsEnabled, true)
 	token, err := f.s.toolTokenFor(f.taskID, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -59,8 +60,14 @@ func TestP10NewWrappersFailClosedInServerAllowlist(t *testing.T) {
 		status, out := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{
 			"task_id": f.taskID, "tool": tool, "target": "https://" + f.host + "/",
 		}, token)
-		if status != 200 || out["allowed"] != false || !strings.Contains(fmt.Sprint(out["reason"]), "unsupported") {
-			t.Fatalf("server allowlist must deny %s fail-closed: status=%d out=%v", tool, status, out)
+		if status != 200 || out["allowed"] != true || out["action"] != "active" || out["proxy_required"] != true {
+			t.Fatalf("server allowlist must allow %s active via proxy: status=%d out=%v", tool, status, out)
+		}
+		status, out = f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{
+			"task_id": f.taskID, "tool": tool, "target": "https://evil.example/",
+		}, token)
+		if status != 200 || out["allowed"] != false {
+			t.Fatalf("server allowlist must deny out-of-scope %s: status=%d out=%v", tool, status, out)
 		}
 	}
 }

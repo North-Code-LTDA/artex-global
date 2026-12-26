@@ -3366,7 +3366,7 @@
     },
     "webSearch": {
       "title": "Búsqueda web",
-      "desc": "El <b>interruptor principal + la configuración de fuentes</b> de la búsqueda web. Solo cuando está activado se puede elegir el uso de <b>web_search</b> de forma individual en <b>la configuración de cada agente</b> (devuelve solo el título/enlace/resumen y no obtiene el cuerpo; de la recopilación del cuerpo se encarga WebFetch). La búsqueda web <b>no pasa por</b> el proxy de registro y es independiente de la Captura de tráfico.<br></br>Como fuente puede elegir entre <b>DuckDuckGo (ddgs)</b> (no necesita Key), <b>Brave (versión gratuita)</b> (requiere una API Key de Brave), <b>Tavily</b> (requiere una API Key de Tavily) y <b>DeepSeek</b> (reutiliza la configuración actual de LLM). Cuando el interruptor principal está desactivado, el interruptor de búsqueda web de cada agente no se puede usar.",
+      "desc": "<b>Interruptor maestro + configuración de fuente</b> de la búsqueda web. Solo cuando está activado se puede elegir el uso de <b>web_search</b> individualmente en <b>la configuración de cada agente</b> (devuelve solo título/enlace/resumen y no descarga el cuerpo; la captura del cuerpo la realiza WebFetch). En P11 la búsqueda web pasa por el <b>proxy de búsqueda controlado con lista blanca</b> (solo el host del backend; independiente de la Captura de tráfico), nunca directa. Fuentes: DuckDuckGo (ddgs), Brave (nivel gratuito, API Key), Tavily (API Key) y DeepSeek (reutiliza la configuración LLM actual). Activado por defecto; campaña/alcance/RoE y el perfil de capacidad controlan el uso.",
       "on": "Interruptor principal activado · Se puede activar de forma individual en la configuración de cada agente",
       "off": "Desactivado · No se puede activar la búsqueda web en ningún agente",
       "sourceLabel": "Fuente de búsqueda",
@@ -3476,7 +3476,7 @@
       "proxyActive": "Proxy de egreso con IP fijada: activo (P1.1)",
       "proxyInactive": "Proxy de egreso con IP fijada: no disponible (fail-closed para tareas protegidas)",
       "nonProxyLabel": "Permitir herramientas de red sin proxy en bounty (diagnóstico)",
-      "nonProxyNote": "Desactivado por defecto. Mantener apagado en campañas autorizadas: las herramientas MCP/navegador/búsqueda web omiten el proxy de egreso fijado. Activarlo es solo para diagnóstico."
+      "nonProxyNote": "Interruptor diagnóstico heredado (P1.2). En P11 MCP/navegador/búsqueda web pasan por el sandbox/proxy controlado, por lo que este ajuste ya no omite la guarda; use los perfiles de capacidad por modo."
     },
     "findingVerification": {
       "title": "Verificación independiente de hallazgos",
@@ -4526,7 +4526,7 @@
   },
   "capabilities": {
     "title": "Perfiles de capacidad por modo",
-    "desc": "Activa o desactiva capacidades (deep-dive, toolchain, verificación, herramientas) por modo de compromiso. Los límites del perfil se muestran abajo y se configuran vía API/Config; los hard-blocks de bounty y el kill switch de egresso siempre prevalecen.",
+    "desc": "Controle las capacidades (deep-dive, toolchain, verificación, herramientas) por modo de compromiso. Los límites del perfil se muestran abajo y se configuran vía API/Config; los recursos no soportados en el sandbox, los requisitos de campaña/alcance/RoE y el kill switch de egreso siempre prevalecen.",
     "loading": "Cargando perfiles…",
     "loadFailed": "No se pudieron cargar los perfiles: {error}",
     "saved": "Perfil de capacidad actualizado",
@@ -4536,7 +4536,7 @@
     "resetFailed": "No se pudo restablecer: {error}",
     "killSwitchWarning": "Kill switch de egresso activo: las capacidades de red/herramientas quedan bloqueadas hasta desactivarlo en la guarda.",
     "campaignOffWarning": "Campaña desactivada: las funciones de campaña bounty quedan no disponibles hasta activar campaign_enabled.",
-    "hardBlocked": "Bloqueado en bounty",
+    "hardBlocked": "No disponible en el sandbox bounty",
     "featuresTitle": "Recursos",
     "limitsTitle": "Límites por modo",
     "limitsHint": "Los límites son de solo lectura en este panel (configurables vía API/Config por perfil). Los límites globales usan el mínimo entre modos y se marcan como Global.",
@@ -4546,8 +4546,9 @@
       "pentest": "Pentest",
       "bounty": "Bug Bounty",
       "redteam": "Red Team",
-      "bountyNote": "En bounty, herramientas sin proxy fijo, búsqueda web, MCP, shell interactivo y tareas en segundo plano están bloqueados.",
-      "redteamNote": "Red Team usa su propio perfil de capacidades; los prompts redteam usan pentest + anexo ATT&CK/OPSEC/limpieza."
+      "bountyNote": "En bounty, los requisitos de campaña/alcance/RoE controlan toolchain y MCP/navegador/búsqueda web; MCP/navegador se ejecutan en el sandbox rootless mediante el proxy fijado y web_search usa el proxy de búsqueda con lista blanca. Los sockets crudos siguen solo por proxy en bounty; los shells PTY interactivos y las tareas en segundo plano no se soportan en el sandbox por run.",
+      "redteamNote": "Red Team tiene su propio perfil de capacidad; los prompts redteam usan el texto pentest + anexo ATT&CK/OPSEC/limpieza. Los sockets crudos requieren opt-in explícito raw_sockets y alcance/RoE/ventana de la tarea.",
+      "pentestNote": "Las herramientas de agente en pentest/redteam también se ejecutan en el sandbox rootless por run. Los sockets crudos (sin proxy) están desactivados por defecto y requieren opt-in explícito de raw_sockets más alcance/RoE/ventana válidos de la tarea; la lista blanca se deriva del alcance menos exclusiones. Los shells PTY interactivos y las tareas en segundo plano no se soportan en el sandbox."
     },
     "prereq": {
       "killSwitch": "The kill switch and egress guard control effective network capability availability.",
@@ -4556,10 +4557,11 @@
     "origin": {
       "override": "Override",
       "default": "Predeterminado",
-      "hardBlocked": "Hard-block",
+      "hardBlocked": "No disponible",
       "killSwitch": "Kill switch",
       "prerequisite": "Prerrequisito",
-      "setting": "Setting"
+      "setting": "Setting",
+      "optIn": "Opt-in (desactivado por defecto)"
     },
     "features": {
       "deep_dive": "Deep-dive (extended budget)",
@@ -4571,7 +4573,8 @@
       "web_search": "Agent web search",
       "mcp_tools": "MCP tools",
       "interactive_shell": "Interactive shell",
-      "background_tasks": "Background tasks"
+      "background_tasks": "Background tasks",
+      "raw_sockets": "Sockets crudos (opt-in RoE)"
     },
     "featureHints": {
       "deep_dive": "Allows deep_dive intents with extra turns/time and persistent scratchpad.",
@@ -4579,11 +4582,12 @@
       "toolchain": "Enables structured wrappers (httpx/katana/nuclei/etc.) behind the guard.",
       "active_tools": "Allows active toolchain scanning (always under scope/guard/rate).",
       "finding_verification": "Requires independent verification before confirming findings.",
-      "non_proxy_tools": "Allows tools outside the pinned proxy (hard-blocked in bounty).",
-      "web_search": "Enables web search for agents.",
-      "mcp_tools": "Exposes MCP server tools.",
-      "interactive_shell": "Allows interactive shell sessions.",
-      "background_tasks": "Allows background processes/tasks."
+      "non_proxy_tools": "Las herramientas de navegador/Playwright se ejecutan en el sandbox rootless y solo alcanzan objetivos mediante el proxy fijado (activadas por defecto cuando existen campaña/alcance/RoE).",
+      "web_search": "Habilita web_search mediante el proxy controlado con lista blanca del backend de búsqueda.",
+      "mcp_tools": "Expone herramientas MCP; MCP stdio se ejecuta en el sandbox rootless y MCP HTTP/SSE usa el proxy fijado de la tarea.",
+      "interactive_shell": "Sesiones de shell interactivo PTY (no soportadas actualmente en el sandbox rootless por run).",
+      "background_tasks": "Tareas de shell en segundo plano (no soportadas actualmente en el sandbox rootless por run).",
+      "raw_sockets": "Permite sockets directos (sin proxy) solo a destinos del alcance/RoE de la tarea tras opt-in explícito (pentest/redteam; desactivado por defecto, nunca en bounty)."
     },
     "limits": {
       "deep_dive_default_turns": "Deep-dive default turns",

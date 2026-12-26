@@ -29,6 +29,7 @@ const (
 	CapFeatureNonProxyTools       = "non_proxy_tools"
 	CapFeatureWebSearch           = "web_search"
 	CapFeatureMCPTools            = "mcp_tools"
+	CapFeatureRawSockets          = "raw_sockets"
 	CapFeatureInteractiveShell    = "interactive_shell"
 	CapFeatureBackgroundTasks     = "background_tasks"
 )
@@ -36,7 +37,7 @@ const (
 var capabilityFeatureKeys = []string{
 	CapFeatureDeepDive, CapFeatureReconIngest, CapFeatureToolchain, CapFeatureActiveTools,
 	CapFeatureFindingVerification, CapFeatureNonProxyTools, CapFeatureWebSearch,
-	CapFeatureMCPTools, CapFeatureInteractiveShell, CapFeatureBackgroundTasks,
+	CapFeatureMCPTools, CapFeatureRawSockets, CapFeatureInteractiveShell, CapFeatureBackgroundTasks,
 }
 
 // Capability limit identifiers (all configurable with high sanity bounds).
@@ -206,10 +207,15 @@ func (s *Server) saveCapabilityOverrides(ov capabilityProfilesOverride) error {
 	return s.m.pg.SetSetting(settingCapabilityProfiles, string(raw))
 }
 
-func isBountyHardBlockedCapability(feature string) bool {
+// isSandboxUnsupportedCapability reports capability features that still lack a
+// supported execution path inside the per-run rootless sandbox (no PTY shell /
+// background task manager hooked to sandbox sessions yet). P11 re-enabled
+// MCP/browser/web_search with verified sandbox/proxy routing. Raw sockets are
+// not hard-blocked but require explicit operator opt-in via the raw_sockets
+// capability profile for pentest/redteam (bounty stays proxy-only).
+func isSandboxUnsupportedCapability(feature string) bool {
 	switch feature {
-	case CapFeatureNonProxyTools, CapFeatureWebSearch, CapFeatureMCPTools,
-		CapFeatureInteractiveShell, CapFeatureBackgroundTasks:
+	case CapFeatureInteractiveShell, CapFeatureBackgroundTasks:
 		return true
 	}
 	return false
@@ -224,8 +230,15 @@ func (s *Server) capabilityPrerequisites() map[string]bool {
 }
 
 func (s *Server) defaultCapabilityFeature(mode, feature string) (bool, string) {
-	if mode == db.EngagementModeBounty && isBountyHardBlockedCapability(feature) {
-		return false, "hard_blocked_proxy_routing_unavailable"
+	if isSandboxUnsupportedCapability(feature) {
+		return false, "unsupported_in_sandbox"
+	}
+	if feature == CapFeatureRawSockets {
+		if mode == db.EngagementModeBounty {
+			return false, "bounty_proxy_only"
+		}
+		// Explicit opt-in only: raw sockets are never enabled by default.
+		return false, "explicit_roes_opt_in"
 	}
 	return true, "default"
 }
@@ -271,7 +284,7 @@ func (s *Server) capabilityFeatureValue(feature, mode string) (bool, string) {
 		return false, "unavailable"
 	}
 	val, origin := s.defaultCapabilityFeature(mode, feature)
-	if mode == db.EngagementModeBounty && isBountyHardBlockedCapability(feature) {
+	if isSandboxUnsupportedCapability(feature) {
 		return false, origin
 	}
 	ov, hasOverride := s.loadCapabilityOverrides()[mode]
@@ -288,15 +301,28 @@ func (s *Server) capabilityFeatureValue(feature, mode string) (bool, string) {
 			val, origin = v, "setting_override"
 		}
 	}
+	// Raw sockets require explicit opt-in and never apply to bounty proxy-only
+	// tasks even if an old override exists.
+	if feature == CapFeatureRawSockets {
+		if mode == db.EngagementModeBounty {
+			return false, "bounty_proxy_only"
+		}
+		if !val {
+			return false, origin
+		}
+		return true, "override"
+	}
 	// Kill switch and campaign prerequisites are hard boundaries and always win.
 	prereq := s.capabilityPrerequisites()
 	if prereq["egress_kill_switch"] && (feature == CapFeatureToolchain || feature == CapFeatureActiveTools ||
-		feature == CapFeatureNonProxyTools || feature == CapFeatureWebSearch || feature == CapFeatureMCPTools) {
+		feature == CapFeatureNonProxyTools || feature == CapFeatureWebSearch || feature == CapFeatureMCPTools ||
+		feature == CapFeatureRawSockets) {
 		return false, "kill_switch"
 	}
 	if mode == db.EngagementModeBounty && !prereq["campaign_enabled"] {
 		switch feature {
-		case CapFeatureReconIngest, CapFeatureToolchain, CapFeatureActiveTools, CapFeatureFindingVerification:
+		case CapFeatureReconIngest, CapFeatureToolchain, CapFeatureActiveTools, CapFeatureFindingVerification,
+			CapFeatureNonProxyTools, CapFeatureWebSearch, CapFeatureMCPTools:
 			return false, "prerequisite_campaign_off"
 		}
 	}
@@ -668,10 +694,17 @@ func (s *Server) putCapabilities(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if mode == db.EngagementModeBounty && patch.Features != nil {
+		if patch.Features != nil {
 			for f, p := range patch.Features {
-				if p != nil && *p && isBountyHardBlockedCapability(f) {
-					writeErr(w, http.StatusBadRequest, "bounty non-proxied/interactive-sandbox capability cannot be enabled without pinned proxy routing")
+				if p == nil || !*p {
+					continue
+				}
+				if isSandboxUnsupportedCapability(f) {
+					writeErr(w, http.StatusBadRequest, "interactive shell/background tasks are unavailable in the per-run sandbox")
+					return
+				}
+				if f == CapFeatureRawSockets && mode == db.EngagementModeBounty {
+					writeErr(w, http.StatusBadRequest, "raw sockets are not allowed in bounty proxy-only mode")
 					return
 				}
 			}

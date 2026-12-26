@@ -61,8 +61,10 @@ func TestP8PerModeOverridesGlobalKnobsFeatureHooksAndKillSwitch(t *testing.T) {
 	}
 
 	// Feature overrides are read by capabilityFeatureEnabled and the agent hook
-	// for the selected mode only (pentest off, redteam still default on).
-	for _, feat := range []string{"web_search", "mcp_tools", "non_proxy_tools", "interactive_shell", "background_tasks"} {
+	// for the selected mode only (pentest off, redteam still default on for
+	// MCP/web_search/non_proxy; interactive_shell/background_tasks are
+	// unsupported in the P11 sandbox for every mode).
+	for _, feat := range []string{"web_search", "mcp_tools", "non_proxy_tools"} {
 		if f.s.capabilityFeatureEnabled(feat, db.EngagementModePentest) {
 			t.Fatalf("pentest feature %s override false not effective", feat)
 		}
@@ -71,6 +73,13 @@ func TestP8PerModeOverridesGlobalKnobsFeatureHooksAndKillSwitch(t *testing.T) {
 		}
 		if !f.s.capabilityFeatureEnabled(feat, db.EngagementModeRedteam) {
 			t.Fatalf("redteam feature %s must remain enabled", feat)
+		}
+	}
+	for _, feat := range []string{"interactive_shell", "background_tasks"} {
+		for _, mode := range []string{db.EngagementModePentest, db.EngagementModeRedteam} {
+			if f.s.capabilityFeatureEnabled(feat, mode) || agent.CapabilityFeatureEnabled(feat, mode) {
+				t.Fatalf("sandbox-unsupported feature %s must stay disabled in %s", feat, mode)
+			}
 		}
 	}
 	// Global knobs use the conservative minimum across mode profiles:
@@ -113,9 +122,10 @@ func TestP8PerModeOverridesGlobalKnobsFeatureHooksAndKillSwitch(t *testing.T) {
 		bountyView["limits"].(map[string]any)["sandbox_max_timeout_sec"] != float64(1800) {
 		t.Fatalf("bounty per-mode view wrong: %v", bountyView["limits"])
 	}
-	// Web-search/background helpers respect the override.
-	if !agent.BackgroundTasksDisabled(db.EngagementModePentest) || agent.BackgroundTasksDisabled(db.EngagementModeRedteam) {
-		t.Fatal("background_tasks disabled helper wrong for override mode")
+	// Background tasks are disabled in every sandboxed mode; web_search follows
+	// the per-mode capability override.
+	if !agent.BackgroundTasksDisabled(db.EngagementModePentest) || !agent.BackgroundTasksDisabled(db.EngagementModeRedteam) {
+		t.Fatal("background_tasks must be disabled in the rootless sandbox for all modes")
 	}
 	if !agent.WebSearchDisabled(db.EngagementModePentest) || agent.WebSearchDisabled(db.EngagementModeRedteam) {
 		t.Fatal("web_search disabled helper wrong for override mode")

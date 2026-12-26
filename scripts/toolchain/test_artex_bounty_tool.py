@@ -302,6 +302,8 @@ class WrapperTests(unittest.TestCase):
         exec_req = self.api.requests[1]["body"]
         self.assertEqual(exec_req["tool"], "dalfox")
         self.assertEqual(exec_req["target"], "https://example.com/search?q=1")
+        self.assertEqual(set(exec_req), {"task_id", "intent_id", "tool", "target", "timeout"})
+        self.assertNotIn("proxy", json.dumps(exec_req).lower())
         ingest = self.api.requests[2]["body"]
         self.assertEqual(ingest["assets"], [])
         self.assertEqual(len(ingest["facts"]), 1)
@@ -316,6 +318,8 @@ class WrapperTests(unittest.TestCase):
         exec_req = self.api.requests[1]["body"]
         self.assertEqual(exec_req["tool"], "arjun")
         self.assertEqual(exec_req["target"], "https://example.com/api")
+        self.assertEqual(set(exec_req), {"task_id", "intent_id", "tool", "target", "timeout"})
+        self.assertNotIn("proxy", json.dumps(exec_req).lower())
         ingest = self.api.requests[2]["body"]
         self.assertEqual(ingest["assets"][0]["url"], "https://example.com/api")
         self.assertEqual(ingest["assets"][0]["params"], ["id", "sort"])
@@ -330,13 +334,22 @@ class WrapperTests(unittest.TestCase):
             self.assertFalse(out["ok"])
             self.assertEqual(self.paths(), [])
 
-    def test_new_wrapper_denied_by_server_allowlist_fails_closed(self):
-        self.api.authorize_response = {"allowed": False, "reason": "unsupported tool wrapper"}
+    def test_dalfox_arjun_active_opt_in_denied_fails_closed(self):
+        self.api.authorize_response = {
+            "allowed": False,
+            "reason": "active tool wrappers are disabled for this mode/engagement: dalfox",
+        }
         proc = self.run_wrapper(["dalfox", "--target", "https://example.com/"])
         self.assertEqual(proc.returncode, 3)
         out = json.loads(proc.stdout)
         self.assertFalse(out["ok"])
-        self.assertIn("unsupported", out["error"])
+        self.assertIn("active tool wrappers are disabled", out["error"])
+        self.assertEqual(self.paths(), ["/api/toolchain/authorize"])
+
+        self.api.requests.clear()
+        proc = self.run_wrapper(["arjun", "--target", "https://example.com/api"])
+        self.assertEqual(proc.returncode, 3)
+        self.assertFalse(json.loads(proc.stdout)["ok"])
         self.assertEqual(self.paths(), ["/api/toolchain/authorize"])
 
     def test_http_url_with_credentials_rejected_before_api(self):

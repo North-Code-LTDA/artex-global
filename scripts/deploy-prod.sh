@@ -174,7 +174,36 @@ smoke() {
       [ "$egress_mode" = "600" ] || die "smoke: egress-proxy.sock com permissão inesperada ($egress_mode, esperado 600)"
     fi
     docker logs --since 5m artex-sandbox-1 2>&1 | grep -Ei 'panic|fatal|init failed|isolation setup failed' && die "smoke: erro nos logs recentes do sandbox" || true
+    sopts="$(docker inspect -f '{{range .HostConfig.SecurityOpt}}{{.}} {{end}}' artex-sandbox-1 2>/dev/null || true)"
+    for opt in 'seccomp=unconfined' 'apparmor=artex-p11-sandbox' 'systempaths=unconfined'; do
+      case "$sopts" in
+        *"$opt"*) ;;
+        *) die "smoke: sandbox sem security_opt P11 ($opt)" ;;
+      esac
+    done
+    aa="$(docker exec artex-sandbox-1 cat /proc/self/attr/current 2>/dev/null || true)"
+    case "$aa" in
+      *artex-p11-sandbox*) ;;
+      *) die "smoke: AppArmor artex-p11-sandbox não ativo no sandbox ($aa)" ;;
+    esac
   fi
+}
+
+# P11: the sandbox sidecar uses a host-loaded AppArmor profile (custom userns +
+# mount allowance; docker-default blocks mount in unprivileged user namespaces
+# on this host). Load/refresh it before recreating the sidecar; fail closed
+# before touching production if the host cannot apply it.
+ensure_sandbox_apparmor() {
+  local profile_src="$REPO_DIR/sandbox/apparmor/artex-p11-sandbox"
+  local profile_dst="/etc/apparmor.d/artex-p11-sandbox"
+  if ! docker compose -f "$COMPOSE_FILE" ${OVERRIDE_FILE:+-f "$OVERRIDE_FILE"} config 2>/dev/null | grep -q 'artex-p11-sandbox'; then
+    return 0
+  fi
+  [ -f "$profile_src" ] || die "perfil AppArmor ausente: $profile_src"
+  command -v apparmor_parser >/dev/null 2>&1 || die "apparmor_parser não encontrado (necessário para o sidecar P11)"
+  install -m 644 "$profile_src" "$profile_dst"
+  apparmor_parser -r -W "$profile_dst" || die "falha ao carregar perfil AppArmor artex-p11-sandbox"
+  info "perfil AppArmor artex-p11-sandbox carregado"
 }
 
 deploy_tag() {
@@ -196,6 +225,7 @@ deploy_tag() {
   info "subindo artex (+ sandbox sidecar) com ${IMAGE_REPO}:${tag} (backup: $bk)"
   # Keep postgres untouched (already healthy); start/recreate only artex and
   # the sandbox sidecar when present in the compose file.
+  ensure_sandbox_apparmor
   local services=(artex)
   if docker compose -f "$COMPOSE_FILE" -f "$OVERRIDE_FILE" config --services 2>/dev/null | grep -qx sandbox; then
     services+=(sandbox)

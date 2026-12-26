@@ -439,7 +439,9 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	// LLM 录制开关（默认关）。录制器每次调用时读取此标志。
 	m.llmRecOn = pg.GetBool(settingLLMRecord, false)
 	// Load persisted web-search config (default: off, ddgs).
-	m.webSearchOn = pg.GetBool(settingWebSearchOn, false)
+	// P11: web search is enabled by default through the controlled search proxy;
+	// an explicit saved false (or campaign/scope/RoE/capability override) still disables it.
+	m.webSearchOn = pg.GetBool(settingWebSearchOn, true)
 	if v, ok, _ := pg.GetSetting(settingWebSearchBackend); ok && v != "" {
 		m.webSearchBackend = v
 	} else {

@@ -7,11 +7,13 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -67,11 +69,27 @@ type ProxyConfig struct {
 	// raw network access to the ARTEX container.
 	UnixSocket        string
 	UpstreamTLSConfig *tls.Config // optional test hook; verified against system roots by default
+	// LedgerPath enables the persistent token broker ledger (0600 JSON outside
+	// the sandbox share). Only SHA-256 token hashes are stored; active grants
+	// survive a server restart until TTL and revocations are persisted so a
+	// revoked credential stays rejected after restart.
+	LedgerPath string
 }
 
 type proxyTokenGrant struct {
 	taskID  int64
 	expires time.Time // zero means no expiry (legacy per-task token)
+}
+
+type proxyLedgerEntry struct {
+	Hash      string `json:"hash"`
+	TaskID    int64  `json:"task_id"`
+	ExpiresAt int64  `json:"expires_at"`
+}
+
+type proxyLedgerFile struct {
+	Version int                `json:"version"`
+	Tokens  []proxyLedgerEntry `json:"tokens"`
 }
 
 // Proxy is a dedicated HTTP(S) MITM proxy for guarded task egress. It
@@ -96,8 +114,9 @@ type Proxy struct {
 	now    func() time.Time
 
 	tokMu       sync.Mutex
-	tokenGrants map[string]proxyTokenGrant
-	taskTokens  map[int64]string
+	tokenGrants map[string]proxyTokenGrant // keyed by SHA-256 hex of the raw token
+	taskTokens  map[int64]string           // raw legacy task tokens (in-memory only)
+	ledgerPath  string
 
 	closeOnce sync.Once
 	closed    chan struct{}
@@ -164,9 +183,14 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 		leafs:       map[string]*proxyLeaf{},
 		tokenGrants: map[string]proxyTokenGrant{},
 		taskTokens:  map[int64]string{},
+		ledgerPath:  strings.TrimSpace(cfg.LedgerPath),
 		closed:      make(chan struct{}),
 		conns:       map[net.Conn]struct{}{},
 		now:         time.Now,
+	}
+	if err := p.loadLedger(); err != nil {
+		_ = ln.Close()
+		return nil, err
 	}
 	if raw := strings.TrimSpace(cfg.UnixSocket); raw != "" {
 		if err := os.MkdirAll(filepath.Dir(raw), 0o700); err != nil {
@@ -233,10 +257,122 @@ func (p *Proxy) nowTime() time.Time {
 	return time.Now()
 }
 
+// tokenHash returns the key used for token grants/ledger entries so raw
+// credentials are never kept in maps or persisted to disk.
+func tokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
+func (p *Proxy) loadLedger() error {
+	if p.ledgerPath == "" {
+		return nil
+	}
+	dir := filepath.Dir(p.ledgerPath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("egress proxy: ledger dir: %w", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("egress proxy: ledger dir chmod: %w", err)
+	}
+	info, err := os.Lstat(p.ledgerPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return p.persistLedgerLocked()
+		}
+		return fmt.Errorf("egress proxy: ledger stat: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("egress proxy: ledger %s has invalid type/permissions", p.ledgerPath)
+	}
+	f, err := os.Open(p.ledgerPath)
+	if err != nil {
+		return fmt.Errorf("egress proxy: ledger open: %w", err)
+	}
+	raw, rerr := io.ReadAll(io.LimitReader(f, 4<<20))
+	_ = f.Close()
+	if rerr != nil {
+		return fmt.Errorf("egress proxy: ledger read: %w", rerr)
+	}
+	var lf proxyLedgerFile
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &lf); err != nil || lf.Version != 1 {
+			return fmt.Errorf("egress proxy: ledger corrupt or unsupported version")
+		}
+	}
+	now := p.nowTime()
+	p.tokMu.Lock()
+	for _, e := range lf.Tokens {
+		if len(e.Hash) != 64 || e.TaskID <= 0 || e.ExpiresAt <= now.Unix() {
+			continue
+		}
+		if _, err := hex.DecodeString(e.Hash); err != nil {
+			continue
+		}
+		p.tokenGrants[e.Hash] = proxyTokenGrant{taskID: e.TaskID, expires: time.Unix(e.ExpiresAt, 0)}
+	}
+	// Persist immediately so expired/corrupt entries are pruned on disk too.
+	err = p.persistLedgerLocked()
+	p.tokMu.Unlock()
+	return err
+}
+
+// persistLedgerLocked writes the short-lived token grants (hashes only) to the
+// 0600 ledger atomically. Caller must hold tokMu (or be in single-threaded init).
+func (p *Proxy) persistLedgerLocked() error {
+	if p.ledgerPath == "" {
+		return nil
+	}
+	now := p.nowTime().Unix()
+	lf := proxyLedgerFile{Version: 1, Tokens: []proxyLedgerEntry{}}
+	for hash, grant := range p.tokenGrants {
+		if grant.expires.IsZero() {
+			continue // legacy per-task tokens stay in memory only
+		}
+		if !grant.expires.After(p.nowTime()) {
+			continue
+		}
+		lf.Tokens = append(lf.Tokens, proxyLedgerEntry{Hash: hash, TaskID: grant.taskID, ExpiresAt: grant.expires.Unix()})
+	}
+	raw, err := json.Marshal(lf)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(p.ledgerPath)
+	tmp, err := os.CreateTemp(dir, ".egress-ledger-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() { _ = tmp.Close(); _ = os.Remove(tmpName) }
+	if err := tmp.Chmod(0o600); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, p.ledgerPath); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	_ = now
+	return nil
+}
+
 // TaskProxyURL returns an authenticated proxy URL bound to taskID (stable per
 // task for the proxy lifetime). Legacy helper for compatibility/tests; the
-// sandboxed bounty runtime uses short-lived per-run tokens issued by
-// IssueToken and revoked at run end.
+// sandboxed runtime uses short-lived per-run tokens issued by IssueToken and
+// revoked at run end. Legacy tokens stay in memory only (not persisted).
 func (p *Proxy) TaskProxyURL(taskID int64) (string, error) {
 	if taskID <= 0 {
 		return "", errors.New("egress proxy: invalid task id")
@@ -251,7 +387,7 @@ func (p *Proxy) TaskProxyURL(taskID int64) (string, error) {
 		}
 		token = hex.EncodeToString(buf)
 		p.taskTokens[taskID] = token
-		p.tokenGrants[token] = proxyTokenGrant{taskID: taskID}
+		p.tokenGrants[tokenHash(token)] = proxyTokenGrant{taskID: taskID}
 	}
 	u := &url.URL{Scheme: "http", User: url.UserPassword("task", token), Host: p.Addr()}
 	return u.String(), nil
@@ -259,7 +395,9 @@ func (p *Proxy) TaskProxyURL(taskID int64) (string, error) {
 
 // IssueToken creates a short-lived proxy credential bound to taskID. The token
 // is delivered only over the 0600 sandbox broker socket/grant file and revoked
-// when the run ends; it never enters worker env/transcripts.
+// when the run ends; it never enters worker env/transcripts. The grant is
+// persisted (hashed) before returning so it survives restart and revocation is
+// durable.
 func (p *Proxy) IssueToken(taskID int64, ttl time.Duration) (string, error) {
 	if taskID <= 0 {
 		return "", errors.New("egress proxy: invalid task id")
@@ -272,24 +410,38 @@ func (p *Proxy) IssueToken(taskID int64, ttl time.Duration) (string, error) {
 		return "", err
 	}
 	token := hex.EncodeToString(buf)
+	hash := tokenHash(token)
 	p.tokMu.Lock()
-	p.tokenGrants[token] = proxyTokenGrant{taskID: taskID, expires: p.nowTime().Add(ttl)}
+	p.tokenGrants[hash] = proxyTokenGrant{taskID: taskID, expires: p.nowTime().Add(ttl)}
+	if err := p.persistLedgerLocked(); err != nil {
+		delete(p.tokenGrants, hash)
+		p.tokMu.Unlock()
+		return "", fmt.Errorf("egress proxy: persist token ledger: %w", err)
+	}
 	p.tokMu.Unlock()
 	return token, nil
 }
 
-// RevokeToken invalidates one credential immediately.
+// RevokeToken invalidates one credential immediately and durably removes it
+// from the persistent ledger so it stays revoked across restarts.
 func (p *Proxy) RevokeToken(token string) {
 	if token == "" {
 		return
 	}
+	hash := tokenHash(token)
 	p.tokMu.Lock()
-	delete(p.tokenGrants, token)
+	_, existed := p.tokenGrants[hash]
+	delete(p.tokenGrants, hash)
 	if len(p.taskTokens) > 0 {
 		for taskID, tok := range p.taskTokens {
 			if tok == token {
 				delete(p.taskTokens, taskID)
 			}
+		}
+	}
+	if existed && p.ledgerPath != "" {
+		if err := p.persistLedgerLocked(); err != nil {
+			log.Printf("[egress-proxy] token revocation ledger persist failed: %v", err)
 		}
 	}
 	p.tokMu.Unlock()
@@ -299,16 +451,28 @@ func (p *Proxy) RevokeToken(token string) {
 // (best-effort cleanup when a task is removed / kill switch).
 func (p *Proxy) ForgetTask(taskID int64) {
 	p.tokMu.Lock()
-	defer p.tokMu.Unlock()
+	changed := false
 	if token := p.taskTokens[taskID]; token != "" {
 		delete(p.taskTokens, taskID)
-		delete(p.tokenGrants, token)
-	}
-	for token, grant := range p.tokenGrants {
-		if grant.taskID == taskID {
-			delete(p.tokenGrants, token)
+		if _, ok := p.tokenGrants[tokenHash(token)]; ok {
+			delete(p.tokenGrants, tokenHash(token))
+			changed = true
 		}
 	}
+	for hash, grant := range p.tokenGrants {
+		if grant.taskID == taskID {
+			if !grant.expires.IsZero() {
+				changed = true
+			}
+			delete(p.tokenGrants, hash)
+		}
+	}
+	if changed && p.ledgerPath != "" {
+		if err := p.persistLedgerLocked(); err != nil {
+			log.Printf("[egress-proxy] forget-task ledger persist failed: %v", err)
+		}
+	}
+	p.tokMu.Unlock()
 }
 
 // Close stops the listener, closes active connections and waits.
@@ -369,19 +533,25 @@ func (p *Proxy) authenticate(r *http.Request) (int64, bool) {
 	if !ok || user != "task" || pass == "" {
 		return 0, false
 	}
+	hash := tokenHash(pass)
 	now := p.nowTime()
+	expired := false
 	p.tokMu.Lock()
-	grant, ok := p.tokenGrants[pass]
+	grant, ok := p.tokenGrants[hash]
 	if ok && !grant.expires.IsZero() && !now.Before(grant.expires) {
-		delete(p.tokenGrants, pass)
+		delete(p.tokenGrants, hash)
 		ok = false
+		expired = true
+	}
+	if expired && p.ledgerPath != "" {
+		if perr := p.persistLedgerLocked(); perr != nil {
+			log.Printf("[egress-proxy] expired token ledger persist failed: %v", perr)
+		}
 	}
 	p.tokMu.Unlock()
 	if !ok || grant.taskID <= 0 {
 		return 0, false
 	}
-	// The map key is the full high-entropy token, so lookup requires an exact
-	// match; no secret is compared via a timing-sensitive branch on a prefix.
 	return grant.taskID, true
 }
 
