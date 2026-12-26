@@ -111,7 +111,7 @@ func saveSettingForTest(t *testing.T, d *db.DB, key string) {
 
 func newVerificationFixture(t *testing.T) *verificationFixture {
 	t.Helper()
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -169,7 +169,7 @@ func newVerificationFixture(t *testing.T) *verificationFixture {
 	t.Cleanup(func() { _ = pg.DeleteCampaign(camp.ID) })
 
 	f.ctx, f.cancel = context.WithCancel(context.Background())
-	dataDir := t.TempDir()
+	dataDir := testTempDir(t)
 	f.s = New(f.ctx, m, dataDir, dataDir, dataDir)
 	f.m = m
 	f.s.egressResolver = fakeEgressResolver{f.host: {net.ParseIP("127.0.0.1")}}

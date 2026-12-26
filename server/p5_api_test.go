@@ -53,7 +53,7 @@ func hasCJK(s string) bool {
 
 func newP5APIFixture(t *testing.T, verification bool) *p5APIFixture {
 	t.Helper()
-	m, err := NewManager(t.TempDir(), "")
+	m, err := NewManager(testTempDir(t), "")
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
@@ -153,13 +153,13 @@ func newP5APIFixture(t *testing.T, verification bool) *p5APIFixture {
 	}
 	// Open a local traffic store without starting a proxy so tests can seed
 	// exchanges through the normal evidence/import path.
-	tr, terr := traffic.Open(filepath.Join(t.TempDir(), "traffic"), ":0")
+	tr, terr := traffic.Open(filepath.Join(testTempDir(t), "traffic"), ":0")
 	if terr != nil {
 		t.Fatalf("traffic.Open: %v", terr)
 	}
 	m.traffic = tr
 	ctx, cancel := context.WithCancel(context.Background())
-	dataDir := t.TempDir()
+	dataDir := testTempDir(t)
 	saveSettingForTest(t, pg, authPassKey)
 	_ = pg.SetSetting(authPassKey, "p5-test-hash")
 	s := New(ctx, m, dataDir, dataDir, dataDir)
