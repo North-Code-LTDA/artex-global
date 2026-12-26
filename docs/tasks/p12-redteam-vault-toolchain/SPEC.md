@@ -231,13 +231,17 @@ expor segredo bruto ao agente/transcript/logs; nenhuma campanha/tarefa real.
   revogam token e marcam cleanup `verified` após confirmação do runner. Falha de
   cancelamento mantém sessão ativa/cleanup pending para retry e reconcile.
   `closeAllNetworkSessions` só roda após `EmergencyStop` bem-sucedido.
+  Linhas órfãs em `starting` sem `runner_session_id` são reconciliadas por
+  `RunID` (`SessionInfo.RunID`): se a sessão existe no runner é cancelada e
+  fechada; se ausente é marcada `failed`, com auditoria/cleanup coerentes.
 - **Lockdown atômico:** `iptablesManager.lockdown` instala primeiro a chain
   shield `ARTEX_SANDBOX_LOCK` (root RETURN + REJECT) com jump em `OUTPUT 1`,
   e só então reconstrói a chain principal (sem janela de chain vazia); resume
   remove o shield e só então limpa `locked` (falha mantém locked).
 - **Nmap NSE:** allowlist explícita host-scoped (`nmapAllowedScripts` +
   prefixos `http-vuln-`/`smb-vuln-`); categorias, `broadcast-*`, `dns-*`,
-  `brute` e desconhecidos são rejeitados.
+  `brute`, scripts com lookup externo (ex.: `http-xssed`) e desconhecidos são
+  rejeitados.
 - **Vault/artefatos:** revoke/delete propagam erro explícito se a auditoria
   falhar; diretório/chave do vault exigem owner do processo e permissões
   0700/0600 (sem chmod silencioso); BloodHound só copia `.zip` do temp dir

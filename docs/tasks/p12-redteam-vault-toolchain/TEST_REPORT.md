@@ -17,6 +17,7 @@
 | `ARTEX_PG_DSN=.../p12full2 go test ./server -count=1 -timeout 600s` (pós-ajustes de rede) | PASS | `ok server 154.624s` |
 | `ARTEX_PG_DSN=.../p12fix2 go test ./server -run 'TestP12\|TestP11RawSockets\|TestP11Toolchain\|TestP8' -count=1` (pós-correções de revisão) | PASS | `ok server 20.726s` |
 | `ARTEX_PG_DSN=.../p12fixfull go test ./server -count=1 -timeout 600s` (pós-correções de revisão, DB limpo) | PASS | `ok server 145.359s` |
+| `ARTEX_PG_DSN=.../p12finalfull go test ./server -count=1 -timeout 600s` (pós-follow-up órfãos/NSE, DB limpo) | PASS | `ok server 160.308s` |
 | `go test ./vault ./egress ./sandbox ./agent ./db -count=1` (pós-correções) | PASS | todos ok; inclui P12 forbidden resolved IP, lockdown shield, vault perms, pivot |
 | `CGO_ENABLED=0 go test -c ./sandbox` + container descartável rootless/AppArmor/seccomp/caps (`--network none`) `TestRunnerIsolationIntegration -test.v` | PASS | **42.63s** (inclui P12 9e secrets/redação e 9f LoopbackPorts com regra ESTABLISHED + cleanup) |
 | `python3 scripts/toolchain/test_artex_bounty_tool.py` | PASS | 21 testes |
@@ -65,3 +66,17 @@
   revoke/delete do vault, vault sem chmod silencioso + validação de owner,
   `network_session_max_active` máximo 16 e `--build-arg ARTEX_VERSION=<tag>` no
   build de deploy.
+
+
+## QA delta (commit `7c1ed4376176`)
+- QA independente: **PASS** — `go build/vet`; `go test ./vault ./egress ./sandbox ./agent ./db`;
+  `./server` focado P12/P11Raw/P11Toolchain/P8 `28.811s`; suíte completa `./server`
+  **182.226s** em DB limpo `qap12d`; integração rootless real **44.53s**
+  (perfil AppArmor mantido carregado, produção intocada); `check-toolchain.sh`
+  OK; imagem `sha-7c1ed4376176` metadata/version, SBOM `version=sha-...` 694
+  componentes, pivot 755, smoke de ferramentas, tamanho 4,46 GB.
+- QA observou corretamente o follow-up concorrente (órfãos `starting` por
+  `RunID` e remoção de `http-xssed`) ainda não commitado; revalidado localmente
+  em `7c1ed4376176+follow-up` com suíte completa `./server` **160.308s** e
+  testes focados; novo commit/imagem e QA delta curto finais registrados no
+  fechamento abaixo.

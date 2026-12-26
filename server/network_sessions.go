@@ -671,15 +671,51 @@ func (s *Server) reconcileRunnerNetworkSessions(ctx context.Context, taskID int6
 		return
 	}
 	present := map[string]bool{}
+	presentRuns := map[string]string{}
 	for _, info := range live {
 		present[info.ID] = true
+		if strings.TrimSpace(info.RunID) != "" {
+			presentRuns[info.RunID] = info.ID
+		}
 	}
 	rows, err := s.m.pg.ListNetworkSessions(taskID, true, 200)
 	if err != nil {
 		return
 	}
 	for _, row := range rows {
-		if row == nil || strings.TrimSpace(row.RunnerSessionID) == "" || present[row.RunnerSessionID] {
+		if row == nil {
+			continue
+		}
+		if strings.TrimSpace(row.RunnerSessionID) == "" {
+			// The server may crash between StartSession and Activate; reconcile
+			// the orphan by the run id returned in SessionInfo.RunID.
+			liveSID, liveOK := presentRuns[row.RunID]
+			if !liveOK {
+				updated, cerr := s.m.pg.CloseNetworkSession(row.ID, "failed", "starting session absent in runner")
+				if cerr != nil || updated == nil {
+					continue
+				}
+				s.revokeNetworkSessionToken(row.RunID)
+				s.verifyNetworkSessionCleanup(updated, "failed")
+				s.appendNetworkSessionAudit(ctx, &row.ID, row.TaskID, "system", "reconcile", "ok", "starting session absent in runner")
+				continue
+			}
+			tmp := *row
+			tmp.RunnerSessionID = liveSID
+			if cancelErr := s.cancelNetworkSessionRunner(&tmp); cancelErr != "" {
+				s.appendNetworkSessionAudit(ctx, &row.ID, row.TaskID, "system", "reconcile", "failed", "orphan starting session cancel not confirmed; pending retry")
+				continue
+			}
+			updated, cerr := s.m.pg.CloseNetworkSession(row.ID, "closed", "orphan starting session cancelled")
+			if cerr != nil || updated == nil {
+				continue
+			}
+			s.revokeNetworkSessionToken(row.RunID)
+			s.verifyNetworkSessionCleanup(updated, "closed")
+			s.appendNetworkSessionAudit(ctx, &row.ID, row.TaskID, "system", "reconcile", "ok", "orphan starting session cancelled")
+			continue
+		}
+		if present[row.RunnerSessionID] {
 			continue
 		}
 		// The runner no longer has this session: close the record and verify

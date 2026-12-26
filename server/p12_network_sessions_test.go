@@ -620,4 +620,49 @@ func TestP12NetworkSessionCleanupRequiresConfirmedCancel(t *testing.T) {
 	if err := f.s.syncSandboxKillSwitch(context.Background(), false); err != nil {
 		t.Fatalf("kill switch resume: %v", err)
 	}
+
+	// Orphan "starting" row with a live runner session found by RunID is
+	// cancelled and closed; an absent orphan is closed as failed.
+	st, orphan := p12NetworkStart(t, f, task.ID, map[string]any{
+		"kind": "listener", "tool": "pivot", "local_port": 25202, "ttl_sec": 120,
+	})
+	if st != http.StatusCreated {
+		t.Fatalf("start orphan-live session: %d %v", st, orphan)
+	}
+	orphanID := int64(orphan["id"].(float64))
+	orphanSID := fmt.Sprint(orphan["runner_session_id"])
+	if _, err := f.pg.Exec(`UPDATE network_sessions SET status='starting', runner_session_id='' WHERE id=$1`, orphanID); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := p12NetworkList(t, f, task.ID); st != http.StatusOK {
+		t.Fatalf("list orphan-live status=%d", st)
+	}
+	rowOL, _ := f.pg.GetNetworkSessionByID(orphanID)
+	if rowOL == nil || rowOL.Status != "closed" {
+		t.Fatalf("orphan live starting row not closed: %+v", rowOL)
+	}
+	_, _, _, canceledOL := fr.snapshot()
+	foundCancel := false
+	for _, cid := range canceledOL {
+		if cid == orphanSID {
+			foundCancel = true
+		}
+	}
+	if !foundCancel {
+		t.Fatalf("orphan live session %s was not cancelled: %v", orphanSID, canceledOL)
+	}
+	orphanAbsent, err := f.pg.CreateNetworkSession(&db.NetworkSession{
+		TaskID: task.ID, Kind: "listener", Tool: "pivot", LocalPort: 25203,
+		RunID: "orphan-absent-run", Status: "starting", ExpiresAt: time.Now().Add(time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := p12NetworkList(t, f, task.ID); st != http.StatusOK {
+		t.Fatalf("list orphan-absent status=%d", st)
+	}
+	rowOA, _ := f.pg.GetNetworkSessionByID(orphanAbsent.ID)
+	if rowOA == nil || rowOA.Status != "failed" {
+		t.Fatalf("orphan absent row not failed: %+v", rowOA)
+	}
 }

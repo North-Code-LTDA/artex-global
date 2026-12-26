@@ -54,7 +54,7 @@ var (
 var nmapAllowedScripts = map[string]bool{
 	"http-title": true, "http-headers": true, "http-enum": true, "http-methods": true,
 	"http-auth-finder": true, "http-server-header": true, "http-git": true,
-	"http-config-backup": true, "http-robots.txt": true, "http-xssed": true,
+	"http-config-backup": true, "http-robots.txt": true,
 	"smb-os-discovery": true, "smb-enum-shares": true, "smb-enum-users": true,
 	"smb-security-mode": true, "smb2-security-mode": true, "smb2-time": true,
 	"smb2-capabilities": true,

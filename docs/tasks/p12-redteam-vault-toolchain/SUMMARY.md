@@ -145,7 +145,8 @@
 - Lockdown iptables com chain shield `ARTEX_SANDBOX_LOCK` instalada antes do
   flush/rebuild da chain principal (sem janela fail-open); resume remove shield
   e só então destrava.
-- Nmap NSE restrito a allowlist host-scoped; revoke/delete do vault propagam
+- Nmap NSE restrito a allowlist host-scoped (sem `http-xssed`/lookups externos);
+  reconciliação de sessões órfãs `starting` por `RunID`; revoke/delete do vault propagam
   falha de auditoria; vault valida owner/0700/0600 sem chmod silencioso;
   artefatos BloodHound apenas `.zip` via openat seguro; senha Impacket rejeita
   delimitadores; `network_session_max_active` máximo 16; build de deploy envia
