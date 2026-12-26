@@ -80,3 +80,24 @@
   em `7c1ed4376176+follow-up` com suíte completa `./server` **160.308s** e
   testes focados; novo commit/imagem e QA delta curto finais registrados no
   fechamento abaixo.
+
+
+## QA delta final (`0d05de9217e9`) e deploy
+- QA independente final: **PASS** — `go build/vet`; `./server` focados
+  P12/P11Raw/P11Toolchain/P8 **20.077s**; suíte completa `./server` **138.202s**
+  em DB limpo `qap12e`; `check-toolchain.sh` OK (verify_supply_chain + 21 wrapper
+  + 5 pivot); worktree limpo; imagem `sha-0d05de9217e9` metadata
+  `vcs.revision=0d05de9217e9... modified=false`, SBOM version
+  `sha-0d05de9217e9` 694 componentes, pivot 755, tamanho 4.459.738.367 B;
+  integração rootless/frontend inalterados desde 7c1ed43 (44.53s/42.76s).
+- **Deploy `/opt/artex`:** `./scripts/deploy-prod.sh deploy sha-0d05de9217e9`
+  rc=0; backup `/opt/artex/backups/20261226T202605Z` (previous
+  `sha-063fdc52b6b7`). Smoke produção: health=`sha-0d05de9217e9`; `/` 200;
+  `/api/capabilities`/`/api/vault/*`/`/api/eval/ab`/`/api/redteam/attack-catalog`/
+  `/api/mcp` 401; artex+sandbox running na imagem nova; postgres/`artex_pgdata`
+  preservados (3 dias healthy); sandbox AppArmor enforce + seccomp/systempaths
+  + `MaskedPaths=[]`; PATH padrão; pivot/mcp/wrapper 755; sockets 600;
+  `data/runtime/vault/master.key` 600 em 0700; logs limpos; DB 4 tabelas P12,
+  prompts 23, browser MCP enabled, 6 builtins web_search, findings=0/tasks=0.
+- Limpeza local: container PG descartável `artex-p12-pg`, imagens
+  intermediárias e temporários removidos; perfil AppArmor mantido carregado.

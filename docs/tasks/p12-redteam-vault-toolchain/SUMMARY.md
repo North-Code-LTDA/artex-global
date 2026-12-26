@@ -151,3 +151,23 @@
   artefatos BloodHound apenas `.zip` via openat seguro; senha Impacket rejeita
   delimitadores; `network_session_max_active` máximo 16; build de deploy envia
   `ARTEX_VERSION=<tag>` ao SBOM.
+
+
+## Deploy e fechamento (2026-12-26)
+- **Código/imagem:** `0d05de9217e9` → imagem ativa
+  `ghcr.io/north-code-ltda/artex-global:sha-0d05de9217e9` (4.459.738.367 B;
+  SBOM `version=sha-0d05de9217e9`, 694 componentes).
+- **Produção `/opt/artex`:** deploy incremental **rc=0**; backup/rollback P11
+  `/opt/artex/backups/20261226T202605Z` (previous `sha-063fdc52b6b7`,
+  `./scripts/deploy-prod.sh rollback /opt/artex/backups/20261226T202605Z`).
+  Containers artex+sandbox na imagem nova; postgres/`artex_pgdata` preservados;
+  health=`sha-0d05de9217e9`; `/` 200; rotas vault/capabilities/eval/redteam/mcp
+  401 sem auth; AppArmor `artex-p11-sandbox (enforce)`, seccomp/systempaths,
+  sockets 600; `/opt/artex/data/runtime/vault/master.key` 0600 root:root em dir
+  0700; DB com 4 tabelas P12, prompts 23, browser MCP e 6 builtins web_search,
+  findings/tasks de produção inalterados (0); logs limpos/self-test rootless OK.
+- **QA/reviewer finais:** QA delta **PASS** (`0d05de9`: suíte completa `./server`
+  138.202s DB limpo, focados 20.077s, check-toolchain OK, imagem/SBOM OK) +
+  reviewer **APPROVE** (revisão `7c1ed43` APPROVE + delta final APPROVE);
+  detalhes em `REVIEW.md`/`TEST_REPORT.md`.
+- **Nenhuma campanha/tarefa real AUVP/terceiros executada.**
