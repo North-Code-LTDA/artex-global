@@ -336,6 +336,7 @@ func TestBountyFileToolsAreConfinedToTaskWorkspace(t *testing.T) {
 	checkFastError("Read FIFO", read, `{"file_path":"pipe"}`)
 	checkFastError("Write FIFO", write, `{"file_path":"pipe","content":"x"}`)
 	checkFastError("Edit FIFO", edit, `{"file_path":"pipe","old_string":"a","new_string":"b"}`)
+	checkFastError("LS FIFO", ls, `{"path":"pipe"}`)
 
 	// Edit expansion must be bounded before allocation (replace_all and empty old).
 	many := strings.Repeat("a", maxConfinedFileBytes)

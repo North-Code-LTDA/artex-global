@@ -682,7 +682,9 @@ func (t *confinedFileTool) Call(ctx context.Context, input json.RawMessage, tc *
 			return actool.Errorf("Error: " + rerr.Error()), nil
 		}
 		rel = anchoredWorkspacePath(wsRel, rel)
-		f, err := root.Open(rel)
+		// O_NONBLOCK avoids hanging on a FIFO if the path is non-directory;
+		// f.Stat then verifies it is a directory before ReadDir.
+		f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return actool.Errorf(fmt.Sprintf("Error listing %s: %v", in.Path, err)), nil
 		}
