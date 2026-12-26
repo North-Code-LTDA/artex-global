@@ -4184,7 +4184,6 @@
     "exclusionsCount": "제외 {count}개",
     "budgetSummary": "시간 {time} · 토큰 {tokens} · 비용 {cost}",
     "usageSummary": "토큰 사용 {tokensUsed} / 예약 {tokensReserved}",
-    "budgetRequired": "캠페인 하드 예산이 하나 이상 0보다 커야 합니다.",
     "memoryButton": "메모리",
     "exportFailed": "내보내기 실패: {error}",
     "memory": {

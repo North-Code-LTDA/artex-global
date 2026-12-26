@@ -327,7 +327,9 @@ export function CapabilityProfilesPanel() {
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-muted-foreground">{t("budgetEstimates.defaultPolicy")}</span>
-                    <span className="font-mono">{t("budgetEstimates.unlimited")}</span>
+                    <span className="font-mono">
+                      {estimates?.default_preset?.name || t("budgetEstimates.unlimited")}
+                    </span>
                   </div>
                 </div>
                 <div className="text-muted-foreground text-xs">

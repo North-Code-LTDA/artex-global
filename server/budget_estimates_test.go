@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"testing"
+
+	"github.com/Autumn-27/artex/db"
 )
 
 func TestBudgetEstimatesDefaultUnlimitedAndP13Calibration(t *testing.T) {
@@ -86,5 +88,62 @@ func TestBudgetEstimatesAPITokenReadScope(t *testing.T) {
 	}
 	if _, ok := apiTokenScopeForRequest(http.MethodPut, "/api/budget/estimates"); ok {
 		t.Fatal("PUT /api/budget/estimates must not be exposed to API tokens")
+	}
+}
+
+func TestP13BudgetTelemetryAggregationAndEstimator(t *testing.T) {
+	f := newP4Fixture(t)
+	pg := f.pg
+	if err := pg.EnsureLLMUsageTable(); err != nil {
+		t.Fatalf("ensure llm_usage: %v", err)
+	}
+	worker := "p13-telemetry-worker"
+	taskKey := "p13-telemetry-task"
+	if _, err := pg.Exec(`DELETE FROM llm_usage WHERE worker=$1 OR task_id=$2`, worker, taskKey); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pg.Exec(`DELETE FROM llm_usage WHERE worker=$1 OR task_id=$2`, worker, taskKey)
+	})
+	base, err := pg.BudgetTelemetry(context.Background())
+	if err != nil {
+		t.Fatalf("baseline telemetry: %v", err)
+	}
+	if _, err := pg.Exec(`
+INSERT INTO llm_usage(task_id, worker, model, profile_name, latency_ms, input_tokens, output_tokens, cache_read, cache_write, status)
+VALUES ($1,$2,'m','p',1000,100000,5000,80000,0,'ok'),
+       ($1,$2,'m','p',3000,200000,10000,160000,0,'ok')`, taskKey, worker); err != nil {
+		t.Fatal(err)
+	}
+	after, err := pg.BudgetTelemetry(context.Background())
+	if err != nil {
+		t.Fatalf("telemetry after insert: %v", err)
+	}
+	if after.Calls-base.Calls != 2 || after.TotalTokens-base.TotalTokens != 555000 {
+		t.Fatalf("telemetry delta wrong: calls=%d tokens=%d", after.Calls-base.Calls, after.TotalTokens-base.TotalTokens)
+	}
+	var got *db.LLMWorkerUsage
+	for i := range after.ByWorker {
+		if after.ByWorker[i].Worker == worker {
+			got = &after.ByWorker[i]
+			break
+		}
+	}
+	if got == nil || got.Calls != 2 || got.InputTokens != 300000 || got.OutputTokens != 15000 || got.CacheReadTokens != 240000 {
+		t.Fatalf("by_worker row wrong: %+v", got)
+	}
+	if got.AvgTokensPerCall != 277500 {
+		t.Fatalf("avg tokens/call=%v want 277500", got.AvgTokensPerCall)
+	}
+
+	resp := f.s.budgetEstimatesResponse(context.Background())
+	if resp == nil || resp.Telemetry == nil || resp.Telemetry.Calls < after.Calls {
+		t.Fatalf("estimator telemetry not wired: %+v", resp)
+	}
+	if resp.Baseline["source"] != "llm_usage_with_generous_floors" {
+		t.Fatalf("baseline source=%v want llm_usage_with_generous_floors", resp.Baseline["source"])
+	}
+	if resp.Baseline["input_tokens_per_call"].(int64) < 150000 {
+		t.Fatalf("estimator did not raise input floor from telemetry: %v", resp.Baseline)
 	}
 }

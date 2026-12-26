@@ -4184,7 +4184,6 @@
     "exclusionsCount": "{count} exclusiones",
     "budgetSummary": "tiempo {time} · tokens {tokens} · costo {cost}",
     "usageSummary": "tokens usados {tokensUsed} / reservados {tokensReserved}",
-    "budgetRequired": "Al menos un presupuesto duro debe ser mayor que cero.",
     "memoryButton": "Memoria",
     "exportFailed": "Error al exportar: {error}",
     "memory": {

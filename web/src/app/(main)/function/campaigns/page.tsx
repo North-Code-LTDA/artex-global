@@ -69,8 +69,8 @@ export default function CampaignsPage() {
   const [taskTime, setTaskTime] = React.useState("");
   const [taskTokens, setTaskTokens] = React.useState("");
   const [taskCost, setTaskCost] = React.useState("");
-  const [stagEnabled, setStagEnabled] = React.useState(true);
-  const [stagWindow, setStagWindow] = React.useState("1800");
+  const [stagEnabled, setStagEnabled] = React.useState(false);
+  const [stagWindow, setStagWindow] = React.useState("");
 
   const [programPolicies, setProgramPolicies] = React.useState<Policy[]>([]);
   const [memoryProgram, setMemoryProgram] = React.useState<number | null>(null);
@@ -267,6 +267,10 @@ export default function CampaignsPage() {
     setTaskTime(p.task_time_seconds > 0 ? String(p.task_time_seconds) : "");
     setTaskTokens(p.task_max_tokens > 0 ? String(p.task_max_tokens) : "");
     setTaskCost("");
+    // The P13 calibration preset is explicit budget guidance; stagnation is
+    // operator opt-in and must not silently stop the evaluation run.
+    setStagEnabled(false);
+    setStagWindow("");
     toast.success(t("calibrationPresetApplied"));
   }
 

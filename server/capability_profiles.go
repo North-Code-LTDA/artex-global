@@ -293,6 +293,16 @@ func (s *Server) explicitBoolSetting(key string) (bool, bool) {
 }
 
 func (s *Server) capabilityFeatureValue(feature, mode string) (bool, string) {
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return false, "unavailable"
+	}
+	return s.capabilityFeatureValueSnapshot(feature, mode, s.loadCapabilityOverrides(), s.capabilityPrerequisites())
+}
+
+// capabilityFeatureValueSnapshot resolves a feature against an already-loaded
+// override map and prerequisite snapshot (avoids repeated DB reads in the
+// budget estimator capability loop).
+func (s *Server) capabilityFeatureValueSnapshot(feature, mode string, overrides capabilityProfilesOverride, prereq map[string]bool) (bool, string) {
 	mode = normalizeCapabilityMode(mode)
 	if s == nil || s.m == nil || s.m.pg == nil {
 		return false, "unavailable"
@@ -301,7 +311,7 @@ func (s *Server) capabilityFeatureValue(feature, mode string) (bool, string) {
 	if isSandboxUnsupportedCapability(feature) {
 		return false, origin
 	}
-	ov, hasOverride := s.loadCapabilityOverrides()[mode]
+	ov, hasOverride := overrides[mode]
 	if hasOverride && ov.Features != nil {
 		if p, ok := ov.Features[feature]; ok && p != nil {
 			val, origin = *p, "override"
@@ -316,7 +326,6 @@ func (s *Server) capabilityFeatureValue(feature, mode string) (bool, string) {
 		}
 	}
 	// Kill switch is a hard boundary and always wins (including raw_sockets).
-	prereq := s.capabilityPrerequisites()
 	if prereq["egress_kill_switch"] && (feature == CapFeatureToolchain || feature == CapFeatureActiveTools ||
 		feature == CapFeatureNonProxyTools || feature == CapFeatureWebSearch || feature == CapFeatureMCPTools ||
 		feature == CapFeatureRawSockets || feature == CapFeatureNetworkSessions) {

@@ -4184,7 +4184,6 @@
     "exclusionsCount": "{count} exclusões",
     "budgetSummary": "tempo {time} · tokens {tokens} · custo {cost}",
     "usageSummary": "tokens usados {tokensUsed} / reservados {tokensReserved}",
-    "budgetRequired": "Pelo menos um orçamento rígido da campanha deve ser maior que zero (tempo, tokens ou custo).",
     "memoryButton": "Memória",
     "exportFailed": "Falha ao exportar: {error}",
     "memory": {

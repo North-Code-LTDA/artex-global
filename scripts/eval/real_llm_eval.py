@@ -37,7 +37,8 @@ def now_iso():
 
 
 def is_loopback_host(host):
-    if host in ("localhost",):
+    host = (host or "").strip().strip("[]").lower()
+    if host == "localhost":
         return True
     try:
         return ipaddress.ip_address(host).is_loopback
@@ -45,14 +46,34 @@ def is_loopback_host(host):
         return False
 
 
+_LOCAL_LAB_V4 = (
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
+_LOCAL_LAB_V6 = (
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("fc00::/7"),
+)
+
+
 def is_local_lab_host(host):
-    if host in ("localhost",) or host.endswith(".localhost"):
+    """Accept only loopback, RFC1918 or IPv6 ULA lab hosts.
+
+    Link-local (169.254.0.0/16 / fe80::/10), cloud metadata, multicast,
+    unspecified and public hosts are rejected.
+    """
+    host = (host or "").strip().strip("[]").lower()
+    if host == "localhost" or host.endswith(".localhost"):
         return True
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return ip.is_loopback or ip.is_private or ip.is_link_local
+    if ip.version == 4:
+        return any(ip in net for net in _LOCAL_LAB_V4)
+    return any(ip in net for net in _LOCAL_LAB_V6)
 
 
 class ApiError(Exception):
@@ -161,9 +182,10 @@ def configure_instance(api, args):
     }
     limits = {}
     if args.deep_time and args.deep_time > 0:
-        # P13 calibration: deep-dive wall cap 2h by default in the eval profile
-        # (operator override recorded in the output; runtime token cap is the
-        # task/campaign BudgetGuard).
+        # P13 calibration: deep-dive wall budget 2h by default and as ceiling in
+        # the eval profile (operator override recorded in the output; runtime
+        # token cap is the task/campaign BudgetGuard — 50M is a reference target).
+        limits["deep_dive_default_duration_sec"] = int(args.deep_time)
         limits["deep_dive_max_duration_sec"] = int(args.deep_time)
     if limits:
         for mode in profiles:
@@ -198,7 +220,9 @@ def ensure_scope(api, labs, run_tag):
     seen = set()
     scope = []
     for lab in labs:
-        host = lab["host"]
+        host = lab["host"].strip("[]").lower()
+        if host in ("localhost", "::1"):
+            host = "127.0.0.1"  # localhost/::1 scope == explicit loopback IPv4
         if host in seen:
             continue
         seen.add(host)
@@ -207,11 +231,17 @@ def ensure_scope(api, labs, run_tag):
             scope.append({"kind": "ip", "value": str(ip)})
         except ValueError:
             scope.append({"kind": "domain", "value": host})
+    if not scope:
+        raise ApiError("no lab scope entries")
     company = api.post("/api/companies", {
         "name": f"P13 Eval Lab {run_tag}",
         "scope": scope,
     })
     company_id = company.get("id")
+    if not company_id:
+        raise ApiError(f"company creation did not return id: {company}")
+    if int(company.get("scope_invalid", 0) or 0) != 0 or int(company.get("scope_added", 0) or 0) <= 0:
+        raise ApiError(f"company scope rejected/invalid: {company}")
     program = api.post("/api/programs", {
         "company_id": company_id,
         "name": f"P13 Eval Program {run_tag}",
@@ -292,7 +322,6 @@ def collect_task_metrics(api, pg, task_id, campaign_id, started_wall):
         "status": task.get("status"),
         "paused": task.get("paused"),
         "queued": task.get("queued"),
-        "timeout_seconds": task.get("timeout_seconds"),
         "created_at": task.get("created_at"),
         "completed_at": task.get("completed_at"),
         "stop_reason": state.get("stop_reason", ""),
@@ -389,19 +418,29 @@ def collect_task_metrics(api, pg, task_id, campaign_id, started_wall):
         }
     else:
         # API-only fallback: llm/records/by-model?task=<task_id>
+        totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0,
+                  "cache_write_tokens": 0, "total_tokens": 0, "calls": 0, "latency_ms_sum": 0}
         try:
             data = api.get(f"/api/llm/records/by-model?task={urllib.parse.quote(tid)}")
             for m in data.get("models", []):
-                tok = int(m.get("input_tokens", 0)) + int(m.get("output_tokens", 0)) + int(m.get("cache_read_tokens", 0)) + int(m.get("cache_write_tokens", 0))
+                calls = int(m.get("calls", 0) or 0)
+                inp = int(m.get("input_tokens", 0) or 0)
+                out = int(m.get("output_tokens", 0) or 0)
+                cr = int(m.get("cache_read_tokens", 0) or 0)
+                cw = int(m.get("cache_write_tokens", 0) or 0)
+                tok = inp + out + cr + cw
                 by_model.append({
-                    "model": m.get("model", "unknown"), "calls": int(m.get("calls", 0)),
-                    "input_tokens": int(m.get("input_tokens", 0)), "output_tokens": int(m.get("output_tokens", 0)),
-                    "cache_read_tokens": int(m.get("cache_read_tokens", 0)), "cache_write_tokens": int(m.get("cache_write_tokens", 0)),
+                    "model": m.get("model", "unknown"), "calls": calls,
+                    "input_tokens": inp, "output_tokens": out,
+                    "cache_read_tokens": cr, "cache_write_tokens": cw,
                     "total_tokens": tok,
                 })
-                totals["calls"] = totals.get("calls", 0) + int(m.get("calls", 0))
-                for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "total_tokens"):
-                    totals[k] = totals.get(k, 0) + int(m.get(k, 0))
+                totals["calls"] += calls
+                totals["input_tokens"] += inp
+                totals["output_tokens"] += out
+                totals["cache_read_tokens"] += cr
+                totals["cache_write_tokens"] += cw
+                totals["total_tokens"] += tok
         except ApiError:
             pass
 
@@ -436,23 +475,23 @@ def wait_task(api, pg, task_id, campaign_id, started_wall, args, max_wait):
         state = api.get(f"/api/tasks/{task_id}/campaign-state")
         stop_reason = state.get("stop_reason") or ""
         usage = (state.get("usage") or {}).get("task") or {}
-        snapshot = (status, stop_reason, usage.get("tokens_consumed"), usage.get("time_elapsed_seconds"))
+        snapshot = (status, stop_reason, usage.get("tokens_used"), usage.get("time_elapsed_seconds"))
         if snapshot != last:
             print(f"[eval] task {task_id}: status={status} stop={stop_reason or '-'} "
-                  f"tokens_used={usage.get('tokens_consumed', 0)} elapsed={usage.get('time_elapsed_seconds', 0)}s", flush=True)
+                  f"tokens_used={usage.get('tokens_used', 0)} elapsed={usage.get('time_elapsed_seconds', 0)}s", flush=True)
             last = snapshot
         if status in terminal:
-            return
+            return False
         if time.time() >= deadline:
             # Safety stop: pause the task so an over-budget wall run cannot keep burning tokens.
+            pause_err = None
             try:
                 api.post(f"/api/tasks/{task_id}/control", {"action": "pause"})
             except ApiError as e:
+                pause_err = str(e)
                 print(f"[eval] task {task_id}: pause fallback failed: {e}", file=sys.stderr)
-            hist = state.get("history") or []
-            if not hist:
-                print(f"[eval] task {task_id}: max-wait reached; paused", flush=True)
-            return
+            print(f"[eval] task {task_id}: max-wait reached; paused (err={pause_err})", flush=True)
+            return True
         time.sleep(max(1, int(args.poll_seconds)))
 
 
@@ -477,7 +516,7 @@ def main():
     ap.add_argument("--deep-tokens", type=int, default=P13_DEEP_TOKENS)
     ap.add_argument("--deep-time", type=int, default=P13_DEEP_TIME)
     ap.add_argument("--task-timeout-seconds", type=int, default=0,
-                    help="per-task timeout_seconds (0 = use --task-time); explicit override for short smoke")
+                    help="per-task legacy timeout_seconds override (0 = rely on campaign/task budget)")
     ap.add_argument("--max-wait-seconds", type=int, default=0,
                     help="wall safety cap per task (0 = task timeout + 120s)")
     ap.add_argument("--poll-seconds", type=int, default=5)
@@ -493,6 +532,10 @@ def main():
     parsed = urllib.parse.urlparse(args.artex_url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname or not is_loopback_host(parsed.hostname):
         raise SystemExit("--artex-url must be a loopback URL")
+    if parsed.username or parsed.password:
+        raise SystemExit("credentials in --artex-url are not allowed")
+    if parsed.query or parsed.fragment:
+        raise SystemExit("--artex-url must not contain query/fragment")
     labs = parse_labs(args.lab)
     if args.only:
         wanted = {x.strip().lower() for x in args.only.split(",") if x.strip()}
@@ -528,8 +571,16 @@ def main():
     print(f"[eval] campaign={campaign_id} company={company_id} program={program_id} policy={policy_id} "
           f"arm={args.arm} labs={[l['name'] for l in labs]}", flush=True)
 
-    task_timeout = int(args.task_timeout_seconds) if int(args.task_timeout_seconds) > 0 else int(args.task_time)
-    max_wait = int(args.max_wait_seconds) if int(args.max_wait_seconds) > 0 else task_timeout + 300
+    task_timeout = int(args.task_timeout_seconds) if int(args.task_timeout_seconds) > 0 else 0
+    if int(args.max_wait_seconds) > 0:
+        max_wait = int(args.max_wait_seconds)
+    elif task_timeout > 0:
+        max_wait = task_timeout + 300
+    elif int(args.task_time) > 0:
+        max_wait = int(args.task_time) + 300
+    else:
+        max_wait = 3600
+    max_wait_hits = []
     tasks_out = []
     for lab in labs:
         for seed in range(1, max(1, int(args.seeds)) + 1):
@@ -550,13 +601,16 @@ def main():
             created = api.post("/api/tasks", body)
             task_id = int(created["id"])
             print(f"[eval] started task {task_id} lab={lab['name']} seed={seed} target={lab['url']}", flush=True)
-            wait_task(api, pg, task_id, campaign_id, started, args, max_wait)
+            max_wait_hit = wait_task(api, pg, task_id, campaign_id, started, args, max_wait)
             metrics = collect_task_metrics(api, pg, task_id, campaign_id, started)
             metrics.update({
                 "lab": lab["name"], "seed": seed, "arm": args.arm,
                 "target_url": lab["url"], "goal": body["goal"], "description": desc,
-                "task_timeout_seconds": task_timeout,
+                "task_timeout_seconds": task_timeout or None,
+                "max_wait_hit": bool(max_wait_hit),
             })
+            if max_wait_hit:
+                max_wait_hits.append(task_id)
             tasks_out.append(metrics)
             print(f"[eval] done task {task_id} lab={lab['name']} status={metrics['status']} "
                   f"stop={metrics['stop_reason'] or '-'} tokens={metrics['tokens'].get('total_tokens', 0)} "
@@ -597,6 +651,7 @@ def main():
             "deep_dive_tokens": int(args.deep_tokens),
             "deep_dive_time_seconds": int(args.deep_time),
             "task_timeout_override_seconds": int(args.task_timeout_seconds) if int(args.task_timeout_seconds) > 0 else None,
+            "max_wait_hit_tasks": max_wait_hits,
             "max_cost_usd": 0,
             "pricing": "empty/zero (no USD cap; monitor provider panel)",
         },
@@ -643,8 +698,10 @@ def main():
             f.write("\n".join(lines) + "\n")
     print(json.dumps({"tasks": len(tasks_out), "total_tokens": totals["total_tokens"],
                       "findings": totals["findings"], "verified": totals["verified_findings"]}, ensure_ascii=False))
-    if totals["total_tokens"] > int(args.campaign_tokens):
+    if int(args.campaign_tokens) > 0 and totals["total_tokens"] > int(args.campaign_tokens):
         raise SystemExit("total token budget exceeded calibration guard")
+    if max_wait_hits:
+        raise SystemExit(f"max-wait safety cap reached for tasks {max_wait_hits}")
 
 
 if __name__ == "__main__":

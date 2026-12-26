@@ -13,18 +13,21 @@
   configuráveis; avisos/soft/hard só existem quando o operador define valores positivos.
 - **Calibração inicial P13 (preset explícito, não é limite final):**
   - campanha: **1.000.000.000 tokens** totais (sem teto USD/pricing);
-  - task/run: **100.000.000 tokens** e **3h (10.800s)**;
-  - deep-dive: **50.000.000 tokens** e **2h (7.200s)** configuráveis/override;
+  - task/run: **100.000.000 tokens** e **3h (10.800s)** aplicados pelo BudgetGuard/campaign evaluator;
+  - deep-dive: envelope de calibração **50.000.000 tokens / 2h** (referência de monitoramento;
+    o teto de tokens efetivamente aplicado é o BudgetGuard da task/campanha de 100M e o
+    tempo é configurável via `deep_dive_default_duration_sec`/`deep_dive_max_duration_sec`,
+    ajustados para 2h no harness de eval; não há um contador separado de 50M por deep-dive);
   - se 1B não bastar: **parar e solicitar autorização** ao usuário (registrar consumo).
 
 ## Fórmula do estimador (`GET /api/budget/estimates`)
 ```
-tokens_por_chamada = max(16384, avg_input_por_call) + max(2048, avg_output_por_call)
+tokens_por_chamada = max(32768, avg_input_por_call) + max(3072, avg_output_por_call)
 base_chamadas_task = planner 18 (6 rodadas x 3) + worker 64 (8 intents x 8)
                    + verification 8 + reporter 2 + outros 4
-chamadas_task(mode) = (base + Σ deltas das features habilitadas no perfil do modo
-                       + deep_dive_default_turns) x multiplicador_modo
-tokens_task(mode)  = chamadas_task x tokens_por_chamada x multiplicador_modo
+chamadas_task(mode) = base + Σ deltas das features habilitadas no perfil do modo
+                      + deep_dive_default_turns        (sem multiplicador de modo)
+tokens_task(mode)   = chamadas_task x tokens_por_chamada x multiplicador_modo
 deltas chamadas/task (por feature habilitada):
   recon_ingest +4 worker; toolchain +16 worker; active_tools +8 worker;
   finding_verification +8 verification; non_proxy_tools +4 worker;
@@ -36,9 +39,12 @@ multiplicadores de modo: bounty 1.00, pentest 1.15, redteam 1.25.
   distintas, P50/P90 tokens por task e por worker); com telemetria vazia usa pisos
   conservadores 32768 input + 3072 output por chamada. Os pisos nunca encolhem abaixo dos
   defaults (presets generosos).
-- Preset por modo: `campaign_max_tokens >= max(1B, 30x chamadas x tokens/chamada arredondado
-  para 100M)`; `task_max_tokens >= max(100M, 10x ... arredondado para 10M)`; time
-  task 10800s, deep-dive 50M/7200s; `max_cost_usd=0`.
+- Preset por modo: `campaign_max_tokens >= max(1B, 30x tokens_task(mode) arredondado
+  para 100M)`; `task_max_tokens >= max(100M, 10x tokens_task(mode) arredondado para 10M)`;
+  time task 10800s; deep-dive 50M/7200s (referência); `max_cost_usd=0`.
+- O campo `estimated_calls_per_task` é o número de chamadas antes do multiplicador de
+  tokens; o multiplicador de modo (bounty 1.00/pentest 1.15/redteam 1.25) incide somente
+  na conversão para tokens, como no código (`server/budget_estimates.go`).
 - Exposição: `GET /api/budget/estimates` (API token scope `read`), campo
   `budget_estimates` em `GET /api/capabilities`, e painel `CapabilityProfilesPanel`
   (estimativa por modo/papel, presets e telemetria) nos 6 locales. UI de campanhas permite

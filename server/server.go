@@ -626,14 +626,15 @@ func (s *Server) agentMaxTurns(key string) int {
 }
 
 // agentRunSeconds returns the configured wall-clock run budget (seconds) for an
-// agent key (0 = unlimited; 1200 fallback when no DB or no row, matching schema).
+// agent key (0 = unlimited; no DB/no row also falls back to unlimited, matching
+// the schema/seed default).
 func (s *Server) agentRunSeconds(key string) int {
-	if s.m.pg == nil {
-		return 1200
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return 0
 	}
 	a, err := s.m.pg.GetAgentByKey(key)
 	if err != nil || a == nil {
-		return 1200
+		return 0
 	}
 	return a.RunSecs
 }
@@ -1855,6 +1856,42 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	// Testing a stored profile by id alone must use that profile's full endpoint
+	// config (provider/format, model, base_url, proxy, thinking/reasoning,
+	// streaming, session header and key); only fields explicitly supplied in the
+	// request override the stored values.
+	if req.ProfileID != nil {
+		if p, err := s.m.pg.ProfileByID(*req.ProfileID); err == nil && p != nil {
+			if strings.TrimSpace(req.Provider) == "" {
+				req.Provider = p.Format
+			}
+			if strings.TrimSpace(req.Model) == "" {
+				req.Model = p.Model
+			}
+			if strings.TrimSpace(req.BaseURL) == "" {
+				req.BaseURL = p.BaseURL
+			}
+			if strings.TrimSpace(req.Proxy) == "" {
+				req.Proxy = p.Proxy
+			}
+			if strings.TrimSpace(req.APIKey) == "" {
+				req.APIKey = p.APIKey
+			}
+			if strings.TrimSpace(req.ThinkingType) == "" {
+				req.ThinkingType = p.ThinkingType
+			}
+			if strings.TrimSpace(req.ReasoningEffort) == "" {
+				req.ReasoningEffort = p.ReasoningEffort
+			}
+			if req.Streaming == nil {
+				stream := p.Streaming
+				req.Streaming = &stream
+			}
+			if strings.TrimSpace(req.SessionHeaderKey) == "" {
+				req.SessionHeaderKey = p.SessionHeaderKey
+			}
+		}
+	}
 	cfg := agent.ConfigFrom(req.Provider, req.Model, req.BaseURL, req.APIKey, req.Proxy)
 	// mirror production: send the SAME thinking params so a provider that rejects the
 	// reasoning_effort/thinking field fails the test too (no false "test ok, run 400").
@@ -1870,18 +1907,6 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 	// 直接 400，必须在测试路径上也带上，否则"对话通、测试 400"。
 	cfg.SessionHeaderKey = req.SessionHeaderKey
 	// API Key 解析优先级：表单输入 > 指定 profile 存的 key > 全局配置的 key。
-	// 已存 profile 的 key 不回传浏览器，所以测试已存配置时表单为空，需从 DB 取。
-	// 会话头名同理：表单未带时用已存 profile 的值兜底。
-	if req.ProfileID != nil && (cfg.APIKey == "" || cfg.SessionHeaderKey == "") {
-		if p, err := s.m.pg.ProfileByID(*req.ProfileID); err == nil && p != nil {
-			if cfg.APIKey == "" {
-				cfg.APIKey = p.APIKey
-			}
-			if cfg.SessionHeaderKey == "" {
-				cfg.SessionHeaderKey = p.SessionHeaderKey
-			}
-		}
-	}
 	if cfg.APIKey == "" {
 		s.cfgMu.Lock()
 		cfg.APIKey = s.llmCfg.APIKey

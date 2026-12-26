@@ -69,8 +69,11 @@ Checklist mínimo:
 - Confirmar profile ativo (id/name/model/base_url) via `GET /api/llm/profiles`; o perfil de
   produção é `OpenCode Go — DeepSeek V4.1 Flash (Max)`, modelo `deepseek-v4.1-flash`,
   `session_header_key=x-opencode-session`, `max_tokens=65536`, streaming on.
-- Testar conexão: `POST /api/llm/test` com `{"profile_id": <id>}` (não enviar chave no
-  corpo; usa a chave armazenada server-side). Resultado esperado: `ok` com resposta curta.
+- Testar conexão: `POST /api/llm/test` com `{"profile_id": <id>}` (o servidor completa
+  provider/model/base_url/proxy/thinking/reasoning/streaming/session_header_key/chave a
+  partir do perfil armazenado; campos explícitos no corpo sobrescrevem; nunca enviar
+  segredo no corpo). Resultado esperado: `ok` com resposta curta. Alternativamente enviar
+  o payload completo como a UI (`provider`, `model`, `base_url`, `profile_id`, etc.).
 - Confirmar `llm_pool_enabled`/failover conforme desejado; chamadas são metradas em
   `llm_usage` (tokens por papel/task) e visíveis em `/api/tokens/usage`.
 
@@ -111,8 +114,9 @@ Checklist mínimo:
   escopo/RoE próprio) com descrição/alvo explícitos, `seed_first_intent` conforme estratégia;
   conferir Company scope/site criado pelo `seed` e `GET /api/tasks/{id}/campaign-state`.
 - Monitorar tokens em `GET /api/tokens/usage` / `llm_usage` e consumo/provider; se atingir o
-  limite de calibração (1B total / 100M task / 3h / deep-dive 50M/2h), **parar** e pedir
-  autorização ao usuário com consumo/resultados normalizados.
+  envelope de calibração (1B total / 100M task / 3h; referência deep-dive 50M/2h com teto
+  de tempo configurado em `deep_dive_default_duration_sec`/`deep_dive_max_duration_sec`),
+  **parar** e pedir autorização ao usuário com consumo/resultados normalizados.
 - Verificar pipeline: findings no `GET /api/campaigns/{id}/findings`, verificação
   independente (`finding_verifications`), evidência/bundles, relatórios.
 

@@ -4184,7 +4184,6 @@
     "exclusionsCount": "{count} exclusions",
     "budgetSummary": "time {time} · tokens {tokens} · cost {cost}",
     "usageSummary": "tokens used {tokensUsed} / reserved {tokensReserved}",
-    "budgetRequired": "At least one campaign hard budget must be greater than zero (time, tokens or cost).",
     "memoryButton": "Memory",
     "exportFailed": "Export failed: {error}",
     "memory": {

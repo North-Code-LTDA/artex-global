@@ -4184,7 +4184,6 @@
     "exclusionsCount": "除外 {count} 件",
     "budgetSummary": "時間 {time} · トークン {tokens} · 費用 {cost}",
     "usageSummary": "使用トークン {tokensUsed} / 予約 {tokensReserved}",
-    "budgetRequired": "少なくとも1つのハード予算を0より大きくしてください。",
     "memoryButton": "メモリ",
     "exportFailed": "エクスポート失敗: {error}",
     "memory": {

@@ -4184,7 +4184,6 @@
     "exclusionsCount": "{count} 个排除项",
     "budgetSummary": "时间 {time} · Token {tokens} · 成本 {cost}",
     "usageSummary": "已用 Token {tokensUsed} / 预留 {tokensReserved}",
-    "budgetRequired": "至少一个活动硬预算必须大于 0。",
     "memoryButton": "记忆",
     "exportFailed": "导出失败：{error}",
     "memory": {

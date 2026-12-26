@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"net/http"
 	"time"
@@ -11,6 +12,9 @@ import (
 
 // P13 calibration guard (explicit preset, never a default hard cap).
 const (
+	budgetInputFloor  int64 = 32768
+	budgetOutputFloor int64 = 3072
+
 	p13CalibrationTotalTokens    int64 = 1_000_000_000
 	p13CalibrationTaskTokens     int64 = 100_000_000
 	p13CalibrationTaskSeconds    int64 = 10_800 // 3h
@@ -85,7 +89,7 @@ func (s *Server) budgetEstimatesResponse(ctx context.Context) *budgetEstimatesRe
 			telemetry.Error = "telemetry query failed; using conservative fallback assumptions"
 		}
 	}
-	inputPerCall, outputPerCall := int64(32768), int64(3072)
+	inputPerCall, outputPerCall := budgetInputFloor, budgetOutputFloor
 	source := "fallback_conservative"
 	if telemetry.Calls > 0 {
 		avgIn := telemetry.InputTokens / telemetry.Calls
@@ -150,6 +154,8 @@ func (s *Server) budgetEstimatesResponse(ctx context.Context) *budgetEstimatesRe
 		return int64(math.Round(float64(calls) * float64(tokensPerCall) * mult))
 	}
 
+	ovSnapshot := s.loadCapabilityOverrides()
+	prereqSnapshot := s.capabilityPrerequisites()
 	modes := map[string]budgetModeEstimate{}
 	for _, mode := range []string{db.EngagementModeBounty, db.EngagementModePentest, db.EngagementModeRedteam} {
 		mult := modeMultipliers[mode]
@@ -158,7 +164,8 @@ func (s *Server) budgetEstimatesResponse(ctx context.Context) *budgetEstimatesRe
 		}
 		enabled := map[string]bool{}
 		for _, f := range capabilityFeatureKeys {
-			enabled[f] = s.capabilityFeatureEnabled(f, mode)
+			v, _ := s.capabilityFeatureValueSnapshot(f, mode, ovSnapshot, prereqSnapshot)
+			enabled[f] = v
 		}
 		byRole := map[string]int64{}
 		roleCalls := map[string]int64{}
@@ -215,10 +222,19 @@ func (s *Server) budgetEstimatesResponse(ctx context.Context) *budgetEstimatesRe
 		}
 	}
 
+	providerName := "Active LLM profile (configured in DB; never hardcoded in the estimator)"
+	if s != nil && s.m != nil && s.m.pg != nil {
+		if p, err := s.m.pg.ActiveProfile(); err == nil && p != nil && p.Name != "" {
+			providerName = p.Name
+			if p.Model != "" {
+				providerName += " / " + p.Model
+			}
+		}
+	}
 	return &budgetEstimatesResponse{
-		Formula:           "task_tokens ~= (base_role_calls + sum(feature_calls for enabled features) + deep_dive_default_turns) * tokens_per_call * mode_multiplier; tokens_per_call = max(16384, avg_input/call) + max(2048, avg_output/call); campaign/task caps are applied only when >0 (0 = unlimited).",
+		Formula:           fmt.Sprintf("tokens_task ~= (base_role_calls + sum(feature_calls for enabled features) + deep_dive_default_turns) * tokens_per_call * mode_multiplier; tokens_per_call = max(%d, avg_input/call) + max(%d, avg_output/call); campaign/task caps are applied only when >0 (0 = unlimited).", budgetInputFloor, budgetOutputFloor),
 		Policy:            "Budgets are optional and configurable. All-zero/empty campaign/task caps mean unlimited; max_cost_usd/pricing may stay empty (no USD cap). Hard caps only restrict when the operator sets positive values; the P13 calibration preset is an explicit evaluation guard, not a default. Monitor real provider consumption in the provider panel.",
-		Provider:          "Active LLM profile (OpenCode Go — DeepSeek V4.1 Flash (Max) in production; never hardcoded in the estimator).",
+		Provider:          providerName,
 		DefaultPreset:     defaultPreset,
 		CalibrationPreset: calibrationPreset,
 		Baseline: map[string]any{
@@ -232,7 +248,7 @@ func (s *Server) budgetEstimatesResponse(ctx context.Context) *budgetEstimatesRe
 		Telemetry: telemetry,
 		Modes:     modes,
 		Assumptions: []string{
-			"planner: 6 rounds x 3 calls/round (18 calls); worker: 8 intents x 8 calls (64); verification: 8 calls; reporter: 2; goals/compaction/other: 4.",
+			"planner: 6 rounds x 3 calls/round (18 calls); worker: 8 intents x 8 calls (64); verification: 8 calls; reporter: 2; goals/compaction/other: 4; estimated_calls_per_task is not multiplied by mode_multiplier (the multiplier applies to tokens).",
 			"Feature deltas (calls/task): recon_ingest +4 worker; toolchain +16 worker; active_tools +8 worker; finding_verification +8 verification; non_proxy_tools +4 worker; web_search +6 worker; mcp_tools +8 worker; raw_sockets +4 worker; network_sessions +4 worker; deep_dive = deep_dive_default_turns configured for the mode.",
 			"Mode multipliers: bounty 1.00, pentest 1.15, redteam 1.25.",
 			"Fallback floors are deliberately generous when telemetry is empty or small: 32768 input + 3072 output tokens/call.",

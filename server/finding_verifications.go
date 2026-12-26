@@ -118,7 +118,8 @@ func (s *Server) findingVerificationTools() []actool.CoreTool {
 }
 
 // migrateVerifierZeroLimits runs once to lift the legacy seeded verifier caps
-// (8 turns / 300s) for existing installs; operator-edited values are preserved.
+// (8 turns / 300s) for existing installs. Each legacy default axis is cleared
+// independently, while non-default operator edits and other agents are kept.
 func (s *Server) migrateVerifierZeroLimits(tx *sql.Tx) error {
 	const flag = "p13_verifier_zero_limit_v1"
 	var done string
@@ -129,8 +130,10 @@ func (s *Server) migrateVerifierZeroLimits(tx *sql.Tx) error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE agents SET max_turns=0, run_seconds=0
-WHERE key=$1 AND max_turns=8 AND run_seconds=300`, db.FindingVerifierAgentKey); err != nil {
+	if _, err := tx.Exec(`UPDATE agents
+SET max_turns = CASE WHEN max_turns = 8 THEN 0 ELSE max_turns END,
+    run_seconds = CASE WHEN run_seconds = 300 THEN 0 ELSE run_seconds END
+WHERE key = $1 AND (max_turns = 8 OR run_seconds = 300)`, db.FindingVerifierAgentKey); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`INSERT INTO settings(key,value) VALUES ($1,'true')
@@ -189,6 +192,11 @@ VALUES ($1,1,$2,'内置默认','system') RETURNING id`, id, agent.VerifierDefaul
 		}
 	}
 	if _, err = tx.Exec(`INSERT INTO settings(key,value) VALUES ($1,'true') ON CONFLICT(key) DO UPDATE SET value='true'`, flag); err != nil {
+		return err
+	}
+	// Fresh installs seed 0/0 directly, but still mark the P13 migration flag so
+	// later restarts never mistake an operator-configured 8/300 for legacy data.
+	if err = s.migrateVerifierZeroLimits(tx); err != nil {
 		return err
 	}
 	return tx.Commit()

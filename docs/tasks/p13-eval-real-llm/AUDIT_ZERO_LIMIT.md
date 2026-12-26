@@ -33,7 +33,7 @@ override auditado por perfil via `PUT /api/capabilities` (tabela `capability_aud
 
 | Feature | bounty | pentest | redteam | Classificação / justificativa |
 |---|---:|---:|---:|---|
-| `deep_dive` | ON | ON | ON | capacidade; 160 turnos/60m default, max 320/4h configurável (deep-dive P13: 50M/2h explícito no eval); paralelo sem cap de 1 ativo |
+| `deep_dive` | ON | ON | ON | capacidade; 160 turnos/60m default, max 320/4h configurável (P13 eval ajusta default/max de duração para 2h; 50M tokens é referência de calibração dentro do BudgetGuard de 100M/task); paralelo sem cap de 1 ativo |
 | `recon_ingest` | ON | ON | ON | capacidade; ingestão de recon com escopo/PII |
 | `toolchain` | ON | ON | ON | wrappers server-side (`artex-bounty-tool`) com escopo/RoE/DNS fail-closed; binários crus ocultos no sandbox |
 | `active_tools` | ON | ON | ON | scanners ativos via wrapper/proxy/guard |
@@ -54,7 +54,7 @@ Nenhum é um bloqueio fixo de capacidade; defaults são generosos/proteção do 
 | Limite | Default | Faixa | Finalidade |
 |---|---:|---|---|
 | `deep_dive_default_turns` / `max_turns` | 160 / 320 | 1..100000 | orçamento de turnos do hunter (operador) |
-| `deep_dive_default_duration_sec` / `max_duration_sec` | 3600 / 14400 | 60..86400 | tempo do deep-dive (operador); P13 eval usa 7200s |
+| `deep_dive_default_duration_sec` / `max_duration_sec` | 3600 / 14400 | 60..86400 | tempo do deep-dive (operador); P13 eval ajusta ambos para 7200s (2h) |
 | `toolchain_default_timeout_sec` / `max_timeout_sec` / `sqlmap_max_timeout_sec` | 300 / 1800 / 1200 | 5..7200 | timeouts de wrapper (host/processo) |
 | `toolchain_token_ttl_sec` | 14400 | 300..86400 | validade de grant/token do wrapper |
 | `toolchain_max_output_bytes` / `stderr_max_bytes` | 16 MiB / 1 MiB | 64 KiB..256 MiB / 16 KiB..64 MiB | proteção de memória/transcript |
@@ -125,10 +125,11 @@ Nenhum é um bloqueio fixo de capacidade; defaults são generosos/proteção do 
 ## 7. Flakes de teste
 - `server/test_tmpdir_test.go` (`testTempDir`) faz retry de `RemoveAll` para workers/goroutines
   residuais; todos os `t.TempDir()` do pacote `server` foram migrados para o helper
-  (208 ocorrências), eliminando a falha intermitente `TempDir RemoveAll: directory not
-  empty` sob carga.
+  (0 ocorrências restantes de `t.TempDir()` em `server/`), eliminando a falha intermitente
+  `TempDir RemoveAll: directory not empty` sob carga.
 - `db` mantém histórico de estado compartilhado sob execução completa paralela; validação
-  P13 roda `db` e suíte completa em banco limpo e registra resultado em `TEST_REPORT.md`.
+  P13 roda `db` e suíte completa em banco limpo e registra resultado em `TEST_REPORT.md`
+  (suíte completa `./db` PASS em banco limpo na QA P13).
 
 ## 8. Conclusão da auditoria
 - Nenhum default/bloqueio artificial de capacidade identificado além dos itens acima

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
@@ -437,7 +438,13 @@ func (s *Server) createGoals(ctx context.Context, t *Task, emit func(db.Activity
 	mode := t.lifecycleSnapshot().EngagementMode
 	s.engine.BeginLLMCall(t.ID)
 	goalRuntime := s.agentsForTask(t).runtime
-	decomposed := agent.DecomposeGoalsWithProviderForMode(ctx, goalRuntime, mode, s.m.dir, t.Goal, t.Description, as, t.Store, taskID, goalRuntime.nonStreaming(), goalRuntime.maxTokens(), emit, s.agentMaxTurns("goals"))
+	goalCtx := ctx
+	var goalCancel context.CancelFunc
+	if secs := s.agentRunSeconds("goals"); secs > 0 {
+		goalCtx, goalCancel = context.WithTimeout(ctx, time.Duration(secs)*time.Second)
+		defer goalCancel()
+	}
+	decomposed := agent.DecomposeGoalsWithProviderForMode(goalCtx, goalRuntime, mode, s.m.dir, t.Goal, t.Description, as, t.Store, taskID, goalRuntime.nonStreaming(), goalRuntime.maxTokens(), emit, s.agentMaxTurns("goals"))
 	s.engine.EndLLMCall(t.ID)
 	for _, g := range decomposed {
 		if strings.TrimSpace(g.Text) != "" {
