@@ -583,8 +583,12 @@ func (s *Server) reseedGoalsPrompt() {
 	if tmpl == "" {
 		return
 	}
-	// 全新库 seedPrompts 已 seed 最新默认 → 当前版本已等于代码默认,不必再追加重复版本。
-	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+	legacy, hasLegacy := agent.LegacyPromptFor(a.Key, db.EngagementModePentest)
+	if !hasLegacy {
+		return
+	}
+	// 全新库已是最新默认，或用户自定义过提示词 → 保留当前版本/覆盖，绝不覆盖自定义。
+	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && (cur == tmpl || strings.TrimSpace(cur) != strings.TrimSpace(legacy)) {
 		return
 	}
 	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
@@ -613,8 +617,12 @@ func (s *Server) reseedMainAgentPrompt() {
 	if tmpl == "" {
 		return
 	}
-	// 全新库 seedPrompts 已 seed 最新默认 → 当前版本已等于代码默认,不必再追加重复版本。
-	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+	legacy, hasLegacy := agent.LegacyPromptFor(a.Key, db.EngagementModePentest)
+	if !hasLegacy {
+		return
+	}
+	// 全新库已是最新默认，或用户自定义过提示词 → 保留当前版本/覆盖，绝不覆盖自定义。
+	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && (cur == tmpl || strings.TrimSpace(cur) != strings.TrimSpace(legacy)) {
 		return
 	}
 	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
@@ -644,8 +652,12 @@ func (s *Server) reseedPlannerPrompt() {
 	if tmpl == "" {
 		return
 	}
-	// 全新库 seedPrompts 已 seed 最新默认 → 当前版本已等于代码默认,不必再追加重复版本。
-	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+	legacy, hasLegacy := agent.LegacyPromptFor(a.Key, db.EngagementModePentest)
+	if !hasLegacy {
+		return
+	}
+	// 全新库已是最新默认，或用户自定义过提示词 → 保留当前版本/覆盖，绝不覆盖自定义。
+	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && (cur == tmpl || strings.TrimSpace(cur) != strings.TrimSpace(legacy)) {
 		return
 	}
 	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {
@@ -674,8 +686,12 @@ func (s *Server) reseedWorkerPrompt() {
 	if tmpl == "" {
 		return
 	}
-	// 全新库 seedPrompts 已 seed 最新默认 → 当前版本已等于代码默认,不必再追加重复版本。
-	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && cur == tmpl {
+	legacy, hasLegacy := agent.LegacyPromptFor(a.Key, db.EngagementModePentest)
+	if !hasLegacy {
+		return
+	}
+	// 全新库已是最新默认，或用户自定义过提示词 → 保留当前版本/覆盖，绝不覆盖自定义。
+	if cur, err := s.m.pg.CurrentPrompt(a.ID); err == nil && (cur == tmpl || strings.TrimSpace(cur) != strings.TrimSpace(legacy)) {
 		return
 	}
 	if _, err := s.m.pg.ResetPromptToDefault(a.ID, tmpl); err != nil {

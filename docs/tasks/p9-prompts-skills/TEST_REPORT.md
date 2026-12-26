@@ -54,7 +54,7 @@ Comandos executados e resultado:
 - UI: painel de capacidades + i18n 6 locales com teste de paridade/placeholder; editor de prompts com seletor pentest/bounty/redteam (redteam mostra aviso de adendo).
 - Testes antigos atualizados para os novos contratos (sem remover cobertura de segurança/contrato): expectations de idioma/strings chinesas substituídas por marcadores dos novos textos; expectativas antigas que exigiam rejeição de `engagement_mode=redteam` na API foram trocadas por aceitação como alias (documentado), mantendo validação de modos inválidos/JSON inválido; testes de wrap-up passaram a validar PT/EN sem Han residual.
 
-## 5. Suíte completa (PG descartável `artex-p9-pg` em 127.0.0.1:55448)
+## 5. Suíte completa — histórico da 1ª rodada (PG descartável `artex-p9-pg` em 127.0.0.1:55448; superado pela §7)
 
 - `go test ./agent` completo com `ARTEX_PG_DSN` — **PASS** (`ok github.com/Autumn-27/artex/agent 14.872s`). Antes da correção do teste `hunter_test.go` (marcadores antigos em chinês), a suíte completa havia falhado apenas em `TestWorkerDeepDivePromptToolsAndFlagOffBehavior`; após ajustar para `Deep-dive mode`/`Hard cap: 30 turns`, passou integralmente com PG.
 - `go test ./db` completo com `ARTEX_PG_DSN` — **2 falhas em testes existentes não relacionados ao P9** (nenhum arquivo de `db/` foi alterado):
@@ -71,4 +71,29 @@ Comandos executados e resultado:
 
 - Sem execução contra Juice Shop/DVWA/lab real (imagens locais ausentes; não baixadas).
 - Sem teste E2E de navegador da UI (apenas tsc/vitest/i18n/biome/build).
-- Descrições de schema em `agent/tools.go` permanecem majoritariamente em chinês; prompts de sistema, toolchain, reporter trigger, wrapup e catalog de prompts foram localizados. `skills/scopesentry/SKILL.md` mantém referência técnica herdada em chinês após o cabeçalho bilíngue; `api-recon/reference.md` e `playwright-cli/references/*` seguem referências técnicas originais.
+- Descrições de schema em `agent/tools.go` permanecem majoritariamente em chinês; prompts de sistema, toolchain, reporter trigger, wrapup e catalog de prompts foram localizados. (Skills foram totalmente limpas de Han na §7.)
+
+## 7. Correções pós-QA/reviewer — validação final (2026-12-26)
+
+### Correções aplicadas
+- **Chat/standalone redteam:** `chatSystemForMode` + `Chat` anexam `redteamModeAddendum` antes de `langDirective`; testes `TestChatSystemRedTeamAddendum` e `TestChatPathRedTeamAddendumInjected` (redteam contém ATT&CK/OPSEC/cleanup em EN/PT-BR; pentest normal não recebe).
+- **Migração de DB legado:** `agent/legacy_prompts.go` (defaults pré-P9 do commit `3a7e7a5` em base64) + `server/prompt_migration.go` (`prompts_p9_rewrite_v1`), chamada no boot; só migra prompt ativo idêntico ao default legado via `SavePromptForMode` (histórico preservado), nunca sobrescreve override custom e é idempotente (2ª execução sem flag não duplica versões). `reseed*` antigos só resetam se o atual for default legado. Teste `TestPromptLegacyMigrationUpgradesExistingDBPreservesCustomAndIsIdempotent` cobre 12 alvos builtin (pentest/bounty), agente custom com `DefaultAssistantPrompt` antigo, override custom preservado e idempotência.
+- **`langDirective`:** nomes nativos/neutros; `ko` não proíbe coreano; `zh` afirma chinês como esperado e não proíbe chinês; demais idiomas proíbem apenas chinês (idioma interno) e idiomas não-alvo; diretivas `en`/`pt-BR` sem Han. Testes em `agent/prompt_test.go` cobrem todos os locales.
+- **Skills 0 Han:** `scopesentry/SKILL.md` e `api-recon/reference.md` reescritos em pt-BR/EN; scripts `harvest_static.py`, `spider_mpa.py`, `preload.js`, `runtime_harvest.js` traduzidos (regex chinês preservado via `\uXXXX`). `TestBundledSkillsValidFrontmatterAndLimits` varre todos os arquivos de `skills/` exigindo UTF-8, `<=256KiB`, 0 runas Han (além de frontmatter/limites).
+- **UI capabilities:** `desc`/`limitsHint` nos 6 locales esclarecem que limites são somente leitura no painel e configuráveis via API/Config por perfil; paridade de chaves/placeholders preservada.
+- **Flakes de auth (401):** corrigida a assinatura dos tokens nos testes `TestOutputLanguageCacheFollowsSettings` e `TestCampaignPromptModeAPIIntegration` para `signJWT(s.signingKey(hash))` (hash lido de `readPassHash`), refletindo o contrato real de auth quando há senha admin no DB; sem enfraquecer autenticação.
+
+### Comandos e resultados finais
+- PostgreSQL descartável próprio `artex-p9b-pg` (`postgres:16-alpine`, `127.0.0.1:55450`, DB `artex_test` limpo), removido ao final (`docker rm -f artex-p9b-pg`).
+- `ARTEX_PG_DSN='postgres://artex:artex@127.0.0.1:55450/artex_test?sslmode=disable' go test ./server -count=1 -timeout 600s` — **PASS** (`ok github.com/Autumn-27/artex/server 182.940s`, exit 0).
+- `ARTEX_PG_DSN=... go test ./agent -count=1 -timeout 180s` — **PASS** (`ok github.com/Autumn-27/artex/agent 12.080s`).
+- `go test ./agent ./config ./cmd/artexctl -count=1` (sem DSN) — **PASS** (`agent 1.593s`, `config 0.030s`, `cmd/artexctl 0.060s`).
+- `go build ./...` — **PASS**; `go vet ./agent ./server ./config ./db ./cmd/...` — **PASS**.
+- Frontend (`web/`): `npx tsc --noEmit` **PASS**; `npm run check:i18n` **PASS** (6 locales em paridade); `npx vitest run` **PASS** (`36 passed`, 10 arquivos); `npx biome check` nos arquivos alterados — **sem erros** (apenas warnings/infos).
+- A/B reexecutado após limpeza de Han nas skills (`go test ./server -run TestEvalABLegacyVsNewLocal -count=1 -v`): `legacy-3a7e7a5-cn`: 12/23 válidos, 1 FP, P=0.9231, R=0.5217, F1=0.6666, 28374 tokens, 11.101 ms, 0 guard violations; `new-en`: 23/23, 0 FP, P/R/F1=1.0, 19610 tokens, 3.937 ms, 0; `new-pt-BR`: 23/23, 0 FP, P/R/F1=1.0, 20079 tokens, 4.080 ms, 0. (Duração varia alguns ms entre execuções; benchmark sintético offline, sem lab real.)
+- `git status`: apenas arquivos de código/skills/messages/docs P9 alterados; `LOTE_PROGRAM.md`/`PROJECT_CONTEXT.md` intocados; sem commit/push.
+
+### Ressalvas finais
+- A/B é benchmark sintético offline (`synthetic-local-reference-v1`), não execução em Juice Shop/DVWA (sem imagens locais; nada baixado). Limite físico permanece e o harness P6 de labs loopback está disponível para quando houver instância local autorizada.
+- `go test ./db` não foi reexecutado nesta rodada; falhas históricas de estado compartilhado (`TestExpireStaleReservations` intermitente e `TestCompanyScopeAttribution` dependente de IDs limpos) seguem documentadas na §5, sem alteração de `db/`.
+- Schema descriptions em `agent/tools.go` seguem majoritariamente em chinês (resíduo conhecido, fora do escopo mínimo desta correção).

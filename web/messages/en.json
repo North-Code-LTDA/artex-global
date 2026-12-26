@@ -4526,7 +4526,7 @@
   },
   "capabilities": {
     "title": "Per-mode capability profiles",
-    "desc": "Control capabilities (deep-dive, toolchain, verification, tools) and operational limits per engagement mode. Bounty hard-blocks and the egress kill switch always win.",
+    "desc": "Toggle capabilities (deep-dive, toolchain, verification, tools) per engagement mode. Profile limits are displayed below and configurable via API/Config; bounty hard-blocks and the egress kill switch always win.",
     "loading": "Loading profiles…",
     "loadFailed": "Failed to load profiles: {error}",
     "saved": "Capability profile updated",
@@ -4539,7 +4539,7 @@
     "hardBlocked": "Hard-blocked in bounty",
     "featuresTitle": "Features",
     "limitsTitle": "Per-mode limits",
-    "limitsHint": "Global limits use the minimum across modes and are marked Global. Fine-grained limit tuning is done via API/Config.",
+    "limitsHint": "Limits are read-only in this panel (configurable via API/Config per profile). Global limits use the minimum across modes and are marked Global.",
     "globalBadge": "Global",
     "overridesActive": "This profile has active overrides; use “Reset overrides” to return to defaults.",
     "mode": {

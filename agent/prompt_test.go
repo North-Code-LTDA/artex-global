@@ -3,6 +3,7 @@ package agent
 import (
 	"strings"
 	"testing"
+	"unicode"
 )
 
 func TestRenderSystemOverrideAndFallback(t *testing.T) {
@@ -88,7 +89,7 @@ func TestRenderSystemOverrideAndFallback(t *testing.T) {
 var langMarker = map[string]string{
 	"ko":    "한국어",
 	"en":    "English",
-	"zh":    "简体中文",
+	"zh":    "中文",
 	"es":    "Español",
 	"ja":    "日本語",
 	"pt-BR": "Português do Brasil",
@@ -101,6 +102,14 @@ var langMarker = map[string]string{
 // emit Chinese to the user" clause is present; for Chinese it is absent (Chinese
 // output is the goal there).
 func TestLangDirectiveLocalized(t *testing.T) {
+	hasHan := func(s string) bool {
+		for _, r := range s {
+			if unicode.Is(unicode.Han, r) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, code := range SupportedOutputLangs {
 		dir := langDirective(code)
 		if !strings.Contains(dir, langMarker[code]) {
@@ -115,14 +124,29 @@ func TestLangDirectiveLocalized(t *testing.T) {
 		if !strings.Contains(dir, "situation summary") && !strings.Contains(dir, "resumo de situação") {
 			t.Fatalf("%s: langDirective must name the planner situation summary as user-facing, got %q", code, dir)
 		}
-		// Non-Chinese display languages must forbid Chinese leakage; when the display
-		// language IS Chinese, that prohibition must be absent (Chinese is the goal).
-		hasNoZhClause := strings.Contains(dir, "Never emit Chinese") || strings.Contains(dir, "Não vaze chinês")
-		if code == "zh" && hasNoZhClause {
-			t.Fatalf("zh: directive must NOT forbid Chinese output when the display language is Chinese, got %q", dir)
+		// Only the internal/source language and non-target languages may be prohibited.
+		if strings.Contains(dir, "Never emit Korean") || strings.Contains(dir, "Não emita coreano") {
+			t.Fatalf("%s: directive must not prohibit its own target language: %q", code, dir)
 		}
-		if code != "zh" && !hasNoZhClause {
-			t.Fatalf("%s: langDirective must forbid leaking Chinese to the user, got %q", code, dir)
+		if !strings.Contains(dir, "any language other than") && !strings.Contains(dir, "qualquer idioma diferente de") {
+			t.Fatalf("%s: directive must prohibit languages other than the target: %q", code, dir)
+		}
+		switch code {
+		case "zh":
+			if strings.Contains(dir, "Never emit Chinese") || strings.Contains(dir, "prohibit Chinese") {
+				t.Fatalf("zh: directive must not prohibit Chinese output: %q", dir)
+			}
+			if !strings.Contains(dir, "Chinese is the target display language") {
+				t.Fatalf("zh: directive must affirm Chinese as expected target: %q", dir)
+			}
+		case "ko":
+			if !strings.Contains(dir, "한국어") {
+				t.Fatalf("ko: directive must use native Korean language name: %q", dir)
+			}
+		case "en", "pt-BR":
+			if hasHan(dir) {
+				t.Fatalf("%s: EN/pt-BR directive must not contain Han characters: %q", code, dir)
+			}
 		}
 	}
 }

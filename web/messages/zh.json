@@ -4526,7 +4526,7 @@
   },
   "capabilities": {
     "title": "按模式的能力配置",
-    "desc": "按参与模式控制能力（deep-dive、toolchain、验证、工具）和操作限制。bounty 硬性阻止和 egress 终止开关始终优先。",
+    "desc": "按参与模式开关功能（deep-dive、toolchain、验证、工具）。配置限制显示在下方，可通过 API/Config 配置；bounty 硬性阻止和 egress 终止开关始终优先。",
     "loading": "正在加载配置…",
     "loadFailed": "加载配置失败：{error}",
     "saved": "能力配置已更新",
@@ -4539,7 +4539,7 @@
     "hardBlocked": "bounty 中硬性阻止",
     "featuresTitle": "功能",
     "limitsTitle": "按模式限制",
-    "limitsHint": "全局限制取各模式最小值并标记为 Global。",
+    "limitsHint": "限制在此面板中为只读（可通过 API/Config 按配置设置）。全局限制取各模式最小值并标记为 Global。",
     "globalBadge": "全局",
     "overridesActive": "此配置有生效的覆盖；使用“重置覆盖”恢复默认。",
     "mode": {

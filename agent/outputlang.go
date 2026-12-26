@@ -48,23 +48,24 @@ func resolveOutputLang() string {
 	return defaultOutputLang
 }
 
-// langPhrase 는 (중국어로 쓰인) 지시문 안에서 "이 언어로 써라"라고 지목할 때 쓰는 표기다.
-// 괄호 안에 자국어 표기를 함께 둬서 모델이 어떤 언어인지 혼동하지 않게 한다.
+// langPhrase names the target display language natively/neutrally inside the
+// output-language directive. No Chinese instructional characters are used:
+// directives are written in the configured prompt language (pt-BR/EN).
 var langPhrase = map[string]string{
-	"ko":    "韩语（한국어）",
-	"en":    "英语（English）",
-	"zh":    "中文（简体中文）",
-	"es":    "西班牙语（Español）",
-	"ja":    "日语（日本語）",
-	"pt-BR": "葡萄牙语（Português do Brasil）",
+	"ko":    "한국어 (Korean)",
+	"en":    "English",
+	"zh":    "中文 (Chinese)",
+	"es":    "Español (Spanish)",
+	"ja":    "日本語 (Japanese)",
+	"pt-BR": "Português do Brasil",
 }
 
-// langBare 는 지시문 안에서 반복 지목할 때 쓰는 짧은 언어명이다.
+// langBare is the short target-language label repeated in the directive.
 var langBare = map[string]string{
-	"ko":    "韩语",
-	"en":    "英语",
+	"ko":    "한국어",
+	"en":    "English",
 	"zh":    "中文",
-	"es":    "西班牙语",
-	"ja":    "日语",
-	"pt-BR": "葡萄牙语（巴西）",
+	"es":    "Español",
+	"ja":    "日本語",
+	"pt-BR": "Português do Brasil",
 }

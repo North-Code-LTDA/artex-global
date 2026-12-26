@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -67,5 +68,41 @@ func TestBundledSkillsValidFrontmatterAndLimits(t *testing.T) {
 		if !seen[required] {
 			t.Fatalf("missing required skill %q", required)
 		}
+	}
+	// Every file under skills/ (SKILL.md, references and scripts) must be valid
+	// UTF-8, within the per-file limit and free of Han residue (PT-BR/EN only).
+	fileCount := 0
+	err = filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if info.IsDir() {
+			return nil
+		}
+		fileCount++
+		if info.Size() > configMaxSkillFileBytes {
+			t.Errorf("skill file %s exceeds per-file limit: %d > %d", path, info.Size(), configMaxSkillFileBytes)
+		}
+		raw, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		if !utf8.Valid(raw) {
+			t.Errorf("skill file %s is not valid UTF-8", path)
+			return nil
+		}
+		for i, r := range string(raw) {
+			if unicode.Is(unicode.Han, r) {
+				t.Errorf("skill file %s contains Han rune %q at byte offset %d", path, r, i)
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk skills: %v", err)
+	}
+	if fileCount < 20 {
+		t.Fatalf("expected expanded skill files (>=20), got %d", fileCount)
 	}
 }

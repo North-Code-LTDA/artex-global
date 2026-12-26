@@ -39,7 +39,11 @@ func TestPromptModeAPIValidationAndAuthNoDB(t *testing.T) {
 		jwtKey: []byte("test-jwt-secret-key-for-prompt-mode-tests"),
 	}
 	h := s.Handler()
-	tok, err := signJWT(s.jwtKey)
+	hash, herr := s.readPassHash()
+	if herr != nil {
+		t.Fatalf("readPassHash: %v", herr)
+	}
+	tok, err := signJWT(s.signingKey(hash))
 	if err != nil {
 		t.Fatalf("signJWT: %v", err)
 	}

@@ -4526,7 +4526,7 @@
   },
   "capabilities": {
     "title": "Perfis de capacidade por modo",
-    "desc": "Controle recursos (deep-dive, toolchain, verificação, ferramentas) e limites operacionais por modo de engajamento. Hard-blocks de bounty e o kill switch de egresso continuam prevalecendo.",
+    "desc": "Controle os recursos (deep-dive, toolchain, verificação, ferramentas) por modo de engajamento. Os limites do perfil são exibidos abaixo e configuráveis via API/Config; hard-blocks de bounty e o kill switch de egresso sempre prevalecem.",
     "loading": "Carregando perfis…",
     "loadFailed": "Falha ao carregar perfis: {error}",
     "saved": "Perfil de capacidade atualizado",
@@ -4539,7 +4539,7 @@
     "hardBlocked": "Bloqueado em bounty",
     "featuresTitle": "Recursos",
     "limitsTitle": "Limites por modo",
-    "limitsHint": "Limites globais usam o menor valor entre os modos e aparecem marcados como Globais. Ajustes finos de limites são feitos via API/Config.",
+    "limitsHint": "Limites são somente leitura neste painel (configuráveis via API/Config por perfil). Limites globais usam o menor valor entre os modos e aparecem marcados como Globais.",
     "globalBadge": "Global",
     "overridesActive": "Existem overrides ativos neste perfil; use “Restaurar overrides” para voltar aos padrões.",
     "mode": {

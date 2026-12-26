@@ -4526,7 +4526,7 @@
   },
   "capabilities": {
     "title": "모드별 기능 프로필",
-    "desc": "모드별로 기능(deep-dive, toolchain, 검증, 도구)과 운영 한도를 제어합니다. bounty 하드 블록과 egress 킬 스위치가 항상 우선합니다.",
+    "desc": "모드별로 기능(deep-dive, toolchain, 검증, 도구)을 켜고 끕니다. 프로필 한도는 아래에 표시되며 API/Config에서 설정합니다. bounty 하드 블록과 egress 킬 스위치가 항상 우선합니다.",
     "loading": "프로필 불러오는 중…",
     "loadFailed": "프로필을 불러오지 못했습니다: {error}",
     "saved": "기능 프로필이 업데이트되었습니다",
@@ -4539,7 +4539,7 @@
     "hardBlocked": "bounty에서 하드 블록",
     "featuresTitle": "기능",
     "limitsTitle": "모드별 한도",
-    "limitsHint": "전역 한도는 모드 중 최솟값을 사용하며 Global로 표시됩니다.",
+    "limitsHint": "한도는 이 패널에서 읽기 전용입니다(프로필별 API/Config로 설정). 전역 한도는 모드 중 최솟값을 사용하며 Global로 표시됩니다.",
     "globalBadge": "전역",
     "overridesActive": "이 프로필에 활성 오버라이드가 있습니다. “오버라이드 초기화”로 기본값으로 되돌리세요.",
     "mode": {

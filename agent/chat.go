@@ -128,10 +128,19 @@ func (c *ChatAgent) CloneForRun(opts ChatRunOptions) *ChatAgent {
 	return &cp
 }
 
-// chatSystem renders the DB-managed prompt body for agentKey. Custom agents have
-// no per-key in-code default, so DefaultAssistantPrompt is the render fallback.
+// chatSystem renders the DB-managed prompt body for agentKey (default pentest
+// mode). Custom agents have no per-key in-code default, so DefaultAssistantPrompt
+// is the render fallback.
 func chatSystem(agentKey, dataDir, workDir string) string {
-	return renderSystem(agentKey, DefaultAssistantPrompt(), chatVars{DataDir: dataDir, Now: nowStr()}) + chatWorkDirSpec(workDir) + langDirective(resolveOutputLang())
+	return chatSystemForMode(agentKey, dataDir, workDir, "")
+}
+
+// chatSystemForMode renders the chat/standalone prompt body and appends the
+// code-owned Red Team addendum when engagement_mode=redteam, before the output
+// language tail so a DB-edited body can never drop either.
+func chatSystemForMode(agentKey, dataDir, workDir, mode string) string {
+	return renderSystem(agentKey, DefaultAssistantPrompt(), chatVars{DataDir: dataDir, Now: nowStr()}) +
+		redteamModeAddendum(mode) + chatWorkDirSpec(workDir) + langDirective(resolveOutputLang())
 }
 
 // chatVars carries the runtime variables a custom agent's prompt may reference.
@@ -194,7 +203,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	if !strictTools {
 		todos = actool.NewTodoStore()
 	}
-	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
+	system, boundary := deferredSystem(chatSystemForMode(agentKey, c.workDir, sessionWorkDir, ri.EngagementMode), def)
 	opts := agentcore.Options{
 		Provider:        c.prov,
 		SystemPrompt:    system,

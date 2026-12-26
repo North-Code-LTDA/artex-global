@@ -432,6 +432,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		if err := s.seedFindingVerifier(); err != nil {
 			log.Printf("[verifier] seed: %v", err)
 		}
+		// P9: upgrade legacy code-owned prompts in existing DBs (safe/idempotent;
+		// custom overrides and version history are preserved).
+		s.migrateLegacyPrompts()
 		if err := s.m.pg.RecoverFindingVerifications(s.ctx); err != nil {
 			log.Printf("[verifier] recover: %v", err)
 		}

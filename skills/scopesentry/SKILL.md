@@ -3,382 +3,114 @@ name: scopesentry
 description: Guia bilíngue (pt-BR/EN) do ScopeSentry MCP: projetos, tarefas de scan, templates, ativos e consultas. Use apenas em instâncias e escopos autorizados.
 ---
 
-# ScopeSentry MCP — Guia de Uso (pt-BR / EN)
+# ScopeSentry MCP — Guide (pt-BR / EN)
 
-## pt-BR
-- Use apenas em instâncias ScopeSentry autorizadas e dentro do escopo aprovado.
-- Fluxo: localizar projeto (`list_projects`/`list_projects_data`) → obter template e nó online (`list_scan_templates`, `list_nodes`) → criar tarefa (`create_scan_task`) com `node` e `template` como IDs → acompanhar (`get_task`).
-- Consultas de ativos: prefira `filter.project` com ObjectID e `search` com `==` ou prefixo `^` em campos indexados; use `count_assets` para totais.
-- Criação de templates: `list_plugin_modules` → `list_plugins` (hash/parâmetros) → `create_scan_template`.
-- Segurança: nunca invente IDs, não rode scans fora do escopo e trate API keys como segredo (nunca as exponha em logs/respostas).
+Escopo: use somente em instâncias ScopeSentry autorizadas e dentro do escopo aprovado.
+Scope: use only against authorized ScopeSentry instances and within the approved scope.
 
-## EN
-- Use only against authorized ScopeSentry instances and within the approved scope.
-- Flow: find project (`list_projects`/`list_projects_data`) → get template and online node (`list_scan_templates`, `list_nodes`) → create task (`create_scan_task`) with `node` and `template` as IDs → track (`get_task`).
-- Asset queries: prefer `filter.project` with ObjectID and `search` with `==` or `^` prefix on indexed fields; use `count_assets` for totals.
-- Template creation: `list_plugin_modules` → `list_plugins` (hash/params) → `create_scan_template`.
-- Security: never invent IDs, never scan out of scope, treat API keys as secrets (never expose in logs/replies).
+## 1. Preparação / Setup
 
----
+**pt-BR**
+- Web UI padrão: `http://<host>`; endpoint MCP: `http://<host>/mcp` (ou o `/mcp` real atrás do proxy).
+- Crie uma API Key na página **API Key** (ou via admin). Ela aparece uma única vez no formato `ssk_...` — trate como segredo, nunca exponha em logs/respostas.
+- Cliente MCP (ex.: Cursor): `url: "http://<host>:8082/mcp"` e header `X-API-Key: ssk_...` (ou `Authorization: Bearer ssk_...`). Confirme que ferramentas como `list_projects` e `list_assets` aparecem.
 
-# ScopeSentry MCP 使用指南
+**EN**
+- Default Web UI: `http://<host>`; MCP endpoint: `http://<host>/mcp` (or the actual `/mcp` behind a proxy).
+- Create an API Key on the **API Key** page (or via admin). Plaintext `ssk_...` is shown once — treat it as a secret and never expose it in logs or replies.
+- MCP client (e.g. Cursor): `url: "http://<host>:8082/mcp"` and header `X-API-Key: ssk_...` (or `Authorization: Bearer ssk_...`). Verify tools like `list_projects` and `list_assets` are listed.
 
-面向**已部署 ScopeSentry 实例**的用户。通过 Cursor（或其他 MCP 客户端）连接平台，无需本地源码。
+## 2. Ferramentas / Tools
 
-## 1. 准备工作
+| Tool | Purpose / Finalidade |
+|---|---|
+| `list_projects`, `list_projects_data`, `get_project`, `create_project` | Project tree/paging/details/create — projetos |
+| `list_tasks`, `get_task`, `create_scan_task` | Scan tasks — tarefas de scan |
+| `list_scan_templates`, `get_scan_template`, `create_scan_template` | Scan templates — templates |
+| `list_plugin_modules`, `list_plugins` | Pipeline modules and plugin hashes/default params — módulos/plugins |
+| `list_assets`, `count_assets`, `get_asset_detail`, `add_asset_tag` | Asset queries/count/detail/tags — ativos |
+| `list_nodes` | Online scan nodes — nós online |
 
-### 1.1 确认服务可访问
+Use each tool's MCP schema as the source of truth. IDs are ObjectIDs (never invent them).
 
-- 默认 Web 界面：`http://<主机>`
-- MCP 端点：`http://<主机>/mcp`（若前面有反向代理或前端代理，以实际 `/mcp` 地址为准）
+## 3. Fluxos / Workflows
 
-### 1.2 创建 API Key
-
-1. 浏览器登录 ScopeSentry Web 界面
-2. 进入 **API Key** 管理页创建密钥（或通过管理员提供的接口创建）
-3. 保存返回的 `ssk_...` 字符串（**仅显示一次**）
-
-### 1.3 配置 Cursor MCP
-
-Cursor → Settings → MCP → 添加服务器：
-
+### 3.1 Consultar ativos / Query assets
+1. Obtenha o ObjectID do projeto via `list_projects`/`list_projects_data`.
+2. Chame `list_assets` com `filter.project` (array de ObjectIDs, nunca o nome do projeto), `search` opcional e paginação `pageIndex`/`pageSize`.
+3. Use `count_assets` para o total em vez de paginar tudo. Exemplo:
 ```json
-{
-  "mcpServers": {
-    "scopesentry": {
-      "url": "http://<你的主机>:8082/mcp",
-      "headers": {
-        "X-API-Key": "ssk_你的密钥"
-      }
-    }
-  }
-}
+{"asset_type":"asset","pageIndex":1,"pageSize":20,"search":"domain=^example.com","filter":{"project":["<ProjectObjectID>"]}}
 ```
 
-也可使用：`Authorization: Bearer ssk_你的密钥`
+### 3.2 Criar tarefa / Create scan task
+1. `list_nodes` → nomes de nós online.
+2. `list_scan_templates` (ou `create_scan_template`) → ObjectID do template.
+3. `create_scan_task` com `name`, `node` (lista de nomes), `template` (ObjectID), `targetSource` e campos correspondentes.
 
-配置完成后重启 MCP 或重载 Cursor，确认工具列表中出现 `list_projects`、`list_assets` 等。
+| targetSource | Origem / Source | Campos / Fields |
+|---|---|---|
+| `general` | Targets digitados — direct targets | `target` (um por linha) |
+| `project` | Projetos — projects | `project` (ObjectIDs) |
+| `asset` | Busca em ativos — asset search | `search`, opcional `project`, `filter`, `targetNumber` |
+| `RootDomain` / `subdomain` / `UrlScan` | Bases específicas — specific stores | `search`, opcional `project`, `filter`, `targetNumber` |
+| `*Source` | Seleção/busca em telas de ativo — asset-page source | `targetTp=search` + `search` ou `targetTp=select` + `targetIds` |
 
----
-
-## 2. 工具一览
-
-
-| 工具                     | 用途                |
-| ---------------------- | ----------------- |
-| `list_projects`        | 按标签分组的项目树（含项目 ID） |
-| `list_projects_data`   | 分页项目列表，可按名称搜索     |
-| `get_project`          | 项目详情              |
-| `create_project`       | 新建项目              |
-| `list_tasks`           | 扫描任务列表            |
-| `get_task`             | 任务详情              |
-| `list_scan_templates`  | 扫描模板列表            |
-| `get_scan_template`    | 模板详情              |
-| `list_plugin_modules`  | 扫描流水线模块名          |
-| `list_plugins`         | 可用插件（含 hash、默认参数） |
-| `create_scan_template` | 创建扫描模板            |
-| `create_scan_task`     | 创建扫描任务            |
-| `list_assets`          | 查询各类资产（分页列表）       |
-| `count_assets`         | 统计资产数量（`/api/assets/common/total`） |
-| `get_asset_detail`     | 资产或漏洞详情           |
-| `add_asset_tag`        | 为资产添加标签           |
-| `list_nodes`           | 扫描节点列表            |
-
-
-各工具参数以 MCP 工具描述（schema）为准；`list_assets` / `count_assets` 的 search、filter 语法一致，查询资产前可先阅读 `list_assets` description。
-
-需要知道「共多少条」时用 `count_assets`（对应 Web 分页总数接口），不必为了数总数反复翻页 `list_assets`。
-
----
-
-## 3. 常用工作流
-
-### 3.1 按项目查资产
-
-当用户或上下文**已有项目条件**时，优先带上 `filter.project` 缩小范围，避免跨项目数据过多导致响应变慢。若无明确项目，可不强制加项目筛选。
-
-1. `list_projects` 或 `list_projects_data` 获取目标项目的 **ObjectID**（`id` / `children[].value`）
-2. `list_assets` 传入 `filter.project`（**必须是 ID，不能写项目中文名**）
-
+Exemplo geral / direct root domain:
 ```json
-{
-  "asset_type": "asset",
-  "pageIndex": 1,
-  "pageSize": 20,
-  "search": "domain=^example.com",
-  "filter": {
-    "project": ["<项目ObjectID>"]
-  }
-}
+{"name":"example-subdomains","node":["node-1"],"template":"<TemplateObjectID>","targetSource":"general","target":"example.com\nfoo.com","project":["<ProjectObjectID>"]}
 ```
-
-### 3.2 创建扫描任务
-
-1. `list_nodes` 获取在线节点名称
-2. `list_scan_templates` 或 `create_scan_template` 获取模板 **ObjectID**
-3. `create_scan_task`：`name`、`node` 必填，`template` 填模板 ID（不能填模板名）
-
-**目标来源 `targetSource`（与 Web 端一致）：**
-
-| targetSource | 说明 | 必填参数 |
-| --- | --- | --- |
-| `general` | 直接输入目标 | `target` |
-| `project` | 从项目读取目标 | `project`（项目 ObjectID 数组） |
-| `asset` | 从 Web 资产库搜索 | `search`；可选 `project`、`filter`、`targetNumber` |
-| `RootDomain` | 从根域名库搜索 | `search`；可选 `project`、`filter`、`targetNumber` |
-| `subdomain` | 从子域名库搜索 | `search`；可选 `project`、`filter`、`targetNumber` |
-| `UrlScan` | 从 URL 扫描结果搜索 | `search`；可选 `project`、`filter`、`targetNumber` |
-| `*Source`（如 `subdomainSource`） | 从资产页「选中/搜索」创建 | `targetTp=search` 时用 `search`；`targetTp=select` 时用 `targetIds` |
-
-**示例 — 直接扫根域名：**
-
+Exemplo de continuação / continuation from subdomains:
 ```json
-{
-  "name": "example-子域名收集",
-  "node": ["node-1"],
-  "template": "<模板ObjectID>",
-  "targetSource": "general",
-  "target": "example.com\nfoo.com",
-  "project": ["<项目ObjectID>"]
-}
+{"name":"example-ports-vulns","node":["node-1"],"template":"<TemplateObjectID>","targetSource":"subdomain","search":"task==\"example-subdomains\"","project":["<ProjectObjectID>"]}
 ```
 
-**示例 — 从子域名库续扫（按上一任务名筛选）：**
-
-```json
-{
-  "name": "example-端口与漏洞",
-  "node": ["node-1"],
-  "template": "<后续模块模板ObjectID>",
-  "targetSource": "subdomain",
-  "search": "task==\"example-子域名收集\"",
-  "project": ["<项目ObjectID>"]
-}
-```
-
-### 3.3 根域名完整信息收集（推荐两阶段）
-
-当输入为**根域名**且要进行**完整信息收集**时，建议分两次扫描，不要一次跑全流水线。
-
-**原因：** 分布式任务以**单个目标**为单位分发。根域名作为目标时，某节点分到该根域名后，在该节点上扫出的子域名也会继续在该节点执行后续模块，容易造成负载不均、速度慢、易出错。
-
-**最佳实践：**
-
-1. **第一阶段 — 仅子域名收集**
-   - `targetSource`: `general`
-   - `target`: 所有根域名（多行）
-   - 模板：仅启用 `SubdomainScan`、`SubdomainSecurity`（子域名扫描 + 子域名接管）
-   - 用 `get_task` 等待任务完成
-
-2. **第二阶段 — 后续模块**
-   - `targetSource`: `subdomain`
-   - `search`: `task=="<第一阶段任务名称>"`（精确匹配任务名）
-   - 可选 `project` 缩小范围
-   - 模板：端口扫描、资产测绘、漏洞扫描等（可不含 SubdomainScan）
-   - 子域名作为独立目标分发到各节点，并行效率更高
-
-也可在 Web 界面「子域名」资产页按任务名筛选后，使用「从子域名创建任务」，效果相同。
-
-```mermaid
-flowchart LR
-  A[根域名列表] --> B[阶段1: general + SubdomainScan]
-  B --> C[子域名入库]
-  C --> D[阶段2: subdomain + task==阶段1任务名]
-  D --> E[端口/资产/漏洞等模块]
-```
-
-### 3.4 创建扫描模板
-
-1. `list_plugin_modules` → 模块名列表
-2. `list_plugins`（可按 `module` 过滤）→ 各插件 `hash` 与默认 `parameter`
-3. `create_scan_template`：用 `modules` 指定「模块 → 插件 hash 数组」
-
----
-
-## 4. 资产查询（`list_assets` / `count_assets`）
-
-`count_assets` 与 `list_assets` 使用相同的 `asset_type`、`search`、`filter`，返回 `{ "total": N }`，对应 Web 端 `/api/assets/common/total`。
-
-```json
-{
-  "asset_type": "subdomain",
-  "search": "task==\"某任务名\"",
-  "filter": {"project": ["<项目ObjectID>"]}
-}
-```
-
-**性能建议（`list_assets` / `count_assets` 通用）：** 有项目条件时优先用 `filter.project` 缩小范围；`search` 中对已建索引字段尽量用 `==` 全等或 `^` 前缀匹配（见 [4.3](#43-search-搜索表达式)），避免大面积 `=` 模糊查询拖慢响应。无项目上下文时不强制加项目筛选。
-
-支持 `filter.project` 的类型见 [4.4](#44-filter-精确过滤) 表格。
-
-### 4.1 资产类型 `asset_type`
-
-`asset`、`RootDomain`、`subdomain`、`app`、`mp`、`UrlScan`、`SensitiveResult`、`DirScanResult`、`crawler`、`vulnerability`、`PageMonitoring`、`IPAsset`、`SubdomainTakerResult`
-
-别名示例：`web`→asset、`vuln`→vulnerability、`ip`→IPAsset、`url`→UrlScan
-
-### 4.2 参数说明
-
-
-| 参数                       | 说明                                      |
-| ------------------------ | --------------------------------------- |
-| `pageIndex` / `pageSize` | 分页，默认 1 / 20                            |
-| `search`                 | 搜索表达式（见下节）                              |
-| `filter`                 | 精确过滤 JSON（见下节）                          |
-| `sort`                   | 仅 UrlScan、DirScanResult 支持按 `length` 排序 |
-| `sid`                    | 仅 SensitiveResult：敏感规则名称                |
-
-
-`search` 与 `filter` **可同时使用**。
-
-### 4.3 search 搜索表达式
-
-自定义 DSL（**不是 SQL**）：
-
-
-| 运算符  | 含义   | 索引 | 示例                          |
-| ---- | ---- | ---- | --------------------------- |
-| `=`  | 模糊匹配（regex） | 不走索引 | `domain=example`            |
-| `==` | 精确匹配（全等） | **走索引** | `port==443`                 |
-| `!=` | 排除   | — | `port!="80"`                |
-| `&&` | 与    | — | `domain==example.com && port==443` |
-| `||` | 或    | — | `title=admin || body=login` |
-
-
-**索引与运算符：** `domain`、`ip`、`port`、`title` 等字段已建索引，但仅 **`==` 全等** 或 **值以 `^` 开头的前缀匹配**（如 `domain=^example.com`）能走索引；**`=` 会转为 regex 模糊匹配，无法使用索引**，数据量大时易变慢。
-
-**所有类型通用 search 字段：** `tag`、`task`（任务名称）、`rootDomain`
-
-**project 不能写在 search 里**（无效或与 `&&` 组合时报错）。筛项目请用 `filter.project`。
-
-**各类型常用 search 字段：**
-
-
-| asset_type           | 字段                                                                                  |
-| -------------------- | ----------------------------------------------------------------------------------- |
-| asset                | domain, ip, port, service, app, title, statuscode, icon, banner, type, body, header |
-| RootDomain           | domain, icp, company                                                                |
-| subdomain            | domain, ip, type, value                                                             |
-| app                  | name, icp, company, category, description, url, apk                                 |
-| mp                   | name, icp, company, category, description, url                                      |
-| UrlScan              | url, input, source, resultId, type                                                  |
-| SensitiveResult      | url, sname, body, info, md5                                                         |
-| DirScanResult        | url, statuscode, redirect, length                                                   |
-| vulnerability        | url, vulname, matched, request, response, level                                     |
-| crawler              | url, method, body, resultId                                                         |
-| PageMonitoring       | url, hash, diff, response                                                           |
-| IPAsset              | ip, domain, port, service, webServer, app                                           |
-| SubdomainTakerResult | domain, value, type, response                                                       |
-
-
-**search 示例：**
-
-- `domain==www.example.com && port==443`（全等，走索引）
-- `domain=^example.com`（前缀匹配，走索引）
-- `ip==192.168.1.1`
-- `task=="某任务名"`
-- `level==high`（vulnerability）
-- `statuscode==200`（DirScanResult）
-
-需模糊包含时再用 `=`，如 `title=admin`（不走索引，宜配合项目等条件缩小范围）。
-
-### 4.4 filter 精确过滤
-
-JSON 对象：同 key 多个值为 **OR**，不同 key 为 **AND**。
-
-**有项目条件时优先用 `project`：** 若用户或上下文已明确项目，且 asset_type 支持 `project`，应带上以缩小范围；无项目信息时不强制。
-
-
-| filter key   | 含义       | 取值说明                                                     |
-| ------------ | -------- | -------------------------------------------------------- |
-| `project`    | 所属项目     | **ObjectID**，用 `list_projects` / `list_projects_data` 获取 |
-| `task`       | 来源任务     | **任务名称**，用 `list_tasks` 的 `name`                         |
-| `port`       | 端口       | 如 `"443"`                                                |
-| `service`    | 服务/协议    | 如 `"https"`                                              |
-| `app`        | 应用指纹     | 如 `"Nginx"`                                              |
-| `icon`       | 图标 hash  |                                                          |
-| `statuscode` | HTTP 状态码 | 主要用于 asset                                               |
-| `status`     | 状态       | UrlScan/DirScan HTTP 码；漏洞/敏感信息处理状态                       |
-| `level`      | 漏洞等级     | critical / high / medium / low / info                    |
-| `type`       | 类型       | 如子域名记录类型 A、CNAME                                         |
-| `color`      | 敏感规则颜色   | SensitiveResult                                          |
-| `sname`      | 敏感规则名    | SensitiveResult                                          |
-| `tags`       | 标签       |                                                          |
-
-
-**各类型可用 filter key：**
-
-
-| asset_type                            | filter key                                                      |
-| ------------------------------------- | --------------------------------------------------------------- |
-| asset                                 | project, port, service, app, icon, statuscode, type, task, tags |
-| RootDomain                            | project, tags                                                   |
-| subdomain                             | project, type, task, tags                                       |
-| app / mp                              | project, tags                                                   |
-| UrlScan                               | status, tags                                                    |
-| DirScanResult                         | status, tags                                                    |
-| SensitiveResult                       | status, color, sname, tags                                      |
-| crawler                               | project, task, tags                                             |
-| vulnerability                         | project, level, status, task, tags                              |
-| PageMonitoring / SubdomainTakerResult | tags                                                            |
-| IPAsset                               | project, port, service, app                                     |
-
-
-**filter 示例：**
-
-```json
-{"project": ["<项目ObjectID>"], "port": ["443"]}
-```
-
-**组合查询示例：**
-
-```json
-{
-  "asset_type": "asset",
-  "search": "domain=^baidu && port==443",
-  "filter": {"project": ["<项目ObjectID>"]},
-  "pageIndex": 1,
-  "pageSize": 10
-}
-```
-
-**注意：**
-
-- 有项目条件时优先带 `filter.project`（支持时）；无项目上下文可不强制
-- `filter.project` 勿填项目显示名称
-- 已知值用 `==`，前缀用 `^`；避免对大表滥用 `=` 模糊匹配
-- UrlScan 的 HTTP 状态用 `filter.status`；DirScanResult 可在 search 中用 `statuscode==200`
-- SensitiveResult 按规则名：`search` 用 `sname=规则名`，或 `filter.sname`
-
-### 4.5 排序 sort
-
-仅 **UrlScan**、**DirScanResult** 支持：
-
-```json
-{"length": "ascending"}
-```
-
-其他类型忽略 `sort`，按时间默认排序。
-
----
-
-## 5. 扫描模板模块名
-
-`TargetHandler`、`SubdomainScan`、`SubdomainSecurity`、`PortScanPreparation`、`PortScan`、`PortFingerprint`、`AssetMapping`、`AssetHandle`、`URLScan`、`WebCrawler`、`URLSecurity`、`DirScan`、`VulnerabilityScan`、`PassiveScan`
-
----
-
-## 6. 故障排查
-
-
-| 现象        | 处理                                                 |
-| --------- | -------------------------------------------------- |
-| MCP 无工具   | 检查 URL、API Key、ScopeSentry 是否运行                    |
-| 401 / 403 | 重新创建或更换 API Key                                    |
-| 资产查不到     | 确认 `filter.project` 为 ObjectID；勿在 search 写 project |
-| 模板/任务创建失败 | `template` 必须是模板 ObjectID；`node` 填在线节点名            |
-| 查询很慢/卡住   | 有项目时加 `filter.project`；search 对已索引字段改用 `==` 或 `^` 前缀，少用 `=`；缩小 `pageSize` |
-
-
----
-
+### 3.3 Coleta completa de domínio raiz / Full root-domain recon (recommended two phases)
+Distributed tasks are dispatched per target; scanning a root domain and its newly found subdomains on the same node causes uneven load/slower execution. Prefer:
+1. **Phase 1:** `targetSource: "general"`, root domains in `target`, template enabling only `SubdomainScan` + `SubdomainSecurity`. Track with `get_task`.
+2. **Phase 2:** `targetSource: "subdomain"`, `search: "task==\"<phase1 task name>\""`, optional `project`, template with port/asset/vuln modules (without SubdomainScan). Subdomains dispatch independently per node.
+
+### 3.4 Criar template / Create template
+1. `list_plugin_modules` → module names.
+2. `list_plugins` (optional `module` filter) → plugin `hash` and default `parameter`.
+3. `create_scan_template` with `modules`: `{ "<Module>": ["<pluginHash>", ...] }`.
+
+## 4. Consulta de ativos / Asset queries
+
+### 4.1 Tipos / `asset_type`
+`asset`, `RootDomain`, `subdomain`, `app`, `mp`, `UrlScan`, `SensitiveResult`, `DirScanResult`, `crawler`, `vulnerability`, `PageMonitoring`, `IPAsset`, `SubdomainTakerResult`. Aliases: `web`→asset, `vuln`→vulnerability, `ip`→IPAsset, `url`→UrlScan.
+
+### 4.2 Parâmetros / Parameters
+`pageIndex`/`pageSize` (default 1/20), `search` (DSL), `filter` (exact JSON), `sort` (only UrlScan/DirScanResult by `length`), `sid` (SensitiveResult rule). `search` and `filter` combine with AND.
+
+### 4.3 Busca `search` (DSL, não SQL)
+| Op | Meaning | Index | Example |
+|---|---|---|---|
+| `=` | regex/fuzzy (no index) | no | `domain=example` |
+| `==` | exact match | yes | `port==443` |
+| `^` prefix | starts-with (with `=`/`==` syntax shown as `domain=^example.com`) | yes | `domain=^example.com` |
+| `!=` | exclude | — | `port!="80"` |
+| `&&` / `||` | AND / OR | — | `domain==example.com && port==443` |
+
+Prefer `==` and `^` prefixes for indexed fields (`domain`, `ip`, `port`, `title`, etc.) on large tables; `=` becomes regex and can be slow. Common search fields: `tag`, `task`, `rootDomain`. Project filtering belongs in `filter.project`, never in `search`.
+
+Common per-type fields: `asset` (domain, ip, port, service, app, title, statuscode, icon, banner, type, body, header); `subdomain` (domain, ip, type, value); `UrlScan` (url, input, source, resultId, type); `SensitiveResult` (url, sname, body, info, md5); `DirScanResult` (url, statuscode, redirect, length); `vulnerability` (url, vulname, matched, request, response, level); `crawler` (url, method, body, resultId); `IPAsset` (ip, domain, port, service, webServer, app).
+
+### 4.4 Filtro `filter`
+JSON object: multiple values under the same key are OR; different keys are AND. Use `filter.project` (ObjectID array) when project context is known. Common keys: `project`, `task`, `port`, `service`, `app`, `icon`, `statuscode`, `status`, `level`, `type`, `color`, `sname`, `tags`.
+Example: `{"filter":{"project":["<ProjectObjectID>"],"port":["443"]},"search":"domain==example.com && port==443"}`.
+
+## 5. Módulos de template / Template modules
+`TargetHandler`, `SubdomainScan`, `SubdomainSecurity`, `PortScanPreparation`, `PortScan`, `PortFingerprint`, `AssetMapping`, `AssetHandle`, `URLScan`, `WebCrawler`, `URLSecurity`, `DirScan`, `VulnerabilityScan`, `PassiveScan`.
+
+## 6. Solução de problemas / Troubleshooting
+| Sintoma / Symptom | Ação / Action |
+|---|---|
+| MCP sem ferramentas / no tools | Verifique URL, API Key e se o ScopeSentry está ativo |
+| 401/403 | Recrie ou troque a API Key; confirme o header |
+| Ativo não encontrado / asset missing | Confirme `filter.project` como ObjectID; não use `project` em `search` |
+| Template/tarefa falha / task fails | `template` deve ser ObjectID; `node` deve ser nome de nó online |
+| Consulta lenta / slow query | Adicione `filter.project`; use `==`/`^` em campos indexados; reduza `pageSize` |
+
+Segurança: nunca invente IDs, não execute scans fora do escopo autorizado e não exponha API keys.
+Security: never invent IDs, never scan outside authorized scope, never expose API keys.

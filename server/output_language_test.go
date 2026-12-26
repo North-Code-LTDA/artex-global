@@ -35,7 +35,11 @@ func TestOutputLanguageCacheFollowsSettings(t *testing.T) {
 	_, _ = m.pg.Exec(`DELETE FROM settings WHERE key=$1`, settingOutputLanguage)
 
 	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
-	token, err := signJWT(s.jwtKey)
+	hash, herr := s.readPassHash()
+	if herr != nil {
+		t.Fatal(herr)
+	}
+	token, err := signJWT(s.signingKey(hash))
 	if err != nil {
 		t.Fatal(err)
 	}
