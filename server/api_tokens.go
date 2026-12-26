@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -295,14 +296,32 @@ func (s *Server) createAPIToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	ttl := apiTokenDefaultTTL
+	minSec, _ := s.capabilityGlobalMinLimitValue(CapLimitAPITokenMinTTL)
+	maxSec, _ := s.capabilityGlobalMinLimitValue(CapLimitAPITokenMaxTTL)
+	defSec, _ := s.capabilityGlobalMinLimitValue(CapLimitAPITokenDefaultTTL)
+	if minSec <= 0 {
+		minSec = int64(apiTokenMinTTL / time.Second)
+	}
+	if maxSec <= 0 {
+		maxSec = int64(apiTokenMaxTTL / time.Second)
+	}
+	if defSec <= 0 {
+		defSec = int64(apiTokenDefaultTTL / time.Second)
+	}
+	if maxSec < minSec {
+		maxSec = minSec
+	}
+	if defSec < minSec {
+		defSec = minSec
+	} else if defSec > maxSec {
+		defSec = maxSec
+	}
+	ttl := time.Duration(defSec) * time.Second
 	if req.TTLSeconds != 0 {
 		// Validate in seconds before duration multiplication to avoid int64
 		// overflow wrapping an absurd value into the accepted range.
-		minSec := int64(apiTokenMinTTL / time.Second)
-		maxSec := int64(apiTokenMaxTTL / time.Second)
 		if req.TTLSeconds < minSec || req.TTLSeconds > maxSec {
-			writeErr(w, 400, "ttl_seconds must be between 60 and 2592000")
+			writeErr(w, 400, fmt.Sprintf("ttl_seconds must be between %d and %d", minSec, maxSec))
 			return
 		}
 		ttl = time.Duration(req.TTLSeconds) * time.Second

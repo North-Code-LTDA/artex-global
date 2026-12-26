@@ -16,8 +16,23 @@ var ReportPlatforms = []string{"generic", "bugpay", "hackerone", "bugcrowd", "in
 // ErrInvalidTemplate marks a custom template that failed validation.
 var ErrInvalidTemplate = errors.New("invalid report template")
 
-const MaxReportTemplateBytes = 20000
-const maxRenderedReportBytes = 512 * 1024
+const DefaultMaxReportTemplateBytes = 20000
+
+// Configurable P10 capability-profile report limits (safe defaults preserved).
+var (
+	MaxReportTemplateBytes = DefaultMaxReportTemplateBytes
+	MaxRenderedReportBytes = 512 * 1024
+)
+
+// SetTemplateLimits applies the effective capability-profile report caps.
+func SetTemplateLimits(maxTemplate, maxRendered int) {
+	if maxTemplate > 0 {
+		MaxReportTemplateBytes = maxTemplate
+	}
+	if maxRendered > 0 {
+		MaxRenderedReportBytes = maxRendered
+	}
+}
 
 // NormalizePlatform canonicalizes platform aliases and returns "" for unknown
 // platforms.
@@ -238,7 +253,7 @@ func ValidateTemplate(platform, body string) error {
 	if err := t.Execute(&out, sampleTemplateView()); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidTemplate, err)
 	}
-	if out.Len() > maxRenderedReportBytes {
+	if out.Len() > MaxRenderedReportBytes {
 		return fmt.Errorf("%w: report template output is too large", ErrInvalidTemplate)
 	}
 	return nil
@@ -796,7 +811,7 @@ func RenderTemplate(platform, customBody, lang string, d FindingData) (string, e
 	if err := t.Execute(&out, view); err != nil {
 		return "", fmt.Errorf("%w: %v", ErrInvalidTemplate, err)
 	}
-	if out.Len() > maxRenderedReportBytes {
+	if out.Len() > MaxRenderedReportBytes {
 		return "", fmt.Errorf("%w: report template output is too large", ErrInvalidTemplate)
 	}
 	res := strings.TrimSpace(out.String())

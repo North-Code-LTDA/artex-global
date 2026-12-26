@@ -4417,111 +4417,111 @@
     }
   },
   "redteam": {
-    "title": "Red Team engagement",
-    "desc": "Ordered phases (recon → initial access → pivot → objective), ATT&CK mapping, RoE/no-touch/deconfliction/window, OPSEC, credential/pivot/loot graph, cleanup and report.",
-    "loadFailed": "Failed to load red team plan: {error}",
-    "planSaved": "Plan saved",
-    "saveFailed": "Save failed: {error}",
-    "actionFailed": "Action failed: {error}",
-    "saving": "Saving…",
-    "refresh": "Refresh",
-    "deleted": "Removed",
-    "saved": "Saved",
-    "usage": "Actions {actions} · Techniques {techniques} · Findings {findings} · Cleanup {cleanup}",
+    "title": "レッドチーム演習",
+    "desc": "順序付きフェーズ（偵察 → 初期アクセス → ピボット → 目的）、ATT&CK マッピング、RoE/ノータッチ/デコンフリクション/時間窓、OPSEC、認証情報/ピボット/戦利品グラフ、クリーンアップ、レポート。",
+    "loadFailed": "レッドチーム計画の読み込みに失敗: {error}",
+    "planSaved": "計画を保存しました",
+    "saveFailed": "保存に失敗: {error}",
+    "actionFailed": "操作に失敗: {error}",
+    "saving": "保存中…",
+    "refresh": "更新",
+    "deleted": "削除済み",
+    "saved": "保存済み",
+    "usage": "操作 {actions} · 技術 {techniques} · 検出 {findings} · クリーンアップ {cleanup}",
     "plan": {
-      "title": "Plan / RoE / OPSEC / Budget",
-      "phase": "Phase",
-      "status": "Status",
-      "deconfliction": "Deconfliction",
-      "objectives": "Objectives (one per line)",
-      "objectivesPlaceholder": "Gain authorized access to target application",
-      "noTouch": "No-touch targets (CIDR / host / domain / wildcard per line)",
-      "windowStart": "Window start (RFC3339)",
-      "windowEnd": "Window end (RFC3339)",
-      "timezone": "Timezone (IANA)",
-      "opsecLevel": "OPSEC level",
-      "maxActions": "Max actions",
-      "maxTechniques": "Max techniques",
-      "maxFindings": "Max findings",
-      "evidenceRedaction": "Evidence redaction",
-      "cleanupRequired": "Cleanup required",
-      "roeNotes": "RoE notes",
-      "opsecNotes": "OPSEC notes",
-      "save": "Save plan"
+      "title": "計画 / RoE / OPSEC / 予算",
+      "phase": "フェーズ",
+      "status": "ステータス",
+      "deconfliction": "デコンフリクション",
+      "objectives": "目的（1 行に 1 つ）",
+      "objectivesPlaceholder": "対象アプリへの許可されたアクセスを得る",
+      "noTouch": "ノータッチ対象（CIDR / ホスト / ドメイン / ワイルドカードを 1 行ずつ）",
+      "windowStart": "時間窓開始（RFC3339）",
+      "windowEnd": "時間窓終了（RFC3339）",
+      "timezone": "タイムゾーン（IANA）",
+      "opsecLevel": "OPSEC レベル",
+      "maxActions": "最大操作数",
+      "maxTechniques": "最大技術数",
+      "maxFindings": "最大検出数",
+      "evidenceRedaction": "証拠の秘匿化",
+      "cleanupRequired": "クリーンアップ必須",
+      "roeNotes": "RoE メモ",
+      "opsecNotes": "OPSEC メモ",
+      "save": "計画を保存"
     },
     "phases": {
-      "recon": "Recon",
-      "initial_access": "Initial access",
-      "pivot": "Pivot",
-      "objective": "Objective"
+      "recon": "偵察",
+      "initial_access": "初期アクセス",
+      "pivot": "ピボット",
+      "objective": "目的"
     },
     "planStatus": {
-      "active": "Active",
-      "paused": "Paused",
-      "completed": "Completed",
-      "stopped": "Stopped"
+      "active": "有効",
+      "paused": "一時停止",
+      "completed": "完了",
+      "stopped": "停止"
     },
     "opsec": {
-      "low": "Low",
-      "medium": "Medium",
-      "high": "High"
+      "low": "低",
+      "medium": "中",
+      "high": "高"
     },
     "techniques": {
-      "title": "ATT&CK techniques",
-      "attackId": "Technique ID",
-      "target": "Target",
-      "notes": "Notes",
-      "status": "Status",
-      "add": "Add technique",
-      "added": "Technique recorded",
-      "empty": "No techniques recorded."
+      "title": "ATT&CK 技術",
+      "attackId": "技術 ID",
+      "target": "対象",
+      "notes": "メモ",
+      "status": "ステータス",
+      "add": "技術を追加",
+      "added": "技術を記録しました",
+      "empty": "記録された技術はありません。"
     },
     "techStatus": {
-      "planned": "Planned",
-      "executed": "Executed",
-      "detected": "Detected",
-      "failed": "Failed",
-      "rolled_back": "Rolled back"
+      "planned": "計画済み",
+      "executed": "実行済み",
+      "detected": "検出済み",
+      "failed": "失敗",
+      "rolled_back": "ロールバック済み"
     },
     "graph": {
-      "title": "Credential / pivot / loot graph",
-      "kind": "Kind",
-      "label": "Label",
-      "parent": "Parent",
-      "noParent": "No parent",
-      "confidence": "Confidence",
-      "low": "Low",
-      "medium": "Medium",
-      "high": "High",
-      "secretRef": "Secret reference (never raw secret)",
-      "add": "Add node",
-      "added": "Node added",
-      "empty": "No graph nodes.",
-      "root": "root"
+      "title": "認証情報 / ピボット / 戦利品グラフ",
+      "kind": "種類",
+      "label": "ラベル",
+      "parent": "親",
+      "noParent": "親なし",
+      "confidence": "信頼度",
+      "low": "低",
+      "medium": "中",
+      "high": "高",
+      "secretRef": "シークレット参照（生の値は禁止）",
+      "add": "ノードを追加",
+      "added": "ノードを追加しました",
+      "empty": "グラフノードはありません。",
+      "root": "ルート"
     },
     "graphKinds": {
-      "credential": "Credential",
-      "pivot": "Pivot",
-      "loot": "Loot",
-      "target": "Target",
-      "identity": "Identity"
+      "credential": "認証情報",
+      "pivot": "ピボット",
+      "loot": "戦利品",
+      "target": "対象",
+      "identity": "ID"
     },
     "cleanup": {
-      "title": "Cleanup",
-      "action": "Action",
-      "target": "Target",
-      "note": "Note",
-      "add": "Add cleanup item",
-      "added": "Cleanup item added",
-      "empty": "No cleanup items."
+      "title": "クリーンアップ",
+      "action": "操作",
+      "target": "対象",
+      "note": "メモ",
+      "add": "クリーンアップ項目を追加",
+      "added": "クリーンアップ項目を追加しました",
+      "empty": "クリーンアップ項目はありません。"
     },
     "cleanupStatus": {
-      "pending": "Pending",
-      "done": "Done",
-      "verified": "Verified"
+      "pending": "保留",
+      "done": "完了",
+      "verified": "検証済み"
     },
     "report": {
-      "download": "Download report (MD)"
+      "download": "レポートをダウンロード（MD）"
     }
   },
   "capabilities": {
@@ -4605,7 +4605,15 @@
       "redteam_max_techniques": "Red Team max techniques",
       "redteam_max_findings": "Red Team max findings",
       "confined_file_max_bytes": "Confined file max bytes",
-      "sandbox_max_timeout_sec": "Sandbox max timeout (s)"
+      "sandbox_max_timeout_sec": "Sandbox max timeout (s)",
+      "toolchain_token_ttl_sec": "ツールチェーントークン TTL（秒）",
+      "attachment_max_bytes": "添付ファイル最大バイト数",
+      "attachment_total_max_bytes": "検出あたり添付合計最大バイト数",
+      "report_template_max_bytes": "レポートテンプレート最大バイト数",
+      "report_render_max_bytes": "レンダリング済みレポート最大バイト数",
+      "api_token_min_ttl_sec": "API トークン最小 TTL（秒）",
+      "api_token_default_ttl_sec": "API トークン既定 TTL（秒）",
+      "api_token_max_ttl_sec": "API トークン最大 TTL（秒）"
     }
   }
 }

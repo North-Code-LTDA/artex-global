@@ -119,6 +119,8 @@ func objSchema(props map[string]any, required ...string) map[string]any {
 }
 
 func roTool(name, desc string, schema map[string]any, run func(context.Context, json.RawMessage) (actool.Result, error)) actool.CoreTool {
+	desc = agent.LocalizeToolText(desc)
+	schema = agent.LocalizeToolSchema(schema)
 	return actool.Build(actool.Spec{
 		Name: name, Description: desc, Schema: schema,
 		ReadOnly:   func(json.RawMessage) bool { return true },
@@ -133,6 +135,8 @@ func roTool(name, desc string, schema map[string]any, run func(context.Context, 
 }
 
 func wrTool(name, desc string, schema map[string]any, run func(context.Context, json.RawMessage) (actool.Result, error)) actool.CoreTool {
+	desc = agent.LocalizeToolText(desc)
+	schema = agent.LocalizeToolSchema(schema)
 	return actool.Build(actool.Spec{
 		Name: name, Description: desc, Schema: schema,
 		Permissions: func(context.Context, json.RawMessage, permission.Context) permission.Decision {
@@ -706,8 +710,11 @@ func (s *Server) reseedWorkerPrompt() {
 // 写成「启用自动绑定才读」,默认关闭配置下 reporter 就不会传 evidence_version,
 // SetFindingReportVersionByNodeID 便按 legacy 语义写 -1,漏洞详情与 Markdown 导出
 // 从此常驻「证据已变更，报告待更新」,而 UI 上没有任何入口能把它清掉。
-func reporterToolCallMessage() string {
-	if agent.PromptLanguage() == "pt-BR" {
+// reporterToolCallMessageFor returns the code-owned trigger message in an
+// explicit prompt language ("pt-BR" or en). Stored trigger rows are synced to
+// the active output language by upgradeReporterTriggerMessage.
+func reporterToolCallMessageFor(lang string) string {
+	if lang == "pt-BR" {
 		return "Um achado acabou de ser registrado por report_finding. Leia o finding_id (ID da vulnerabilidade independente) e o finding_node_id (ID do nó de exploração) do JSON retornado, " +
 			"chame get_finding_traffic(finding_id) para ler a lista atual de evidências e sua version (lista vazia é normal; escreva o relatório normalmente); " +
 			"se a orientação de execução habilitar vínculo automático, verifique e vincule o tráfego deste achado antes da leitura. Use finding_node_id para detalhes do nó. " +
@@ -721,37 +728,95 @@ func reporterToolCallMessage() string {
 		"evidence_version is mandatory or the report stays permanently marked stale. Never mix the two ID spaces."
 }
 
+func reporterToolCallMessage() string {
+	return reporterToolCallMessageFor(agent.PromptLanguage())
+}
+
 // 旧版触发消息(0.3.8 及更早)。只有仍与它逐字相同的记录才会被迁移覆盖，用户改过的保持原样。
 const reporterToolCallMessageV1 = "上面刚有一个漏洞被 report_finding 登记。请从触发上下文里取出 finding_id" +
 	"（工具返回 \"finding recorded: <id>\" 里的数字）与任务 id，按你的职责撰写该漏洞的详细报告，" +
 	"最后调用 update_finding_report(finding_id, report) 保存。"
 
-// upgradeReporterTriggerMessage 把老库里仍是默认文案的 reporter 触发消息刷成新版本。
-// seedReporterAgent 受 reporter_agent_seed_v1 守卫且只在新建 agent 时写触发器，所以
-// 升级上来的库拿不到新文案 —— 工具 schema 由 seedFindingTrafficTools 补齐了
-// evidence_version，但没有任何东西告诉 reporter 去用它。一次性，且只覆盖未被改动的文案。
-func (s *Server) upgradeReporterTriggerMessage() {
-	const flag = "reporter_trigger_evidence_version_v1"
-	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
-		return
+// reporterToolCallMessageV2Legacy 是 pre-P9 的 V2 中文默认文案（含 evidence_version），
+// 用于把已升级到 V2 但仍为中文默认的存量 trigger 迁移到本地化文案。只匹配逐字指纹。
+const reporterToolCallMessageV2Legacy = "上面刚有一个漏洞被 report_finding 登记。请读取返回 JSON 的 finding_id（独立漏洞记录 ID）与 finding_node_id（探索节点 ID），" +
+	"先用 get_finding_traffic(finding_id) 读取当前证据清单及其 version（空清单是正常情况，照常写报告）；" +
+	"若运行指引启用自动绑定，在读取前先核实并关联本次漏洞的流量。节点详情使用 finding_node_id。" +
+	"最后调用 update_finding_report(finding_id=finding_node_id, report, evidence_version=实际读取版本) 保存，" +
+	"evidence_version 必须传，否则报告会被永久标记为待更新。不要混用两种编号。"
+
+// reporterTriggerLocalizedFlag is the versioned marker for the reporter trigger
+// localization migration (v1: V1/V2 Chinese → pt-BR/EN).
+const reporterTriggerLocalizedFlag = "reporter_trigger_localized_v1"
+
+func isCodeOwnedReporterToolCallMessage(msg string) bool {
+	m := strings.TrimSpace(msg)
+	if m == "" {
+		return false
 	}
-	defer func() { _ = s.m.pg.SetSetting(flag, "true") }() // 只尝试一次
+	for _, owned := range []string{
+		reporterToolCallMessageV1,
+		reporterToolCallMessageV2Legacy,
+		reporterToolCallMessageFor("en"),
+		reporterToolCallMessageFor("pt-BR"),
+	} {
+		if m == strings.TrimSpace(owned) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolvedTriggerToolCallMessage applies the active output language at fire
+// time for code-owned reporter triggers (covers runtime output_language changes
+// without a restart) while returning custom messages verbatim.
+func resolvedTriggerToolCallMessage(agentKey, msg string) string {
+	if strings.EqualFold(strings.TrimSpace(agentKey), "reporter") && isCodeOwnedReporterToolCallMessage(msg) {
+		return reporterToolCallMessage()
+	}
+	return msg
+}
+
+// upgradeReporterTriggerMessage migrates legacy code-owned reporter trigger
+// messages (V1 and old Chinese V2) to the localized pt-BR/EN default and keeps
+// code-owned triggers synced to the active output language across restarts.
+// Only exact code-owned fingerprints are touched; user-customized trigger
+// messages, flags and the rest of the trigger structure are preserved verbatim.
+// Idempotent: a second run with the same language is a no-op.
+func (s *Server) upgradeReporterTriggerMessage() {
 	triggers, err := s.m.pg.ListTriggersFor("reporter")
 	if err != nil {
 		log.Printf("[reporter] failed to read trigger: %v", err)
 		return
 	}
+	want := reporterToolCallMessage()
+	changed := 0
+	failed := false
 	for _, t := range triggers {
-		if !t.OnToolCall || t.ToolCallMessage != reporterToolCallMessageV1 {
+		if !t.OnToolCall || !isCodeOwnedReporterToolCallMessage(t.ToolCallMessage) {
 			continue // 用户改过或不是 finding 触发器，不动。
 		}
-		t.ToolCallMessage = reporterToolCallMessage()
-		if err := s.m.pg.UpdateTrigger(t); err != nil {
-			log.Printf("[reporter] failed to upgrade trigger message: %v", err)
-			return
+		if strings.TrimSpace(t.ToolCallMessage) == strings.TrimSpace(want) {
+			continue
 		}
-		log.Printf("[reporter] upgraded trigger message to read and return evidence_version")
+		t.ToolCallMessage = want
+		if err := s.m.pg.UpdateTrigger(t); err != nil {
+			failed = true
+			log.Printf("[reporter] failed to upgrade trigger message id=%d: %v", t.ID, err)
+			continue
+		}
+		changed++
 	}
+	if failed {
+		return // 保留 flag 未落，下次启动重试（已迁移项幂等跳过）
+	}
+	if changed > 0 {
+		log.Printf("[reporter] localized %d reporter trigger message(s) to output language", changed)
+	}
+	_ = s.m.pg.SetSetting(reporterTriggerLocalizedFlag, "true")
+	// Keep the legacy P3 marker set for operational compatibility (new code
+	// always fingerprints and syncs code-owned triggers instead of trusting it).
+	_ = s.m.pg.SetSetting("reporter_trigger_evidence_version_v1", "true")
 }
 
 // reporterAgentName·reporterAgentDescription 은 시드되는 reporter 에이전트의 표시 전용
@@ -952,4 +1017,85 @@ func (s *Server) seedAutoDefaultBindings() {
 		return
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// refreshLocalizedToolMetadata migrates pre-P10 DB rows whose tool description
+// and schema descriptions are still the code-owned Chinese text (or an older
+// pt-BR/EN code-owned language variant) to the current localized metadata. It
+// preserves agent bindings, enabled flags and customizations: rows containing
+// any user-edited description are skipped verbatim. Idempotent; run each boot.
+func (s *Server) refreshLocalizedToolMetadata() {
+	if s == nil || s.m == nil || s.m.pg == nil {
+		return
+	}
+	tools := make([]actool.CoreTool, 0, 64)
+	for _, sd := range agent.BuiltinToolSeeds() {
+		// Rebuild only metadata through the catalog; use the seed's desc/schema
+		// directly to refresh untouched rows.
+		if row, err := s.m.pg.GetTool(sd.Key); err == nil && row != nil && row.System {
+			if agent.IsCodeOwnedOrLegacyToolText(row.Description) && schemaDescriptionsCodeOwned(row.Schema) {
+				schema, _ := json.Marshal(sd.Schema)
+				if err := s.m.pg.RefreshToolDefaults(sd.Key, sd.Desc, schema); err != nil {
+					log.Printf("[tools] localize refresh %s failed: %v", sd.Key, err)
+				}
+			}
+		}
+	}
+	tools = append(tools, s.orchestrationTools()...)
+	tools = append(tools, s.platformTools()...)
+	tools = append(tools, s.findingRetestTools()...)
+	tools = append(tools, s.findingVerificationTools()...)
+	tools = append(tools, s.toolGetFindingTraffic(), s.toolBindFindingTraffic())
+	for _, tool := range tools {
+		row, err := s.m.pg.GetTool(tool.Name())
+		if err != nil || row == nil || !row.System {
+			continue
+		}
+		if !agent.IsCodeOwnedOrLegacyToolText(row.Description) || !schemaDescriptionsCodeOwned(row.Schema) {
+			continue // user-customized row → leave verbatim
+		}
+		schema, _ := json.Marshal(tool.InputSchema())
+		if err := s.m.pg.RefreshToolDefaults(tool.Name(), tool.Description(), schema); err != nil {
+			log.Printf("[tools] localize refresh %s failed: %v", tool.Name(), err)
+		}
+	}
+}
+
+// schemaDescriptionsCodeOwned reports whether every string "description" in a
+// tool schema is code-owned (legacy Chinese or a pt-BR/EN code-owned translation).
+// A schema with no descriptions is considered code-owned; any custom description
+// causes the whole row to be skipped by the migration.
+func schemaDescriptionsCodeOwned(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return true
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return false
+	}
+	var walk func(any) bool
+	walk = func(x any) bool {
+		switch t := x.(type) {
+		case map[string]any:
+			for k, vv := range t {
+				if k == "description" {
+					if str, ok := vv.(string); ok && str != "" && !agent.IsCodeOwnedOrLegacyToolText(str) {
+						return false
+					}
+					continue
+				}
+				if !walk(vv) {
+					return false
+				}
+			}
+		case []any:
+			for _, vv := range t {
+				if !walk(vv) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return walk(v)
 }

@@ -4417,111 +4417,111 @@
     }
   },
   "redteam": {
-    "title": "Red Team engagement",
-    "desc": "Ordered phases (recon → initial access → pivot → objective), ATT&CK mapping, RoE/no-touch/deconfliction/window, OPSEC, credential/pivot/loot graph, cleanup and report.",
-    "loadFailed": "Failed to load red team plan: {error}",
-    "planSaved": "Plan saved",
-    "saveFailed": "Save failed: {error}",
-    "actionFailed": "Action failed: {error}",
-    "saving": "Saving…",
-    "refresh": "Refresh",
-    "deleted": "Removed",
-    "saved": "Saved",
-    "usage": "Actions {actions} · Techniques {techniques} · Findings {findings} · Cleanup {cleanup}",
+    "title": "레드팀 참여",
+    "desc": "순서화된 단계(정찰 → 초기 접근 → 피벗 → 목표), ATT&CK 매핑, RoE/노터치/디컨플릭션/창, OPSEC, 자격증명/피벗/루트 그래프, 정리 및 보고서.",
+    "loadFailed": "레드팀 계획 로드 실패: {error}",
+    "planSaved": "계획이 저장되었습니다",
+    "saveFailed": "저장 실패: {error}",
+    "actionFailed": "작업 실패: {error}",
+    "saving": "저장 중…",
+    "refresh": "새로고침",
+    "deleted": "삭제됨",
+    "saved": "저장됨",
+    "usage": "작업 {actions} · 기법 {techniques} · 발견 {findings} · 정리 {cleanup}",
     "plan": {
-      "title": "Plan / RoE / OPSEC / Budget",
-      "phase": "Phase",
-      "status": "Status",
-      "deconfliction": "Deconfliction",
-      "objectives": "Objectives (one per line)",
-      "objectivesPlaceholder": "Gain authorized access to target application",
-      "noTouch": "No-touch targets (CIDR / host / domain / wildcard per line)",
-      "windowStart": "Window start (RFC3339)",
-      "windowEnd": "Window end (RFC3339)",
-      "timezone": "Timezone (IANA)",
-      "opsecLevel": "OPSEC level",
-      "maxActions": "Max actions",
-      "maxTechniques": "Max techniques",
-      "maxFindings": "Max findings",
-      "evidenceRedaction": "Evidence redaction",
-      "cleanupRequired": "Cleanup required",
-      "roeNotes": "RoE notes",
-      "opsecNotes": "OPSEC notes",
-      "save": "Save plan"
+      "title": "계획 / RoE / OPSEC / 예산",
+      "phase": "단계",
+      "status": "상태",
+      "deconfliction": "디컨플릭션",
+      "objectives": "목표(한 줄에 하나)",
+      "objectivesPlaceholder": "대상 애플리케이션에 승인된 접근 확보",
+      "noTouch": "노터치 대상(CIDR / 호스트 / 도메인 / 와일드카드 한 줄씩)",
+      "windowStart": "창 시작(RFC3339)",
+      "windowEnd": "창 종료(RFC3339)",
+      "timezone": "시간대(IANA)",
+      "opsecLevel": "OPSEC 수준",
+      "maxActions": "최대 작업",
+      "maxTechniques": "최대 기법",
+      "maxFindings": "최대 발견",
+      "evidenceRedaction": "증거 비식별화",
+      "cleanupRequired": "정리 필수",
+      "roeNotes": "RoE 메모",
+      "opsecNotes": "OPSEC 메모",
+      "save": "계획 저장"
     },
     "phases": {
-      "recon": "Recon",
-      "initial_access": "Initial access",
-      "pivot": "Pivot",
-      "objective": "Objective"
+      "recon": "정찰",
+      "initial_access": "초기 접근",
+      "pivot": "피벗",
+      "objective": "목표"
     },
     "planStatus": {
-      "active": "Active",
-      "paused": "Paused",
-      "completed": "Completed",
-      "stopped": "Stopped"
+      "active": "활성",
+      "paused": "일시정지",
+      "completed": "완료",
+      "stopped": "중지"
     },
     "opsec": {
-      "low": "Low",
-      "medium": "Medium",
-      "high": "High"
+      "low": "낮음",
+      "medium": "중간",
+      "high": "높음"
     },
     "techniques": {
-      "title": "ATT&CK techniques",
-      "attackId": "Technique ID",
-      "target": "Target",
-      "notes": "Notes",
-      "status": "Status",
-      "add": "Add technique",
-      "added": "Technique recorded",
-      "empty": "No techniques recorded."
+      "title": "ATT&CK 기법",
+      "attackId": "기법 ID",
+      "target": "대상",
+      "notes": "메모",
+      "status": "상태",
+      "add": "기법 추가",
+      "added": "기법이 기록되었습니다",
+      "empty": "기록된 기법이 없습니다."
     },
     "techStatus": {
-      "planned": "Planned",
-      "executed": "Executed",
-      "detected": "Detected",
-      "failed": "Failed",
-      "rolled_back": "Rolled back"
+      "planned": "계획됨",
+      "executed": "실행됨",
+      "detected": "탐지됨",
+      "failed": "실패",
+      "rolled_back": "롤백됨"
     },
     "graph": {
-      "title": "Credential / pivot / loot graph",
-      "kind": "Kind",
-      "label": "Label",
-      "parent": "Parent",
-      "noParent": "No parent",
-      "confidence": "Confidence",
-      "low": "Low",
-      "medium": "Medium",
-      "high": "High",
-      "secretRef": "Secret reference (never raw secret)",
-      "add": "Add node",
-      "added": "Node added",
-      "empty": "No graph nodes.",
-      "root": "root"
+      "title": "자격증명 / 피벗 / 루트 그래프",
+      "kind": "종류",
+      "label": "라벨",
+      "parent": "부모",
+      "noParent": "부모 없음",
+      "confidence": "신뢰도",
+      "low": "낮음",
+      "medium": "중간",
+      "high": "높음",
+      "secretRef": "비밀 참조(원문 비밀 금지)",
+      "add": "노드 추가",
+      "added": "노드가 추가되었습니다",
+      "empty": "그래프 노드가 없습니다.",
+      "root": "루트"
     },
     "graphKinds": {
-      "credential": "Credential",
-      "pivot": "Pivot",
-      "loot": "Loot",
-      "target": "Target",
-      "identity": "Identity"
+      "credential": "자격증명",
+      "pivot": "피벗",
+      "loot": "루트",
+      "target": "대상",
+      "identity": "신원"
     },
     "cleanup": {
-      "title": "Cleanup",
-      "action": "Action",
-      "target": "Target",
-      "note": "Note",
-      "add": "Add cleanup item",
-      "added": "Cleanup item added",
-      "empty": "No cleanup items."
+      "title": "정리",
+      "action": "작업",
+      "target": "대상",
+      "note": "메모",
+      "add": "정리 항목 추가",
+      "added": "정리 항목이 추가되었습니다",
+      "empty": "정리 항목이 없습니다."
     },
     "cleanupStatus": {
-      "pending": "Pending",
-      "done": "Done",
-      "verified": "Verified"
+      "pending": "대기",
+      "done": "완료",
+      "verified": "검증됨"
     },
     "report": {
-      "download": "Download report (MD)"
+      "download": "보고서 다운로드(MD)"
     }
   },
   "capabilities": {
@@ -4605,7 +4605,15 @@
       "redteam_max_techniques": "Red Team max techniques",
       "redteam_max_findings": "Red Team max findings",
       "confined_file_max_bytes": "Confined file max bytes",
-      "sandbox_max_timeout_sec": "Sandbox max timeout (s)"
+      "sandbox_max_timeout_sec": "Sandbox max timeout (s)",
+      "toolchain_token_ttl_sec": "툴체인 토큰 TTL(초)",
+      "attachment_max_bytes": "첨부 파일 최대 바이트",
+      "attachment_total_max_bytes": "발견당 첨부 총 최대 바이트",
+      "report_template_max_bytes": "보고서 템플릿 최대 바이트",
+      "report_render_max_bytes": "렌더링된 보고서 최대 바이트",
+      "api_token_min_ttl_sec": "API 토큰 최소 TTL(초)",
+      "api_token_default_ttl_sec": "API 토큰 기본 TTL(초)",
+      "api_token_max_ttl_sec": "API 토큰 최대 TTL(초)"
     }
   }
 }

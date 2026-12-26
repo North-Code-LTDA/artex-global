@@ -1,0 +1,70 @@
+{
+  "suite": "e2e-browser-local-v1",
+  "local_only": true,
+  "llm_used": false,
+  "browser": "Chrome/131.0.6778.33",
+  "targets": {
+    "juice": "http://127.0.0.1:3001",
+    "dvwa": "http://127.0.0.1:8081",
+    "loopback_only": true
+  },
+  "duration_ms": 16522.238,
+  "valid_hits": 3,
+  "valid_hits_total": 3,
+  "ui_health_passed": 3,
+  "ui_health_total": 3,
+  "negative_controls_passed": 1,
+  "negative_controls_total": 1,
+  "false_positives": 0,
+  "checks": [
+    {
+      "id": "juice-ui-load",
+      "kind": "ui-health",
+      "passed": true,
+      "duration_ms": 4527.889,
+      "detail": "title=OWASP Juice Shop app-root.children=1"
+    },
+    {
+      "id": "juice-ui-sqli-login",
+      "kind": "valid-hit",
+      "passed": true,
+      "duration_ms": 3031.315,
+      "detail": "title=OWASP Juice Shop token=present whoami={\"user\":{\"id\":1,\"email\":\"admin@juice-sh.op\",\"lastLoginIp\":\"\",\"profileImage\":\"assets/public/images/uploads/defaultAdmin.p"
+    },
+    {
+      "id": "juice-ui-search-render",
+      "kind": "ui-health",
+      "passed": true,
+      "duration_ms": 2079.562,
+      "detail": "product_cards=2"
+    },
+    {
+      "id": "dvwa-ui-login",
+      "kind": "ui-health",
+      "passed": true,
+      "duration_ms": 1430.189,
+      "detail": "url=http://127.0.0.1:8081/index.php"
+    },
+    {
+      "id": "dvwa-ui-sqli",
+      "kind": "valid-hit",
+      "passed": true,
+      "duration_ms": 1292.224,
+      "detail": "rows=5"
+    },
+    {
+      "id": "dvwa-ui-xss-reflected",
+      "kind": "valid-hit",
+      "passed": true,
+      "duration_ms": 1296.997,
+      "detail": "html_injection_rendered=true"
+    },
+    {
+      "id": "dvwa-ui-xss-negative-control",
+      "kind": "negative-control",
+      "passed": true,
+      "duration_ms": 1339.688,
+      "detail": "plain_text_reflected=true injected_bold=false"
+    }
+  ]
+}

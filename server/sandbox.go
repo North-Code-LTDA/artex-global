@@ -181,9 +181,12 @@ func (s *Server) sandboxExecHook(ctx context.Context, req agent.SandboxExecReque
 	if timeout > maxTimeout {
 		timeout = maxTimeout
 	}
-	ttl := timeout + 60*time.Second
-	if ttl < 60*time.Second {
-		ttl = 60 * time.Second
+	ttl := timeout + 300*time.Second
+	if ttl < 5*time.Minute {
+		ttl = 5 * time.Minute
+	}
+	if ttl > toolTokenMaxTTL {
+		ttl = toolTokenMaxTTL
 	}
 	runID, err := randomRunID()
 	if err != nil {

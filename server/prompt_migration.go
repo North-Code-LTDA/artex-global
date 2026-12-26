@@ -13,6 +13,14 @@ import (
 // default are upgraded), so even a lost flag cannot duplicate versions.
 const promptLegacyMigrationFlag = "prompts_p9_rewrite_v1"
 
+// savePromptForMigration is a test seam for the legacy prompt migration. The
+// production value appends a version via db.SavePromptForMode. Tests override it
+// to inject a partial failure and prove the flag is only set after every needed
+// upgrade succeeds (so the next boot safely retries pending items).
+var savePromptForMigration = func(pg *db.DB, agentID int64, mode, tmpl, note, by string) (int, error) {
+	return pg.SavePromptForMode(agentID, mode, tmpl, note, by)
+}
+
 // migrateLegacyPrompts upgrades databases that still hold pre-P9 code-owned
 // prompts (Chinese/legacy bodies, commit 3a7e7a5) to the new pt-BR/EN defaults.
 //
@@ -37,6 +45,7 @@ func (s *Server) migrateLegacyPrompts() {
 		return
 	}
 	migrated := 0
+	failed := 0
 	for _, a := range agents {
 		if a == nil {
 			continue
@@ -60,14 +69,21 @@ func (s *Server) migrateLegacyPrompts() {
 			if !hasDef || strings.TrimSpace(newDef) == "" || cur == newDef {
 				continue
 			}
-			ver, err := pg.SavePromptForMode(a.ID, mode, newDef, "P9 prompt rewrite (legacy default migrated)", "system")
+			ver, err := savePromptForMigration(pg, a.ID, mode, newDef, "P9 prompt rewrite (legacy default migrated)", "system")
 			if err != nil {
-				log.Printf("[prompts] P9 migration failed for %s/%s: %v", a.Key, mode, err)
+				failed++
+				log.Printf("[prompts] P9 migration failed for %s/%s (will retry on next boot): %v", a.Key, mode, err)
 				continue
 			}
 			migrated++
 			log.Printf("[prompts] P9 migration upgraded %s/%s prompt to v%d", a.Key, mode, ver)
 		}
+	}
+	if failed > 0 {
+		// Do not set the flag: already-migrated prompts no longer match a legacy
+		// default, so the next boot retries only the pending/failed ones safely.
+		log.Printf("[prompts] P9 legacy prompt migration incomplete: %d upgraded, %d failed; flag left unset for retry", migrated, failed)
+		return
 	}
 	if err := pg.SetSetting(promptLegacyMigrationFlag, "true"); err != nil {
 		log.Printf("[prompts] P9 migration: set flag failed: %v", err)

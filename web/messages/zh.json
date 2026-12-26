@@ -4417,111 +4417,111 @@
     }
   },
   "redteam": {
-    "title": "Red Team engagement",
-    "desc": "Ordered phases (recon → initial access → pivot → objective), ATT&CK mapping, RoE/no-touch/deconfliction/window, OPSEC, credential/pivot/loot graph, cleanup and report.",
-    "loadFailed": "Failed to load red team plan: {error}",
-    "planSaved": "Plan saved",
-    "saveFailed": "Save failed: {error}",
-    "actionFailed": "Action failed: {error}",
-    "saving": "Saving…",
-    "refresh": "Refresh",
-    "deleted": "Removed",
-    "saved": "Saved",
-    "usage": "Actions {actions} · Techniques {techniques} · Findings {findings} · Cleanup {cleanup}",
+    "title": "红队演练",
+    "desc": "有序阶段（侦察 → 初始访问 → 横向 → 目标）、ATT&CK 映射、RoE/禁触/冲突消解/窗口、OPSEC、凭据/跳板/战利品图、清理与报告。",
+    "loadFailed": "加载红队计划失败：{error}",
+    "planSaved": "计划已保存",
+    "saveFailed": "保存失败：{error}",
+    "actionFailed": "操作失败：{error}",
+    "saving": "保存中…",
+    "refresh": "刷新",
+    "deleted": "已删除",
+    "saved": "已保存",
+    "usage": "操作 {actions} · 技术 {techniques} · 发现 {findings} · 清理 {cleanup}",
     "plan": {
-      "title": "Plan / RoE / OPSEC / Budget",
-      "phase": "Phase",
-      "status": "Status",
-      "deconfliction": "Deconfliction",
-      "objectives": "Objectives (one per line)",
-      "objectivesPlaceholder": "Gain authorized access to target application",
-      "noTouch": "No-touch targets (CIDR / host / domain / wildcard per line)",
-      "windowStart": "Window start (RFC3339)",
-      "windowEnd": "Window end (RFC3339)",
-      "timezone": "Timezone (IANA)",
-      "opsecLevel": "OPSEC level",
-      "maxActions": "Max actions",
-      "maxTechniques": "Max techniques",
-      "maxFindings": "Max findings",
-      "evidenceRedaction": "Evidence redaction",
-      "cleanupRequired": "Cleanup required",
-      "roeNotes": "RoE notes",
-      "opsecNotes": "OPSEC notes",
-      "save": "Save plan"
+      "title": "计划 / RoE / OPSEC / 预算",
+      "phase": "阶段",
+      "status": "状态",
+      "deconfliction": "冲突消解",
+      "objectives": "目标（每行一个）",
+      "objectivesPlaceholder": "获得对目标应用的授权访问",
+      "noTouch": "禁触目标（每行 CIDR / 主机 / 域名 / 通配符）",
+      "windowStart": "窗口开始（RFC3339）",
+      "windowEnd": "窗口结束（RFC3339）",
+      "timezone": "时区（IANA）",
+      "opsecLevel": "OPSEC 级别",
+      "maxActions": "最大操作数",
+      "maxTechniques": "最大技术数",
+      "maxFindings": "最大发现数",
+      "evidenceRedaction": "证据脱敏",
+      "cleanupRequired": "必须清理",
+      "roeNotes": "RoE 备注",
+      "opsecNotes": "OPSEC 备注",
+      "save": "保存计划"
     },
     "phases": {
-      "recon": "Recon",
-      "initial_access": "Initial access",
-      "pivot": "Pivot",
-      "objective": "Objective"
+      "recon": "侦察",
+      "initial_access": "初始访问",
+      "pivot": "横向",
+      "objective": "目标"
     },
     "planStatus": {
-      "active": "Active",
-      "paused": "Paused",
-      "completed": "Completed",
-      "stopped": "Stopped"
+      "active": "进行中",
+      "paused": "已暂停",
+      "completed": "已完成",
+      "stopped": "已停止"
     },
     "opsec": {
-      "low": "Low",
-      "medium": "Medium",
-      "high": "High"
+      "low": "低",
+      "medium": "中",
+      "high": "高"
     },
     "techniques": {
-      "title": "ATT&CK techniques",
-      "attackId": "Technique ID",
-      "target": "Target",
-      "notes": "Notes",
-      "status": "Status",
-      "add": "Add technique",
-      "added": "Technique recorded",
-      "empty": "No techniques recorded."
+      "title": "ATT&CK 技术",
+      "attackId": "技术 ID",
+      "target": "目标",
+      "notes": "备注",
+      "status": "状态",
+      "add": "添加技术",
+      "added": "技术已记录",
+      "empty": "暂无已记录技术。"
     },
     "techStatus": {
-      "planned": "Planned",
-      "executed": "Executed",
-      "detected": "Detected",
-      "failed": "Failed",
-      "rolled_back": "Rolled back"
+      "planned": "计划",
+      "executed": "已执行",
+      "detected": "已检测",
+      "failed": "失败",
+      "rolled_back": "已回滚"
     },
     "graph": {
-      "title": "Credential / pivot / loot graph",
-      "kind": "Kind",
-      "label": "Label",
-      "parent": "Parent",
-      "noParent": "No parent",
-      "confidence": "Confidence",
-      "low": "Low",
-      "medium": "Medium",
-      "high": "High",
-      "secretRef": "Secret reference (never raw secret)",
-      "add": "Add node",
-      "added": "Node added",
-      "empty": "No graph nodes.",
-      "root": "root"
+      "title": "凭据 / 跳板 / 战利品图",
+      "kind": "类型",
+      "label": "标签",
+      "parent": "父节点",
+      "noParent": "无父节点",
+      "confidence": "置信度",
+      "low": "低",
+      "medium": "中",
+      "high": "高",
+      "secretRef": "秘密引用（禁止明文秘密）",
+      "add": "添加节点",
+      "added": "节点已添加",
+      "empty": "暂无图节点。",
+      "root": "根"
     },
     "graphKinds": {
-      "credential": "Credential",
-      "pivot": "Pivot",
-      "loot": "Loot",
-      "target": "Target",
-      "identity": "Identity"
+      "credential": "凭据",
+      "pivot": "跳板",
+      "loot": "战利品",
+      "target": "目标",
+      "identity": "身份"
     },
     "cleanup": {
-      "title": "Cleanup",
-      "action": "Action",
-      "target": "Target",
-      "note": "Note",
-      "add": "Add cleanup item",
-      "added": "Cleanup item added",
-      "empty": "No cleanup items."
+      "title": "清理",
+      "action": "操作",
+      "target": "目标",
+      "note": "备注",
+      "add": "添加清理项",
+      "added": "清理项已添加",
+      "empty": "暂无清理项。"
     },
     "cleanupStatus": {
-      "pending": "Pending",
-      "done": "Done",
-      "verified": "Verified"
+      "pending": "待处理",
+      "done": "已完成",
+      "verified": "已验证"
     },
     "report": {
-      "download": "Download report (MD)"
+      "download": "下载报告（MD）"
     }
   },
   "capabilities": {
@@ -4605,7 +4605,15 @@
       "redteam_max_techniques": "Red Team max techniques",
       "redteam_max_findings": "Red Team max findings",
       "confined_file_max_bytes": "Confined file max bytes",
-      "sandbox_max_timeout_sec": "Sandbox max timeout (s)"
+      "sandbox_max_timeout_sec": "Sandbox max timeout (s)",
+      "toolchain_token_ttl_sec": "工具链令牌 TTL（秒）",
+      "attachment_max_bytes": "附件最大字节数",
+      "attachment_total_max_bytes": "每个发现的附件总最大字节数",
+      "report_template_max_bytes": "报告模板最大字节数",
+      "report_render_max_bytes": "渲染报告最大字节数",
+      "api_token_min_ttl_sec": "API 令牌最小 TTL（秒）",
+      "api_token_default_ttl_sec": "API 令牌默认 TTL（秒）",
+      "api_token_max_ttl_sec": "API 令牌最大 TTL（秒）"
     }
   }
 }

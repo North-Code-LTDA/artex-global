@@ -25,12 +25,26 @@ import (
 )
 
 const (
-	MaxBundleBodyBytes        = 256 * 1024
-	MaxBundleBindings         = 50
-	MaxBundleBytes            = 50 * 1024 * 1024
-	MaxAttachmentBytes        = 10 * 1024 * 1024
-	MaxFindingAttachmentTotal = 25 * 1024 * 1024
+	MaxBundleBodyBytes = 256 * 1024
+	MaxBundleBindings  = 50
+	MaxBundleBytes     = 50 * 1024 * 1024
 )
+
+// Configurable P10 capability-profile limits (safe defaults preserved).
+var (
+	MaxAttachmentBytes        = 10 * 1024 * 1024
+	MaxFindingAttachmentTotal = int64(25 * 1024 * 1024)
+)
+
+// SetAttachmentLimits applies the effective capability-profile attachment caps.
+func SetAttachmentLimits(maxBytes, totalBytes int64) {
+	if maxBytes > 0 {
+		MaxAttachmentBytes = int(maxBytes)
+	}
+	if totalBytes > 0 {
+		MaxFindingAttachmentTotal = totalBytes
+	}
+}
 
 var (
 	ErrInvalidAttachment  = errors.New("invalid attachment")

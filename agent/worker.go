@@ -100,6 +100,9 @@ type Worker struct {
 	toolchainContextFn func(context.Context) string
 	toolchainEnvFn     func(taskID, intentID int64, mode string) []string
 	toolchainCleanupFn func(taskID, intentID int64, token string)
+	// P10 red-team runtime context + tools (engagement_mode=redteam only).
+	redteamContextFn func(context.Context) string
+	redteamStore     RedTeamStore
 }
 
 // WorkerSessionID returns the stable transcript key used by a worker intent.
@@ -412,6 +415,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// then augment with the agent's visible skills/MCP. During the SDK settlement
 	// phase, Bash is hidden via Settlement.DisabledTools (no local gating needed).
 	base := append(tsx.WorkerTools(), w.extraTools...)
+	if IsRedTeamMode(mode) && w.redteamStore != nil {
+		base = append(base, NewRedTeamTools(w.redteamStore, taskID, mode)...)
+	}
 	// worker 刻意不给 MultiEdit/Glob/Grep：文件精改用 Edit、检索走 Bash(grep/find)，
 	// 收敛工具面、减少低价值调用。其余 SDK 默认工具(Read/Write/Edit/LS/Bash/Sleep)照常。
 	base = append(base, defaultToolsExcept("MultiEdit", "Glob", "Grep")...)
@@ -457,6 +463,11 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			sysBody += "\n\n" + tcBlock
 		}
 	}
+	if IsRedTeamMode(mode) {
+		if rtBlock := w.redteamContext(ctx); rtBlock != "" {
+			sysBody += rtBlock
+		}
+	}
 	effectiveTurns := w.maxTurns
 	effectiveTimeout := w.runTimeout
 	if deepDive {
@@ -499,20 +510,30 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	}
 	if w.toolchainEnvFn != nil {
 		tcEnv := w.toolchainEnvFn(taskID, intent.ID, mode)
+		cleanupRef := ""
 		for _, kv := range tcEnv {
-			if strings.HasPrefix(kv, "ARTEX_TOOL_TOKEN=") {
+			switch {
+			case strings.HasPrefix(kv, "ARTEX_TOOL_TOKEN="):
+				// Legacy env token: never forward into BashEnv/transcript; keep only
+				// for defensive activity redaction and revocation.
 				toolToken = strings.TrimPrefix(kv, "ARTEX_TOOL_TOKEN=")
+				cleanupRef = toolToken
+				continue
+			case strings.HasPrefix(kv, "ARTEX_TOOL_TOKEN_FILE="):
+				path := strings.TrimPrefix(kv, "ARTEX_TOOL_TOKEN_FILE=")
+				cleanupRef = path
+				if raw, rerr := os.ReadFile(path); rerr == nil {
+					toolToken = strings.TrimSpace(string(raw))
+				}
 				if sandboxed {
-					// P1.3: wrapper/proxy credentials are broker-issued per run;
-					// never pass the worker token through BashEnv/transcript.
-					continue
+					continue // sandbox broker injects its own per-run token
 				}
 			}
 			bashEnv = append(bashEnv, kv)
 		}
-		if toolToken != "" && w.toolchainCleanupFn != nil {
-			tokenCopy := toolToken
-			defer w.toolchainCleanupFn(taskID, intent.ID, tokenCopy)
+		if cleanupRef != "" && w.toolchainCleanupFn != nil {
+			refCopy := cleanupRef
+			defer w.toolchainCleanupFn(taskID, intent.ID, refCopy)
 		}
 	}
 	opts := agentcore.Options{

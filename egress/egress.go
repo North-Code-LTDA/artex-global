@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -567,6 +568,26 @@ var forbiddenCIDRs = func() []*net.IPNet {
 	return out
 }()
 
+// normalizeExclusionPath canonicalizes URL paths so encoded/dot-segment/slash
+// variants cannot bypass a path-prefix exclusion. Empty path means root.
+func normalizeExclusionPath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return "/"
+	}
+	if unescaped, err := url.PathUnescape(p); err == nil {
+		p = unescaped
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	p = path.Clean(p)
+	if p == "." {
+		return "/"
+	}
+	return p
+}
+
 func exclusionMatches(ex db.PolicyExclusion, host, path, rawURL string, ips []net.IP) bool {
 	v := strings.TrimSpace(ex.Value)
 	if v == "" {
@@ -600,8 +621,20 @@ func exclusionMatches(ex db.PolicyExclusion, host, path, rawURL string, ips []ne
 		if err != nil || lu.Hostname() == "" {
 			return false
 		}
-		if strings.EqualFold(lu.Hostname(), host) {
-			if lu.Path == "" || lu.Path == "/" || strings.HasPrefix(path, strings.TrimSuffix(lu.Path, "/")) {
+		exHost := strings.ToLower(strings.TrimSuffix(lu.Hostname(), "."))
+		if exHost == strings.ToLower(strings.TrimSuffix(host, ".")) {
+			exPath := normalizeExclusionPath(lu.Path)
+			if exPath == "/" {
+				return true
+			}
+			targetPath := path
+			if strings.TrimSpace(targetPath) == "" && strings.TrimSpace(rawURL) != "" {
+				if tu, terr := url.Parse(strings.TrimSpace(rawURL)); terr == nil {
+					targetPath = tu.Path
+				}
+			}
+			tp := normalizeExclusionPath(targetPath)
+			if tp == exPath || strings.HasPrefix(tp, exPath+"/") {
 				return true
 			}
 		}

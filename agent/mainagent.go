@@ -36,6 +36,8 @@ type MainAgent struct {
 	nonStreamingFn   func() bool                            // resolver: use non-streaming (Complete) path? (nil = streaming)
 	noaEnabledFn     func() bool                            // resolver: use experimental noa compaction? (nil = off)
 	maxTokensFn      func() int                             // resolver: per-reply output cap (nil/0 = send no cap)
+	redteamContextFn func(context.Context) string
+	redteamStore     RedTeamStore
 }
 
 // SetNoaEnabled wires a resolver deciding whether runs use the experimental noa
@@ -129,6 +131,9 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 	mode := m.engagementMode()
 	sandboxed := RequiresSandbox(mode)
 	base := append(tsx.DropCoverageTools(tsx.MainAgentTools()), actool.DefaultTools()...)
+	if IsRedTeamMode(mode) && m.redteamStore != nil && taskID > 0 {
+		base = append(base, NewRedTeamTools(m.redteamStore, taskID, mode)...)
+	}
 	base = prepareBaseToolsForMode(mode, base)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), EngagementMode: mode})
 	tools, def, cleanup := AugmentTools(ctx, "mainagent", base)
@@ -136,7 +141,13 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 	// 本任务的工作目录 <workDir>/tasks/<taskID>，先建好。
 	mainDir := ensureRunDir(m.workDir, taskID, 0)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, mainDir)
-	system, boundary := deferredSystem(mainAgentSystem(goal, m.workDir, mainDir), def)
+	sysBody := mainAgentSystem(goal, m.workDir, mainDir)
+	if IsRedTeamMode(mode) {
+		if rtBlock := m.redteamContext(ctx); rtBlock != "" {
+			sysBody += rtBlock
+		}
+	}
+	system, boundary := deferredSystem(sysBody, def)
 	opts := agentcore.Options{
 		Provider:        m.prov,
 		SystemPrompt:    system,

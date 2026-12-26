@@ -443,6 +443,8 @@ func idp(desc string) map[string]any {
 }
 
 func readTool(name, desc string, schema map[string]any, run func(context.Context, json.RawMessage) (actool.Result, error)) actool.CoreTool {
+	desc = LocalizeToolText(desc)
+	schema = LocalizeToolSchema(schema)
 	return actool.Build(actool.Spec{
 		Name: name, Description: desc, Schema: schema,
 		ReadOnly:    func(json.RawMessage) bool { return true },
@@ -455,6 +457,8 @@ func readTool(name, desc string, schema map[string]any, run func(context.Context
 }
 
 func writeTool(name, desc string, schema map[string]any, run func(context.Context, json.RawMessage) (actool.Result, error)) actool.CoreTool {
+	desc = LocalizeToolText(desc)
+	schema = LocalizeToolSchema(schema)
 	return actool.Build(actool.Spec{
 		Name: name, Description: desc, Schema: schema,
 		Permissions: func(context.Context, json.RawMessage, acperm.Context) acperm.Decision { return acperm.Allowed() },

@@ -14,6 +14,12 @@ recon tools. It:
      scope, sanitizes/redacts, and never auto-creates confirmed findings).
 
 Exit codes: 0 ok, 2 usage/env, 3 denied, 4 tool failure/timeout.
+
+P10 note: the dalfox/arjun subcommands are client-side forward-compatible
+wrappers. The server allowlist/argv (toolchain_api.go/toolchain_exec.go) still
+only knows the original 9 tools, so in production the server denies them
+fail-closed (no local execution/bypass); they are available via direct PATH in
+pentest/redteam until a server-side extension lands.
 """
 from __future__ import annotations
 
@@ -36,9 +42,12 @@ CA_KEYS = (
     "SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "GIT_SSL_CAINFO",
     "NODE_EXTRA_CA_CERTS",
 )
-TOOLS = {"subfinder", "httpx", "katana", "gau", "waybackurls", "dnsx", "ffuf", "nuclei", "sqlmap"}
+TOOLS = {
+    "subfinder", "httpx", "katana", "gau", "waybackurls", "dnsx", "ffuf", "nuclei", "sqlmap",
+    "dalfox", "arjun",
+}
 PASSIVE_TOOLS = {"subfinder", "gau", "waybackurls"}
-HTTP_TOOLS = {"httpx", "katana", "ffuf", "nuclei", "sqlmap"}
+HTTP_TOOLS = {"httpx", "katana", "ffuf", "nuclei", "sqlmap", "dalfox", "arjun"}
 MAX_ASSETS = 2000
 MAX_FACTS = 20
 PROD_API_URL = "http://127.0.0.1:8787"
@@ -412,6 +421,106 @@ def parse_sqlmap(text: str, target: str) -> tuple[list[dict], list[dict]]:
     return [], facts
 
 
+def validate_http_url(target: str) -> None:
+    """Reject malformed/non-http(s) targets before calling the API (no traceback)."""
+    try:
+        parts = urllib.parse.urlsplit(target)
+        _ = parts.port
+    except ValueError:
+        fail("invalid --target URL", 2)
+    if (parts.scheme not in ("http", "https") or not parts.hostname
+            or parts.username is not None or parts.password is not None):
+        fail("invalid --target URL", 2)
+
+
+def parse_dalfox(text: str, target: str) -> tuple[list[dict], list[dict]]:
+    """Parse dalfox JSON/JSONL output into leads-only facts (never findings)."""
+    findings = []
+    try:
+        data = json.loads(text)
+        if isinstance(data, list):
+            findings = [x for x in data if isinstance(x, dict)]
+        elif isinstance(data, dict):
+            for key in ("findings", "results", "items", "pocs"):
+                if isinstance(data.get(key), list):
+                    findings = [x for x in data[key] if isinstance(x, dict)]
+                    break
+            if not findings and any(k in data for k in ("poc", "target", "url", "vuln_type")):
+                findings = [data]
+    except Exception:
+        findings = json_lines(text)
+    leads = []
+    for obj in findings[:80]:
+        poc = trunc(obj.get("poc") or obj.get("payload") or obj.get("proof") or "", 300)
+        url = trunc(obj.get("url") or obj.get("target") or obj.get("data") or obj.get("host") or target, 300)
+        vtype = trunc(obj.get("vuln_type") or obj.get("inject_type") or obj.get("type_description")
+                      or obj.get("type") or obj.get("severity") or "xss", 80)
+        leads.append(f"{vtype} {url} poc={poc}".strip())
+    facts = [{
+        "summary": f"dalfox candidate XSS for {target}: {len(leads)} (leads only, NOT confirmed findings)",
+        "detail": "Candidates (must be manually verified; report via report_finding): " + " | ".join(leads[:40]),
+        "evidence": f"artex-bounty-tool dalfox --target {target} (pinned proxy, active tool opt-in)",
+        "confidence": "observed",
+    }]
+    return [], facts
+
+
+def _extract_arjun_params(obj) -> list[str]:
+    out = []
+
+    def add(v):
+        if isinstance(v, str):
+            v = v.strip()
+            if v and re.match(r"^[A-Za-z0-9_.\[\]-]{1,128}$", v) and v not in out:
+                out.append(v)
+        elif isinstance(v, list):
+            for x in v:
+                add(x)
+        elif isinstance(v, dict):
+            for key in ("params", "GET", "POST", "JSON", "get", "post", "json"):
+                if key in v:
+                    add(v[key])
+
+    add(obj)
+    return out[:200]
+
+
+def parse_arjun(text: str, target: str) -> tuple[list[dict], list[dict]]:
+    """Parse arjun JSON output into endpoint params + leads-only fact."""
+    data = {}
+    try:
+        data = json.loads(text)
+    except Exception:
+        for obj in json_lines(text):
+            data.update(obj)
+    entries = []
+    if isinstance(data, dict):
+        if any(k in data for k in ("params", "GET", "POST", "JSON", "get", "post", "json")):
+            entries = [(target, data)]
+        else:
+            entries = [(str(k), v) for k, v in data.items()]
+    assets, seen = [], set()
+    params_all = []
+    for url, value in entries[:50]:
+        if not re.match(r"^https?://", url, re.I):
+            continue
+        params = _extract_arjun_params(value)
+        if not params:
+            continue
+        params_all.extend(p for p in params if p not in params_all)
+        if url in seen or len(assets) >= 200:
+            continue
+        seen.add(url)
+        assets.append({"type": "endpoint", "url": url, "method": "GET", "params": params[:40]})
+    facts = [{
+        "summary": f"arjun parameter discovery for {target}: {len(params_all)} param(s) (leads only)",
+        "detail": "Discovered parameters (verify manually): " + ", ".join(params_all[:100]),
+        "evidence": f"artex-bounty-tool arjun --target {target} (pinned proxy, active tool opt-in)",
+        "confidence": "observed",
+    }]
+    return assets, facts
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="artex-bounty-tool", description="Authorized ARTEX bounty recon wrapper")
     sub = parser.add_subparsers(dest="tool", required=True)
@@ -447,6 +556,12 @@ def main() -> None:
     p.add_argument("--target", required=True)
     p.add_argument("--param", default="")
 
+    p = sub.add_parser("dalfox", help="XSS scan (active, opt-in only; leads only; requires server-side allowlist)")
+    p.add_argument("--target", required=True)
+
+    p = sub.add_parser("arjun", help="HTTP parameter discovery (active, opt-in only; requires server-side allowlist)")
+    p.add_argument("--target", required=True)
+
     try:
         args = parser.parse_args()
     except SystemExit as e:
@@ -470,6 +585,8 @@ def main() -> None:
         if not path.endswith("/"):
             path += "/"
         target = urllib.parse.urlunsplit((parts.scheme, parts.netloc, path + "FUZZ", parts.query, parts.fragment))
+    if tool in HTTP_TOOLS and tool != "ffuf":
+        validate_http_url(target)
 
     auth = authorize(tool, target)
     action = auth.get("action") or ("passive" if tool in PASSIVE_TOOLS else ("dns" if tool == "dnsx" else ("http" if tool in ("httpx", "katana") else "active")))
@@ -503,7 +620,7 @@ def main() -> None:
             exec_req["param"] = param
     elif tool == "katana":
         exec_req["depth"] = max(1, min(int(args.depth), 3))
-    elif tool == "httpx":
+    elif tool in ("httpx", "dalfox", "arjun"):
         pass
     else:
         fail(f"unsupported tool: {tool}", 2)
@@ -528,6 +645,10 @@ def main() -> None:
         assets, facts = parse_nuclei(out, target)
     elif tool == "sqlmap":
         assets, facts = parse_sqlmap(out, target)
+    elif tool == "dalfox":
+        assets, facts = parse_dalfox(out, target)
+    elif tool == "arjun":
+        assets, facts = parse_arjun(out, target)
     else:
         fail(f"unsupported tool: {tool}", 2)
         return

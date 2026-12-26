@@ -250,9 +250,9 @@ func (s *Server) uploadFindingAttachment(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 400, "invalid request body")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, evidence.MaxAttachmentBytes+1<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, int64(evidence.MaxAttachmentBytes)+1<<20)
 	raw, err := io.ReadAll(r.Body)
-	if err != nil || len(raw) > evidence.MaxAttachmentBytes+1<<20 {
+	if err != nil || int64(len(raw)) > int64(evidence.MaxAttachmentBytes)+1<<20 {
 		writeErr(w, 413, "attachment is too large")
 		return
 	}
@@ -277,7 +277,7 @@ func (s *Server) uploadFindingAttachment(w http.ResponseWriter, r *http.Request)
 				return
 			}
 			filename = dispParams["filename"]
-			body, rerr := io.ReadAll(io.LimitReader(part, evidence.MaxAttachmentBytes+1))
+			body, rerr := io.ReadAll(io.LimitReader(part, int64(evidence.MaxAttachmentBytes)+1))
 			part.Close()
 			if rerr != nil {
 				writeErr(w, 400, "invalid attachment type or filename")
@@ -297,7 +297,7 @@ func (s *Server) uploadFindingAttachment(w http.ResponseWriter, r *http.Request)
 		writeErr(w, 400, "invalid attachment filename")
 		return
 	}
-	if int64(len(data)) > evidence.MaxAttachmentBytes {
+	if int64(len(data)) > int64(evidence.MaxAttachmentBytes) {
 		writeErr(w, 413, "attachment is too large")
 		return
 	}

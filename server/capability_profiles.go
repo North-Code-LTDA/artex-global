@@ -14,6 +14,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/evidence"
+	"github.com/Autumn-27/artex/report"
 )
 
 const settingCapabilityProfiles = "capability_profiles"
@@ -47,6 +48,7 @@ const (
 	CapLimitToolchainDefaultTimeout = "toolchain_default_timeout_sec"
 	CapLimitToolchainMaxTimeout     = "toolchain_max_timeout_sec"
 	CapLimitToolchainSqlmapTimeout  = "toolchain_sqlmap_max_timeout_sec"
+	CapLimitToolchainTokenTTL       = "toolchain_token_ttl_sec"
 	CapLimitToolchainOutputBytes    = "toolchain_max_output_bytes"
 	CapLimitToolchainStderrBytes    = "toolchain_stderr_max_bytes"
 	CapLimitToolchainDNSRate        = "toolchain_dns_rate_limit"
@@ -60,6 +62,13 @@ const (
 	CapLimitRedteamMaxFindings      = "redteam_max_findings"
 	CapLimitConfinedFileBytes       = "confined_file_max_bytes"
 	CapLimitSandboxMaxTimeout       = "sandbox_max_timeout_sec"
+	CapLimitAttachmentMaxBytes      = "attachment_max_bytes"
+	CapLimitAttachmentTotalBytes    = "attachment_total_max_bytes"
+	CapLimitReportTemplateMaxBytes  = "report_template_max_bytes"
+	CapLimitReportRenderMaxBytes    = "report_render_max_bytes"
+	CapLimitAPITokenMinTTL          = "api_token_min_ttl_sec"
+	CapLimitAPITokenDefaultTTL      = "api_token_default_ttl_sec"
+	CapLimitAPITokenMaxTTL          = "api_token_max_ttl_sec"
 )
 
 var capabilityLimitDefaults = map[string]int64{
@@ -70,19 +79,28 @@ var capabilityLimitDefaults = map[string]int64{
 	CapLimitToolchainDefaultTimeout: 300,
 	CapLimitToolchainMaxTimeout:     1800,
 	CapLimitToolchainSqlmapTimeout:  1200,
-	CapLimitToolchainOutputBytes:    16 << 20,
-	CapLimitToolchainStderrBytes:    1 << 20,
-	CapLimitToolchainDNSRate:        20,
-	CapLimitToolchainMaxDepth:       5,
-	CapLimitCampaignPlannerBytes:    24000,
-	CapLimitCampaignWorkerBytes:     16000,
-	CapLimitAutoBindCap:             25,
-	CapLimitAutoBindPrefilter:       10000,
-	CapLimitRedteamMaxActions:       500,
-	CapLimitRedteamMaxTechniques:    200,
-	CapLimitRedteamMaxFindings:      100,
-	CapLimitConfinedFileBytes:       64 << 20,
-	CapLimitSandboxMaxTimeout:       1800,
+	CapLimitToolchainTokenTTL:       14400, // 4h (max 7200s run + 300s margin),
+
+	CapLimitToolchainOutputBytes:   16 << 20,
+	CapLimitToolchainStderrBytes:   1 << 20,
+	CapLimitToolchainDNSRate:       20,
+	CapLimitToolchainMaxDepth:      5,
+	CapLimitCampaignPlannerBytes:   24000,
+	CapLimitCampaignWorkerBytes:    16000,
+	CapLimitAutoBindCap:            25,
+	CapLimitAutoBindPrefilter:      10000,
+	CapLimitRedteamMaxActions:      500,
+	CapLimitRedteamMaxTechniques:   200,
+	CapLimitRedteamMaxFindings:     100,
+	CapLimitConfinedFileBytes:      64 << 20,
+	CapLimitSandboxMaxTimeout:      1800,
+	CapLimitAttachmentMaxBytes:     10 << 20,
+	CapLimitAttachmentTotalBytes:   25 << 20,
+	CapLimitReportTemplateMaxBytes: 20000,
+	CapLimitReportRenderMaxBytes:   512 << 10,
+	CapLimitAPITokenMinTTL:         60,
+	CapLimitAPITokenDefaultTTL:     86400,
+	CapLimitAPITokenMaxTTL:         30 * 24 * 3600,
 }
 
 var capabilityLimitBounds = map[string][2]int64{
@@ -93,6 +111,7 @@ var capabilityLimitBounds = map[string][2]int64{
 	CapLimitToolchainDefaultTimeout: {5, 7200},
 	CapLimitToolchainMaxTimeout:     {5, 7200},
 	CapLimitToolchainSqlmapTimeout:  {5, 7200},
+	CapLimitToolchainTokenTTL:       {300, 86400},
 	CapLimitToolchainOutputBytes:    {64 << 10, 256 << 20},
 	CapLimitToolchainStderrBytes:    {16 << 10, 64 << 20},
 	CapLimitToolchainDNSRate:        {1, 500},
@@ -106,6 +125,13 @@ var capabilityLimitBounds = map[string][2]int64{
 	CapLimitRedteamMaxFindings:      {1, 100000},
 	CapLimitConfinedFileBytes:       {1 << 20, 1 << 30},
 	CapLimitSandboxMaxTimeout:       {30, 7200},
+	CapLimitAttachmentMaxBytes:      {64 << 10, 100 << 20},
+	CapLimitAttachmentTotalBytes:    {256 << 10, 512 << 20},
+	CapLimitReportTemplateMaxBytes:  {1024, 1 << 20},
+	CapLimitReportRenderMaxBytes:    {4 << 10, 8 << 20},
+	CapLimitAPITokenMinTTL:          {30, 3600},
+	CapLimitAPITokenDefaultTTL:      {60, 30 * 24 * 3600},
+	CapLimitAPITokenMaxTTL:          {300, 365 * 24 * 3600},
 }
 
 // capabilityProfileOverride stores explicit operator overrides for one mode.
@@ -324,6 +350,13 @@ var capabilityGlobalLimitKeys = []string{
 	CapLimitCampaignWorkerBytes,
 	CapLimitAutoBindCap,
 	CapLimitAutoBindPrefilter,
+	CapLimitAttachmentMaxBytes,
+	CapLimitAttachmentTotalBytes,
+	CapLimitReportTemplateMaxBytes,
+	CapLimitReportRenderMaxBytes,
+	CapLimitAPITokenMinTTL,
+	CapLimitAPITokenDefaultTTL,
+	CapLimitAPITokenMaxTTL,
 }
 
 func isCapabilityGlobalLimitKey(key string) bool {
@@ -431,6 +464,12 @@ func (s *Server) applyCapabilityHooks() {
 	autoBindCap, _ := s.capabilityGlobalMinLimitValue(CapLimitAutoBindCap)
 	autoBindPrefilter, _ := s.capabilityGlobalMinLimitValue(CapLimitAutoBindPrefilter)
 	evidence.SetAutoBindLimits(int(autoBindCap), int(autoBindPrefilter))
+	attachmentMax, _ := s.capabilityGlobalMinLimitValue(CapLimitAttachmentMaxBytes)
+	attachmentTotal, _ := s.capabilityGlobalMinLimitValue(CapLimitAttachmentTotalBytes)
+	evidence.SetAttachmentLimits(attachmentMax, attachmentTotal)
+	reportTemplateMax, _ := s.capabilityGlobalMinLimitValue(CapLimitReportTemplateMaxBytes)
+	reportRenderMax, _ := s.capabilityGlobalMinLimitValue(CapLimitReportRenderMaxBytes)
+	report.SetTemplateLimits(int(reportTemplateMax), int(reportRenderMax))
 	db.SetDefaultRedTeamBudget(db.RedTeamBudget{
 		MaxActions:    s.capabilityLimitInt(CapLimitRedteamMaxActions, db.EngagementModeRedteam),
 		MaxTechniques: s.capabilityLimitInt(CapLimitRedteamMaxTechniques, db.EngagementModeRedteam),

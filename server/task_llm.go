@@ -640,8 +640,15 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	})
 	wk.SetToolchainCleanup(func(taskID, intentID int64, token string) {
 		if token != "" {
-			s.revokeToolToken(token, time.Now().Add(toolTokenTTL))
+			s.cleanupToolchainSecret(token)
 		}
+	})
+	wk.SetRedTeamStore(s.m.pg)
+	wk.SetRedTeamContext(func(ctx context.Context) string {
+		if !agent.IsRedTeamMode(engagementMode()) || taskNum <= 0 {
+			return ""
+		}
+		return s.redteamRuntimeContext(ctx, taskNum, "worker")
 	})
 	wk.SetCampaignContext(func(context.Context) string {
 		if s.m == nil || s.m.pg == nil || taskNum <= 0 {
@@ -669,8 +676,15 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	})
 	pl.SetToolchainCleanup(func(taskID, intentID int64, token string) {
 		if token != "" {
-			s.revokeToolToken(token, time.Now().Add(toolTokenTTL))
+			s.cleanupToolchainSecret(token)
 		}
+	})
+	pl.SetRedTeamStore(s.m.pg)
+	pl.SetRedTeamContext(func(ctx context.Context) string {
+		if !agent.IsRedTeamMode(engagementMode()) || taskNum <= 0 {
+			return ""
+		}
+		return s.redteamRuntimeContext(ctx, taskNum, "planner")
 	})
 	pl.SetCampaignContext(func(context.Context) string {
 		if s.m == nil || s.m.pg == nil || taskNum <= 0 {
@@ -693,6 +707,13 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	main.SetProxy(proxyAddr, proxyCACert)
 	main.SetWebSearch(s.webSearchFor("mainagent"))
 	main.SetSteerWork(s.engine.SteerWork) // steer_work：人对运行中 work 实时纠偏
+	main.SetRedTeamStore(s.m.pg)
+	main.SetRedTeamContext(func(ctx context.Context) string {
+		if !agent.IsRedTeamMode(engagementMode()) || taskNum <= 0 {
+			return ""
+		}
+		return s.redteamRuntimeContext(ctx, taskNum, "mainagent")
+	})
 	bundle := &taskAgentBundle{
 		runtime: goalRuntime, plannerRuntime: plannerRuntime, workerRuntime: workerRuntime,
 		mainRuntime: mainRuntime, pl: pl, wk: wk, main: main,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 
@@ -47,6 +48,8 @@ type Planner struct {
 	toolchainContextFn func(context.Context) string
 	toolchainEnvFn     func(taskID, intentID int64, mode string) []string
 	toolchainCleanupFn func(taskID, intentID int64, token string)
+	redteamContextFn   func(context.Context) string
+	redteamStore       RedTeamStore
 	compactor          *Compactor // cold-node compaction (§7); nil = disabled
 
 	// todos keeps ONE plan-scratchpad per task (keyed by exploration id) so the
@@ -382,6 +385,9 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// 领域工具 + 基础默认工具集（Read/Write/Edit/MultiEdit/LS/Glob/Grep/Bash）
 	// 资产覆盖度功能关闭时剔除 add_task_scope/list_untested_assets（不入 prompt）。
 	base := append(tsx.DropModeDisallowedTools(tsx.DropCoverageTools(tsx.PlannerTools())), actool.DefaultTools()...)
+	if IsRedTeamMode(mode) && p.redteamStore != nil {
+		base = append(base, NewRedTeamTools(p.redteamStore, taskID, mode)...)
+	}
 	sandboxed := RequiresSandbox(mode)
 	base = prepareBaseToolsForMode(mode, base)
 	ctx = WithRunInfo(ctx, RunInfo{TaskID: taskID, ExplorationID: explorationID(ts), EngagementMode: mode})
@@ -419,6 +425,11 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	if p.deepDiveEnabled() {
 		sysBody += hunterPlannerBlock()
 	}
+	if IsRedTeamMode(mode) {
+		if rtBlock := p.redteamContext(ctx); rtBlock != "" {
+			sysBody += rtBlock
+		}
+	}
 	system, boundary := deferredSystem(sysBody, def)
 	// planner 无自身墙钟预算;有 deadline 时把 MaxDuration 夹逼到剩余,让在跑的规划轮在
 	// 任务到点时进收尾(因超时→任务超时词,因步数→per-run 词)。
@@ -430,18 +441,28 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	bashEnv := plannerBashEnv(sandboxed, p.proxyAddr, p.proxyCACert)
 	var toolToken string
 	if p.toolchainEnvFn != nil {
+		cleanupRef := ""
 		for _, kv := range p.toolchainEnvFn(taskID, 0, mode) {
-			if strings.HasPrefix(kv, "ARTEX_TOOL_TOKEN=") {
+			switch {
+			case strings.HasPrefix(kv, "ARTEX_TOOL_TOKEN="):
 				toolToken = strings.TrimPrefix(kv, "ARTEX_TOOL_TOKEN=")
+				cleanupRef = toolToken
+				continue
+			case strings.HasPrefix(kv, "ARTEX_TOOL_TOKEN_FILE="):
+				path := strings.TrimPrefix(kv, "ARTEX_TOOL_TOKEN_FILE=")
+				cleanupRef = path
+				if raw, rerr := os.ReadFile(path); rerr == nil {
+					toolToken = strings.TrimSpace(string(raw))
+				}
 				if sandboxed {
 					continue
 				}
 			}
 			bashEnv = append(bashEnv, kv)
 		}
-		if toolToken != "" && p.toolchainCleanupFn != nil {
-			tokenCopy := toolToken
-			defer p.toolchainCleanupFn(taskID, 0, tokenCopy)
+		if cleanupRef != "" && p.toolchainCleanupFn != nil {
+			refCopy := cleanupRef
+			defer p.toolchainCleanupFn(taskID, 0, refCopy)
 		}
 	}
 	opts := agentcore.Options{

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -55,26 +56,150 @@ func appendUniqueString(dst []string, values ...string) []string {
 // tasks.company_id, linked companies (company_scope/assets) and task-linked
 // assets. It returns (nil, nil) when no scope has been configured at all
 // (fail-closed callers reject network egress/toolchain until scope exists).
+type egressCacheEntry struct {
+	fingerprint string
+	data        *EgressPolicyData
+}
+
+type egressPolicyCache struct {
+	mu      sync.Mutex
+	entries map[int64]egressCacheEntry
+	hits    uint64
+	misses  uint64
+}
+
+var egressPolicyCaches sync.Map // *DB -> *egressPolicyCache
+
+func (d *DB) taskEgressCache() *egressPolicyCache {
+	if v, ok := egressPolicyCaches.Load(d); ok {
+		return v.(*egressPolicyCache)
+	}
+	c := &egressPolicyCache{entries: map[int64]egressCacheEntry{}}
+	actual, _ := egressPolicyCaches.LoadOrStore(d, c)
+	return actual.(*egressPolicyCache)
+}
+
+// taskEgressFingerprint is a single-query digest over every input that can
+// change the derived task policy/scope: task mode/company, task_scope,
+// task_asset_links, linked/company assets, company_scope, frozen campaign
+// policy snapshot/redteam RoE and egress-relevant settings. It is recomputed on
+// every load (one cheap round-trip) so any update invalidates the cached policy
+// immediately without relying on every mutation path calling an invalidator.
+func (d *DB) taskEgressFingerprint(taskID int64) (string, error) {
+	var fp string
+	err := d.QueryRow(`
+SELECT md5(
+  COALESCE((SELECT id::text||'|'||COALESCE(engagement_mode,'')||'|'||COALESCE(company_id,0)::text||'|'||COALESCE(deleted_at::text,'') FROM tasks WHERE id=$1),'no-task')
+  || '|' || COALESCE((SELECT string_agg(kind||':'||COALESCE(company_id,0)::text||':'||COALESCE(domain,'')||':'||COALESCE(net::text,'')||':'||COALESCE(value,''), ',' ORDER BY id) FROM task_scope WHERE task_id=$1),'')
+  || '|' || COALESCE((SELECT string_agg(asset_id::text, ',' ORDER BY asset_id) FROM task_asset_links WHERE task_id=$1),'')
+  || '|' || COALESCE((SELECT string_agg(id::text||':'||COALESCE(type,'')||':'||COALESCE(domain,'')||':'||COALESCE(root_domain,'')||':'||COALESCE(url,'')||':'||COALESCE(ip,''), ',' ORDER BY id) FROM assets WHERE EXISTS (SELECT 1 FROM task_asset_links l WHERE l.task_id=$1 AND l.asset_id=assets.id) OR $1 = ANY(task_ids) OR company_id = (SELECT p.company_id FROM task_campaign_state s JOIN campaigns c ON c.id=s.campaign_id JOIN programs p ON p.id=c.program_id WHERE s.task_id=$1)),'')
+  || '|' || COALESCE((SELECT string_agg(company_id::text||':'||kind||':'||COALESCE(domain,'')||':'||COALESCE(net::text,'')||':'||COALESCE(value,''), ',' ORDER BY id) FROM company_scope WHERE company_id IN (SELECT COALESCE(company_id,0) FROM tasks WHERE id=$1 UNION SELECT company_id FROM task_scope WHERE task_id=$1 AND kind='company' AND company_id IS NOT NULL UNION SELECT p.company_id FROM task_campaign_state s JOIN campaigns c ON c.id=s.campaign_id JOIN programs p ON p.id=c.program_id WHERE s.task_id=$1)),'')
+  || '|' || COALESCE((SELECT policy_snapshot::text FROM task_campaign_state WHERE task_id=$1),'')
+  || '|' || COALESCE((SELECT roe::text FROM redteam_plans WHERE task_id=$1),'')
+  || '|' || COALESCE((SELECT md5(string_agg(key||'='||value, ',' ORDER BY key)) FROM settings WHERE key IN ('egress_guard_enabled','egress_kill_switch','campaign_enabled')),'')
+)`, taskID).Scan(&fp)
+	return fp, err
+}
+
+// cloneEgressPolicyData returns an independent copy so callers can never mutate
+// the cached policy/scope.
+func cloneEgressPolicyData(in *EgressPolicyData) *EgressPolicyData {
+	if in == nil {
+		return nil
+	}
+	out := &EgressPolicyData{CompanyID: in.CompanyID}
+	out.Scope.Domains = append([]string(nil), in.Scope.Domains...)
+	out.Scope.Hosts = append([]string(nil), in.Scope.Hosts...)
+	out.Scope.Networks = append([]string(nil), in.Scope.Networks...)
+	out.Scope.IPs = append([]string(nil), in.Scope.IPs...)
+	out.Policy = in.Policy
+	out.Policy.Exclusions = append([]PolicyExclusion(nil), in.Policy.Exclusions...)
+	out.Policy.RateLimits = make([]RateLimitRule, len(in.Policy.RateLimits))
+	for i, r := range in.Policy.RateLimits {
+		cp := r
+		if r.RequestsPerSecond != nil {
+			v := *r.RequestsPerSecond
+			cp.RequestsPerSecond = &v
+		}
+		if r.RequestsPerMinute != nil {
+			v := *r.RequestsPerMinute
+			cp.RequestsPerMinute = &v
+		}
+		if r.MaxConcurrent != nil {
+			v := *r.MaxConcurrent
+			cp.MaxConcurrent = &v
+		}
+		out.Policy.RateLimits[i] = cp
+	}
+	if in.Policy.AllowedMethods != nil {
+		m := append([]string(nil), (*in.Policy.AllowedMethods)...)
+		out.Policy.AllowedMethods = &m
+	}
+	out.Policy.Window = in.Policy.Window
+	out.Policy.Window.DaysOfWeek = append([]string(nil), in.Policy.Window.DaysOfWeek...)
+	return out
+}
+
+// EgressPolicyCacheStats exposes cache hit/miss counters for tests/diagnostics.
+func (d *DB) EgressPolicyCacheStats() (hits, misses uint64) {
+	c := d.taskEgressCache()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.hits, c.misses
+}
+
 func (d *DB) LoadTaskEgressPolicy(taskID int64) (*EgressPolicyData, error) {
 	if taskID <= 0 {
 		return nil, nil
 	}
+	fp, ferr := d.taskEgressFingerprint(taskID)
+	if ferr != nil {
+		return nil, ferr
+	}
+	cache := d.taskEgressCache()
+	cache.mu.Lock()
+	if entry, ok := cache.entries[taskID]; ok && entry.fingerprint == fp {
+		cache.hits++
+		data := cloneEgressPolicyData(entry.data)
+		cache.mu.Unlock()
+		return data, nil
+	}
+	cache.misses++
+	cache.mu.Unlock()
+
+	var data *EgressPolicyData
+	var err error
 	var mode string
-	err := d.QueryRow(`SELECT COALESCE(engagement_mode,'pentest') FROM tasks WHERE id=$1 AND deleted_at IS NULL`, taskID).Scan(&mode)
-	if errors.Is(err, sql.ErrNoRows) {
-		return d.loadTaskCampaignEgressPolicy(taskID)
+	err = d.QueryRow(`SELECT COALESCE(engagement_mode,'pentest') FROM tasks WHERE id=$1 AND deleted_at IS NULL`, taskID).Scan(&mode)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		data, err = d.loadTaskCampaignEgressPolicy(taskID)
+	case err != nil:
+		return nil, err
+	case mode == EngagementModePentest || mode == EngagementModeRedteam:
+		data, err = d.loadTaskRoEPolicy(taskID, mode)
+	default:
+		data, err = d.loadTaskCampaignEgressPolicy(taskID)
 	}
 	if err != nil {
 		return nil, err
 	}
-	switch mode {
-	case EngagementModePentest, EngagementModeRedteam:
-		return d.loadTaskRoEPolicy(taskID, mode)
-	case EngagementModeBounty:
-		return d.loadTaskCampaignEgressPolicy(taskID)
-	default:
-		return d.loadTaskCampaignEgressPolicy(taskID)
+	cache.mu.Lock()
+	if cache.entries == nil {
+		cache.entries = map[int64]egressCacheEntry{}
 	}
+	// Bound cache size defensively (tasks are usually few, but avoid unbounded
+	// growth in long-lived servers with many deleted tasks).
+	if len(cache.entries) > 4096 {
+		cache.entries = map[int64]egressCacheEntry{}
+	}
+	if data != nil {
+		cache.entries[taskID] = egressCacheEntry{fingerprint: fp, data: cloneEgressPolicyData(data)}
+	} else {
+		delete(cache.entries, taskID)
+	}
+	cache.mu.Unlock()
+	return data, nil
 }
 
 // loadTaskCampaignEgressPolicy loads the frozen Policy snapshot and the live
@@ -220,7 +345,14 @@ func noTouchPolicyExclusion(raw string) (PolicyExclusion, error) {
 		if net.ParseIP(host) == nil && !validNoTouchHostname(host) {
 			return PolicyExclusion{}, errors.New("invalid no_touch URL host")
 		}
-		return PolicyExclusion{Type: "url", Value: rawURL}, nil
+		// P10: align with redteam.MatchNoTouch — a no_touch URL blocks the entire
+		// host (and subdomains) regardless of path/port/scheme. Paths are ignored
+		// so no path variant can bypass the exclusion; never-touch paths cannot be
+		// whitelisted by URL path. IP-literal URLs map to an IP exclusion.
+		if ip := net.ParseIP(host); ip != nil {
+			return PolicyExclusion{Type: "ip", Value: ip.String()}, nil
+		}
+		return PolicyExclusion{Type: "wildcard", Value: host}, nil
 	}
 	if strings.HasPrefix(e, "*.") {
 		h := strings.TrimSuffix(strings.ToLower(strings.TrimPrefix(e, "*.")), ".")

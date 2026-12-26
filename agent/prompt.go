@@ -48,11 +48,11 @@ func renderSystem(agentKey, def string, vars any) string {
 	tmpl := def
 	if PromptOverride != nil {
 		if t, ok := PromptOverride(agentKey); ok && t != "" {
-			tmpl = t
+			tmpl = resolveStoredPromptText(agentKey, db.EngagementModePentest, t)
 		}
 	} else if PromptModeOverride != nil {
 		if t, ok := PromptModeOverride(agentKey, db.EngagementModePentest); ok && t != "" {
-			tmpl = t
+			tmpl = resolveStoredPromptText(agentKey, db.EngagementModePentest, t)
 		}
 	}
 	if out, err := renderTmpl(tmpl, vars); err == nil {
@@ -83,6 +83,7 @@ func renderSystemForMode(agentKey, mode, pentestDef string, vars any) string {
 	}
 	if PromptModeOverride != nil {
 		if t, ok := PromptModeOverride(agentKey, resolved); ok && strings.TrimSpace(t) != "" {
+			t = resolveStoredPromptText(agentKey, resolved, t)
 			if out, err := renderTmpl(t, vars); err == nil {
 				return out
 			}

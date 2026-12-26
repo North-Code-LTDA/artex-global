@@ -1,0 +1,5 @@
+#!/bin/sh
+# P10 evil-winrm wrapper (gem installed into the hidden tool dir).
+export GEM_HOME=/opt/artex-tools/bin/gems
+export GEM_PATH=/opt/artex-tools/bin/gems
+exec ruby /opt/artex-tools/bin/gems/bin/evil-winrm "$@"

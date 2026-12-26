@@ -42,6 +42,7 @@ const LIMIT_KEYS = [
   "toolchain_stderr_max_bytes",
   "toolchain_dns_rate_limit",
   "toolchain_max_depth",
+  "toolchain_token_ttl_sec",
   "campaign_planner_context_bytes",
   "campaign_worker_context_bytes",
   "auto_bind_max_per_finding",
@@ -51,6 +52,13 @@ const LIMIT_KEYS = [
   "redteam_max_findings",
   "confined_file_max_bytes",
   "sandbox_max_timeout_sec",
+  "attachment_max_bytes",
+  "attachment_total_max_bytes",
+  "report_template_max_bytes",
+  "report_render_max_bytes",
+  "api_token_min_ttl_sec",
+  "api_token_default_ttl_sec",
+  "api_token_max_ttl_sec",
 ] as const;
 
 const GLOBAL_LIMIT_KEYS = [
@@ -58,6 +66,13 @@ const GLOBAL_LIMIT_KEYS = [
   "campaign_worker_context_bytes",
   "auto_bind_max_per_finding",
   "auto_bind_prefilter_limit",
+  "attachment_max_bytes",
+  "attachment_total_max_bytes",
+  "report_template_max_bytes",
+  "report_render_max_bytes",
+  "api_token_min_ttl_sec",
+  "api_token_default_ttl_sec",
+  "api_token_max_ttl_sec",
 ] as const;
 
 // Backend hard-blocks these in bounty mode: enabling them requires pinned proxy routing.

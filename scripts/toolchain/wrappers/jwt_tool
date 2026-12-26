@@ -1,0 +1,4 @@
+#!/bin/sh
+# P10 jwt_tool wrapper (pinned source under /opt/artex-tools/bin, hidden by
+# tmpfs in the bounty sandbox; pentest/redteam use only).
+exec /opt/artex-tools/bin/venv/bin/python /opt/artex-tools/bin/jwt_tool-src/jwt_tool.py "$@"

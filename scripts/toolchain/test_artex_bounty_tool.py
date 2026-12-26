@@ -293,6 +293,58 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(ingest["assets"], [])
         self.assertIn("sqlmap candidate", ingest["facts"][0]["summary"])
 
+    def test_dalfox_parses_leads_only_and_payload(self):
+        self.api.authorize_response = {"allowed": True, "action": "active"}
+        self.api.exec_stdout = '{"findings":[{"inject_type":"DOM-XSS","data":"https://example.com/search?q=1","payload":"<script>alert(1)</script>","severity":"Medium"}],"meta":{"findings_count":1}}\n'
+        proc = self.run_wrapper(["dalfox", "--target", "https://example.com/search?q=1"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.paths(), ["/api/toolchain/authorize", "/api/toolchain/exec", "/api/toolchain/ingest"])
+        exec_req = self.api.requests[1]["body"]
+        self.assertEqual(exec_req["tool"], "dalfox")
+        self.assertEqual(exec_req["target"], "https://example.com/search?q=1")
+        ingest = self.api.requests[2]["body"]
+        self.assertEqual(ingest["assets"], [])
+        self.assertEqual(len(ingest["facts"]), 1)
+        self.assertIn("NOT confirmed", ingest["facts"][0]["summary"])
+        self.assertIn("DOM-XSS", ingest["facts"][0]["detail"])
+
+    def test_arjun_parses_params_into_endpoint_asset(self):
+        self.api.authorize_response = {"allowed": True, "action": "active"}
+        self.api.exec_stdout = '{"https://example.com/api":{"params":{"GET":["id","sort"],"POST":[]}}}'
+        proc = self.run_wrapper(["arjun", "--target", "https://example.com/api"])
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        exec_req = self.api.requests[1]["body"]
+        self.assertEqual(exec_req["tool"], "arjun")
+        self.assertEqual(exec_req["target"], "https://example.com/api")
+        ingest = self.api.requests[2]["body"]
+        self.assertEqual(ingest["assets"][0]["url"], "https://example.com/api")
+        self.assertEqual(ingest["assets"][0]["params"], ["id", "sort"])
+        self.assertIn("arjun", ingest["facts"][0]["summary"])
+
+    def test_dalfox_arjun_malformed_url_json_without_traceback(self):
+        for tool in ("dalfox", "arjun"):
+            proc = self.run_wrapper([tool, "--target", "http://[::1"])
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            self.assertNotIn("Traceback", proc.stdout + proc.stderr)
+            out = json.loads(proc.stdout)
+            self.assertFalse(out["ok"])
+            self.assertEqual(self.paths(), [])
+
+    def test_new_wrapper_denied_by_server_allowlist_fails_closed(self):
+        self.api.authorize_response = {"allowed": False, "reason": "unsupported tool wrapper"}
+        proc = self.run_wrapper(["dalfox", "--target", "https://example.com/"])
+        self.assertEqual(proc.returncode, 3)
+        out = json.loads(proc.stdout)
+        self.assertFalse(out["ok"])
+        self.assertIn("unsupported", out["error"])
+        self.assertEqual(self.paths(), ["/api/toolchain/authorize"])
+
+    def test_http_url_with_credentials_rejected_before_api(self):
+        proc = self.run_wrapper(["arjun", "--target", "https://user:pass@example.com/api"])
+        self.assertEqual(proc.returncode, 2)
+        self.assertFalse(json.loads(proc.stdout)["ok"])
+        self.assertEqual(self.paths(), [])
+
     def test_invalid_timeout_returns_json_error(self):
         self.api.authorize_response = {"allowed": True, "action": "passive", "datasources": ["crtsh"]}
         proc = self.run_wrapper(["subfinder", "--target", "example.com"], {"ARTEX_TOOL_TIMEOUT": "not-a-number"})

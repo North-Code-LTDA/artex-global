@@ -23,20 +23,22 @@ import (
 // LS/Glob/Grep) plus whatever skills/MCP the key is made visible; NO pentest
 // graph/task context is injected (that stays exclusive to MainAgent).
 type ChatAgent struct {
-	prov           llm.Provider
-	model          string
-	workDir        string
-	tx             *transcript.Store
-	window         int
-	proxyAddr      string
-	proxyCACert    string
-	webSearch      WebSearchOpts
-	guard          *guard.Guard    // optional; nil disables intercept hooks for chat
-	nonStreamingFn func() bool     // resolver: use non-streaming (Complete) path? (nil = streaming)
-	noaEnabledFn   func() bool     // resolver: use experimental noa compaction? (nil = off)
-	maxTokensFn    func() int      // resolver: per-reply output cap (nil/0 = send no cap)
-	allowedTools   map[string]bool // optional strict tool allowlist (e.g. verifier clean run)
-	noTranscript   bool            // do not persist raw transcript (verifier clean run)
+	prov             llm.Provider
+	model            string
+	workDir          string
+	tx               *transcript.Store
+	window           int
+	proxyAddr        string
+	proxyCACert      string
+	webSearch        WebSearchOpts
+	guard            *guard.Guard    // optional; nil disables intercept hooks for chat
+	nonStreamingFn   func() bool     // resolver: use non-streaming (Complete) path? (nil = streaming)
+	noaEnabledFn     func() bool     // resolver: use experimental noa compaction? (nil = off)
+	maxTokensFn      func() int      // resolver: per-reply output cap (nil/0 = send no cap)
+	allowedTools     map[string]bool // optional strict tool allowlist (e.g. verifier clean run)
+	noTranscript     bool            // do not persist raw transcript (verifier clean run)
+	redteamContextFn func(context.Context, string) string
+	redteamStore     RedTeamStore
 }
 
 func NewChatAgent(prov llm.Provider, model, workDir string, tx *transcript.Store, window int) *ChatAgent {
@@ -183,6 +185,9 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	ctx = WithRunInfo(ctx, ri)
 	sandboxed := RequiresSandbox(ri.EngagementMode)
 	base := prepareBaseToolsForMode(ri.EngagementMode, actool.DefaultTools())
+	if IsRedTeamMode(ri.EngagementMode) && c.redteamStore != nil && ri.TaskID > 0 {
+		base = append(base, NewRedTeamTools(c.redteamStore, ri.TaskID, ri.EngagementMode)...)
+	}
 	tools, def, cleanup := AugmentTools(ctx, agentKey, base)
 	defer cleanup()
 	if len(c.allowedTools) > 0 {
@@ -203,7 +208,13 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	if !strictTools {
 		todos = actool.NewTodoStore()
 	}
-	system, boundary := deferredSystem(chatSystemForMode(agentKey, c.workDir, sessionWorkDir, ri.EngagementMode), def)
+	sysBody := chatSystemForMode(agentKey, c.workDir, sessionWorkDir, ri.EngagementMode)
+	if IsRedTeamMode(ri.EngagementMode) {
+		if rtBlock := c.redteamContext(ctx, agentKey); rtBlock != "" {
+			sysBody += rtBlock
+		}
+	}
+	system, boundary := deferredSystem(sysBody, def)
 	opts := agentcore.Options{
 		Provider:        c.prov,
 		SystemPrompt:    system,

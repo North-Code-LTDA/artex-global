@@ -204,19 +204,40 @@ func TestP8PentestRedteamRoEPolicyToolchainEnvAndEndToEnd(t *testing.T) {
 			data.Policy.Window.StartAt != "" || data.Policy.Window.EndAt != "" {
 			t.Fatalf("%s inherited artificial bounty restrictions: %+v", mode, data.Policy)
 		}
-		// Env provides a token + loopback API URL for non-sandboxed runs.
+		// Env provides a 0600 token FILE (never the raw token) + loopback API URL
+		// for non-sandboxed runs.
 		env := f.s.toolchainEnv(tid, 0, mode)
-		var toolToken, apiURL string
+		var tokenFile, apiURL string
 		for _, kv := range env {
 			if strings.HasPrefix(kv, "ARTEX_TOOL_TOKEN=") {
-				toolToken = strings.TrimPrefix(kv, "ARTEX_TOOL_TOKEN=")
+				t.Fatalf("%s toolchainEnv leaked raw token in env: %v", mode, env)
+			}
+			if strings.HasPrefix(kv, "ARTEX_TOOL_TOKEN_FILE=") {
+				tokenFile = strings.TrimPrefix(kv, "ARTEX_TOOL_TOKEN_FILE=")
 			}
 			if strings.HasPrefix(kv, "ARTEX_TOOL_API_URL=") {
 				apiURL = strings.TrimPrefix(kv, "ARTEX_TOOL_API_URL=")
 			}
 		}
-		if toolToken == "" || apiURL != "http://127.0.0.1:8787" {
-			t.Fatalf("%s toolchainEnv missing token/api url: %v", mode, env)
+		if tokenFile == "" || apiURL != "http://127.0.0.1:8787" {
+			t.Fatalf("%s toolchainEnv missing token file/api url: %v", mode, env)
+		}
+		info, statErr := os.Stat(tokenFile)
+		if statErr != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("%s token file missing or wrong mode: %v mode=%o", mode, statErr, func() os.FileMode {
+				if info != nil {
+					return info.Mode().Perm()
+				}
+				return 0
+			}())
+		}
+		rawTok, readErr := os.ReadFile(tokenFile)
+		if readErr != nil {
+			t.Fatalf("%s read token file: %v", mode, readErr)
+		}
+		toolToken := strings.TrimSpace(string(rawTok))
+		if toolToken == "" {
+			t.Fatalf("%s token file empty", mode)
 		}
 		if !strings.Contains(strings.Join(env, "\n"), "ARTEX_TOOL_TIMEOUT=300") {
 			t.Fatalf("%s toolchainEnv missing default timeout: %v", mode, env)
@@ -277,8 +298,12 @@ func TestP8PentestRedteamRoEPolicyToolchainEnvAndEndToEnd(t *testing.T) {
 				t.Fatalf("pentest proxy out-of-scope request = %d want 403", code)
 			}
 		}
-		// Worker cleanup revocation semantics: revoking the token rejects it.
-		f.s.revokeToolToken(toolToken, time.Now().Add(time.Hour))
+		// Worker cleanup semantics: removing the 0600 token file + revoking the
+		// token rejects it immediately.
+		f.s.cleanupToolchainSecret(tokenFile)
+		if _, err := os.Stat(tokenFile); !os.IsNotExist(err) {
+			t.Fatalf("%s token file not removed on cleanup", mode)
+		}
 		if f.s.validateToolToken(toolToken, tid, 0) {
 			t.Fatalf("%s revoked tool token still valid", mode)
 		}
@@ -484,14 +509,14 @@ func TestP8RedteamRoEWindowNoTouchAndScopeRestriction(t *testing.T) {
 	for _, blocked := range []struct{ host, path, raw string }{
 		{"203.0.113.9", "/", ""},
 		{"blocked." + f.host, "/", ""},
+		{"blocked." + f.host, "/public", "https://blocked." + f.host + "/public"},
 		{"allowed." + f.host, "/secret/data", "https://allowed." + f.host + "/secret/data"},
+		{"allowed." + f.host, "/public", "https://allowed." + f.host + "/public"},
+		{"allowed." + f.host, "/", "https://allowed." + f.host + "." + "/"},
 	} {
 		if err := pol.CheckTargetScope(blocked.host, blocked.path, blocked.raw, nil); err == nil {
 			t.Fatalf("no_touch target %s %s allowed by policy", blocked.host, blocked.path)
 		}
-	}
-	if err := pol.CheckTargetScope("allowed."+f.host, "/public", "https://allowed."+f.host+"/public", nil); err != nil {
-		t.Fatalf("non-excluded path denied: %v", err)
 	}
 
 	token, err := f.s.toolTokenFor(rtID, 0)
@@ -546,13 +571,15 @@ func TestP8RedteamRoEWindowNoTouchAndScopeRestriction(t *testing.T) {
 	if dec, _ := f.s.authorizeEgressProxy(ctxRT, rtID, mustURL("http://203.0.113.50/"), "GET", false); !dec.Allowed || dec.PinnedIP == nil {
 		t.Fatalf("inside window proxy denied: %+v", dec)
 	}
-	if _, out := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": rtID, "tool": "httpx", "target": "http://allowed." + f.host + "/public"}, token); out["allowed"] != true {
+	if _, out := f.toolRequest(t, f.s.toolchainAuthorize, map[string]any{"task_id": rtID, "tool": "httpx", "target": "http://203.0.113.50/"}, token); out["allowed"] != true {
 		t.Fatalf("inside window in-scope toolchain denied: %v", out)
 	}
 	for _, raw := range []string{
 		"http://203.0.113.9/",
 		"http://blocked." + f.host + "/",
 		"https://allowed." + f.host + "/secret/x",
+		"https://allowed." + f.host + "/public",
+		"http://blocked." + f.host + "./",
 	} {
 		if ok, _, _ := f.s.checkEgress(ctxRT, "WebFetch", fetch(raw)); ok {
 			t.Fatalf("no_touch target %s allowed by checkEgress", raw)

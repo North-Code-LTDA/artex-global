@@ -1,0 +1,4 @@
+#!/bin/sh
+# P10 graphql-cop wrapper (pinned source under /opt/artex-tools/bin, hidden by
+# tmpfs in the bounty sandbox; pentest/redteam use only).
+exec /opt/artex-tools/bin/venv/bin/python /opt/artex-tools/bin/graphql-cop-src/graphql-cop.py "$@"

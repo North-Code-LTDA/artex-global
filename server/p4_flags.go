@@ -149,7 +149,13 @@ func (s *Server) toolAPIToken() (string, error) {
 	return strings.TrimSpace(v), nil
 }
 
-const toolTokenTTL = 4 * time.Hour
+const (
+	// toolTokenTTL is the legacy default lifetime for per-run wrapper tokens.
+	// P10 raises the hard ceiling to 24h so the configurable per-profile TTL
+	// (default 4h) always leaves margin over the 7200s toolchain timeout cap.
+	toolTokenTTL    = 4 * time.Hour
+	toolTokenMaxTTL = 24 * time.Hour
+)
 
 // toolTokenFor derives a short-lived tool-wrapper token bound to one task and
 // intent. The global secret in settings is only an HMAC key and is never sent
@@ -165,7 +171,7 @@ func (s *Server) toolTokenForTTL(taskID, intentID int64, ttl time.Duration) (str
 	if taskID <= 0 {
 		return "", fmt.Errorf("task_id is required for tool token")
 	}
-	if ttl <= 0 || ttl > toolTokenTTL {
+	if ttl <= 0 || ttl > toolTokenMaxTTL {
 		ttl = toolTokenTTL
 	}
 	secret, err := s.toolAPIToken()
@@ -243,7 +249,7 @@ func (s *Server) validateToolToken(token string, taskID, intentID int64) bool {
 		return false
 	}
 	now := time.Now().Unix()
-	if exp < now || exp > now+int64((toolTokenTTL+5*time.Minute)/time.Second) {
+	if exp < now || exp > now+int64((toolTokenMaxTTL+5*time.Minute)/time.Second) {
 		return false
 	}
 	if s.isToolTokenRevoked(token, now) {

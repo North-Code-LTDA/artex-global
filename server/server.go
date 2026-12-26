@@ -725,6 +725,7 @@ func (s *Server) applyLLM(cfg agent.Config) error {
 	s.chatAgent.SetNonStreaming(nonStreamingResolver(cfg))
 	s.chatAgent.SetMaxTokens(maxTokensResolver(cfg))
 	s.chatAgent.SetNoaEnabled(s.m.NoaCompactionEnabled) // 实验功能:noa 上下文压缩(每 run 读)
+	s.wireChatRedTeam(s.chatAgent)
 	s.llmProv = prov
 	s.llmCfg = cfg
 	s.llmOn = true
@@ -736,6 +737,22 @@ func (s *Server) applyLLM(cfg agent.Config) error {
 		t.Notify()
 	}
 	return nil
+}
+
+// wireChatRedTeam wires the live red-team context/store/tools into a ChatAgent.
+// Injection is mode-gated inside the resolver and only redteam tasks get the block.
+func (s *Server) wireChatRedTeam(ca *agent.ChatAgent) {
+	if ca == nil || s == nil || s.m == nil || s.m.pg == nil {
+		return
+	}
+	ca.SetRedTeamStore(s.m.pg)
+	ca.SetRedTeamContext(func(ctx context.Context, _ string) string {
+		ri := agent.RunInfoFrom(ctx)
+		if !agent.IsRedTeamMode(ri.EngagementMode) || ri.TaskID <= 0 {
+			return ""
+		}
+		return s.redteamRuntimeContext(ctx, ri.TaskID, "chat")
+	})
 }
 
 // loadProfileConfig builds an agent.Config from a specific profile id (with its key).
@@ -866,6 +883,7 @@ func (s *Server) chatAgentForProfile(id int64) *agent.ChatAgent {
 	ca.SetNonStreaming(nonStreamingResolver(cfg))
 	ca.SetMaxTokens(maxTokensResolver(cfg))
 	ca.SetNoaEnabled(s.m.NoaCompactionEnabled) // 实验功能:noa 上下文压缩(每 run 读)
+	s.wireChatRedTeam(ca)
 	s.profMu.Lock()
 	if ex := s.profChatAgents[id]; ex != nil { // lost the race → keep the winner
 		ca = ex

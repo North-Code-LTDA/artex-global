@@ -4605,7 +4605,15 @@
       "redteam_max_techniques": "Red Team max techniques",
       "redteam_max_findings": "Red Team max findings",
       "confined_file_max_bytes": "Confined file max bytes",
-      "sandbox_max_timeout_sec": "Sandbox max timeout (s)"
+      "sandbox_max_timeout_sec": "Sandbox max timeout (s)",
+      "toolchain_token_ttl_sec": "Toolchain token TTL (s)",
+      "attachment_max_bytes": "Max attachment bytes",
+      "attachment_total_max_bytes": "Max total attachment bytes per finding",
+      "report_template_max_bytes": "Max report template bytes",
+      "report_render_max_bytes": "Max rendered report bytes",
+      "api_token_min_ttl_sec": "API token min TTL (s)",
+      "api_token_default_ttl_sec": "API token default TTL (s)",
+      "api_token_max_ttl_sec": "API token max TTL (s)"
     }
   }
 }

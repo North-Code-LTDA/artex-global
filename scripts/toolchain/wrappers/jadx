@@ -1,0 +1,4 @@
+#!/bin/sh
+# P10 jadx CLI wrapper (raw distribution lives in /opt/artex-tools/bin, hidden
+# by tmpfs in the bounty sandbox).
+exec java -cp /opt/artex-tools/bin/jadx-dist/lib/jadx-1.5.7-all.jar jadx.cli.JadxCLI "$@"
