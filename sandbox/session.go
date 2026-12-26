@@ -179,6 +179,10 @@ func (r *Runner) handleSessionStart(w http.ResponseWriter, req *http.Request) {
 		writeSandboxError(w, http.StatusBadRequest, "invalid command")
 		return
 	}
+	if r.isLockedDown() {
+		writeSandboxError(w, http.StatusServiceUnavailable, "sandbox is locked down (kill switch active)")
+		return
+	}
 	grant, err := r.consumeGrant(in.RunID)
 	if err != nil {
 		writeSandboxError(w, http.StatusForbidden, err.Error())
@@ -262,13 +266,13 @@ func (r *Runner) handleSessionStart(w http.ResponseWriter, req *http.Request) {
 	s.timer = time.AfterFunc(timeout, func() { s.requestTerminate() })
 
 	r.mu.Lock()
-	if r.closed {
+	if r.closed || r.lockedDown {
 		r.mu.Unlock()
 		s.timer.Stop()
 		s.requestTerminate()
 		s.finalize(nil, false)
 		owned = true
-		writeSandboxError(w, http.StatusServiceUnavailable, "sandbox shutting down")
+		writeSandboxError(w, http.StatusServiceUnavailable, "sandbox is locked down (kill switch active)")
 		return
 	}
 	r.sessions[id] = s

@@ -134,6 +134,10 @@ func TestP11WebSearchProxyAuthAllowlistUpstreamAndConnect(t *testing.T) {
 	if upstreamHits.Load() != before {
 		t.Fatal("disallowed CONNECT reached upstream proxy")
 	}
+	// Allowed host on a non-backend port is also rejected.
+	if status := connect("html.duckduckgo.com:8443", auth); !strings.Contains(status, "403") {
+		t.Fatalf("disallowed CONNECT port status=%q want 403", status)
+	}
 	// Allowed CONNECT tunnels through the operator upstream proxy.
 	status = connect("html.duckduckgo.com:443", auth)
 	if !strings.Contains(status, "200") {

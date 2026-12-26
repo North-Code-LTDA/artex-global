@@ -1020,6 +1020,33 @@ for line in sys.stdin:
 		return !chainHasDport() && runDirGone(cancelRun) && !procCmdlineContains("artex-cancel-sentinel")
 	})
 
+	// 9d) Kill-switch emergency stop is sticky: active run terminated, rules
+	// locked down, new exec rejected until explicit resume.
+	lockSID, lockRun, _ := startSession(7, workDir, []string{"python3", "-c", "import time; time.sleep(60)", "artex-lock-sentinel"}, 60000, false, nil)
+	_ = lockSID
+	waitFor(2*time.Second, "lockdown-test session active", func() bool { return chainHasDport() })
+	if err := client.EmergencyStop(context.Background()); err != nil {
+		t.Fatalf("EmergencyStop: %v", err)
+	}
+	waitFor(6*time.Second, "emergency stop cleanup", func() bool {
+		return !chainHasDport() && runDirGone(lockRun) && !procCmdlineContains("artex-lock-sentinel")
+	})
+	lockedRunID, _, lockedGrantPath := newGrant(7, false)
+	if _, err := client.Exec(context.Background(), ExecRequest{RunID: lockedRunID, Command: "true", WorkingDir: workDir, TimeoutMS: 5000}); err == nil || !strings.Contains(err.Error(), "locked down") {
+		t.Fatalf("exec during lockdown error=%v want locked down", err)
+	}
+	if _, err := os.Stat(lockedGrantPath); err != nil {
+		t.Fatalf("locked-down rejected exec should not consume grant: %v", err)
+	}
+	if err := client.Resume(context.Background()); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	res2, out2 := execAt(7, workDir, `echo resumed-ok`, false)
+	if res2.ExitCode != 0 || !strings.Contains(out2, "resumed-ok") {
+		t.Fatalf("exec after resume failed: exit=%d out=%q", res2.ExitCode, out2)
+	}
+	_ = os.Remove(lockedGrantPath)
+
 	// 10) Expired grants are rejected (fail-closed).
 	expiredRunID := fmt.Sprintf("%032x", grantSeq.Add(1))
 	expiredG := Grant{RunID: expiredRunID, TaskID: 7, ProxyToken: proxyToken, CAPEM: caPEM, ExpiresAt: time.Now().Add(-time.Hour).Unix()}

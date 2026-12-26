@@ -140,9 +140,16 @@ func (c *Client) CancelSession(ctx context.Context, sessionID string) error {
 }
 
 // EmergencyStop terminates all active sandbox runs/sessions and enforces the
-// no-egress lockdown (called when the operator activates the egress kill switch).
+// sticky no-egress lockdown (called when the operator activates the kill switch).
 func (c *Client) EmergencyStop(ctx context.Context) error {
 	_, err := c.do(ctx, http.MethodPost, "/v1/emergency-stop", nil)
+	return err
+}
+
+// Resume clears the runner's sticky lockdown after the operator disables the
+// egress kill switch (existing runs were already terminated).
+func (c *Client) Resume(ctx context.Context) error {
+	_, err := c.do(ctx, http.MethodPost, "/v1/resume", nil)
 	return err
 }
 

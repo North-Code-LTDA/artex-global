@@ -53,6 +53,9 @@ type Runner struct {
 	sessions map[string]*session
 	wg       sync.WaitGroup
 	closed   bool
+	// lockedDown is the sticky kill-switch state: set by emergency-stop and
+	// cleared only by explicit resume (when the operator disables the switch).
+	lockedDown bool
 }
 
 var runIDRe = regexp.MustCompile(`^[a-f0-9]{16,64}$`)
@@ -179,6 +182,7 @@ func (r *Runner) Start() error {
 	mux.HandleFunc("POST /v1/session/start", r.handleSessionStart)
 	mux.HandleFunc("POST /v1/session/cancel", r.handleSessionCancel)
 	mux.HandleFunc("POST /v1/emergency-stop", r.handleEmergencyStop)
+	mux.HandleFunc("POST /v1/resume", r.handleResume)
 	mux.HandleFunc("GET /v1/session/attach", r.handleSessionAttach)
 	r.ln = ln
 	r.srv = &http.Server{
@@ -245,6 +249,7 @@ func (r *Runner) Close() {
 // (only root RETURN + catch-all reject remain) so raw/proxy allow rules are gone.
 func (r *Runner) emergencyStop() error {
 	r.mu.Lock()
+	r.lockedDown = true
 	cancels := make([]context.CancelFunc, 0, len(r.active))
 	for _, c := range r.active {
 		cancels = append(cancels, c)
@@ -254,18 +259,47 @@ func (r *Runner) emergencyStop() error {
 		sessions = append(sessions, s)
 	}
 	r.mu.Unlock()
+	// Lock the iptables manager first so any concurrent addRun fails closed
+	// before this flush removes all dynamic rules.
+	if r.ipt != nil {
+		if err := r.ipt.lockdown(); err != nil {
+			for _, c := range cancels {
+				c()
+			}
+			for _, s := range sessions {
+				s.requestTerminate()
+			}
+			return err
+		}
+	}
 	for _, c := range cancels {
 		c()
 	}
 	for _, s := range sessions {
 		s.requestTerminate()
 	}
-	if r.ipt != nil {
-		if err := r.ipt.lockdown(); err != nil {
-			return err
-		}
-	}
 	return nil
+}
+
+func (r *Runner) resume() {
+	r.mu.Lock()
+	r.lockedDown = false
+	r.mu.Unlock()
+	if r.ipt != nil {
+		r.ipt.resume()
+	}
+}
+
+func (r *Runner) handleResume(w http.ResponseWriter, _ *http.Request) {
+	r.resume()
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = io.WriteString(w, `{"ok":true}`)
+}
+
+func (r *Runner) isLockedDown() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.closed || r.lockedDown
 }
 
 func (r *Runner) handleEmergencyStop(w http.ResponseWriter, _ *http.Request) {
@@ -312,6 +346,10 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 		writeErr(http.StatusBadRequest, "invalid command")
 		return
 	}
+	if r.isLockedDown() {
+		writeErr(http.StatusServiceUnavailable, "sandbox is locked down (kill switch active)")
+		return
+	}
 	grant, err := r.consumeGrant(in.RunID)
 	if err != nil {
 		writeErr(http.StatusForbidden, err.Error())
@@ -347,10 +385,10 @@ func (r *Runner) handleExec(w http.ResponseWriter, req *http.Request) {
 
 	runCtx, cancel := context.WithCancel(req.Context())
 	r.mu.Lock()
-	if r.closed {
+	if r.closed || r.lockedDown {
 		r.mu.Unlock()
 		cancel()
-		writeErr(http.StatusServiceUnavailable, "sandbox shutting down")
+		writeErr(http.StatusServiceUnavailable, "sandbox is locked down (kill switch active)")
 		return
 	}
 	r.active[in.RunID] = cancel

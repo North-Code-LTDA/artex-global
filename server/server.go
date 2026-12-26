@@ -326,6 +326,30 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	s.webSearchGuard = wsProxy
 	agent.SandboxExec = s.sandboxExecHook
 	agent.SandboxFetch = s.agentBountyFetch
+	// Reconcile the sticky sandbox kill-switch state with the persisted setting
+	// once the sidecar socket is reachable (server may restart while the sidecar
+	// keeps running). Retries briefly; all execution hooks still re-check the DB.
+	if s.sandboxSocket != "" && ctx != nil {
+		go func() {
+			wantOn := s.m.pg.GetBool(settingEgressKillSwitch, false)
+			for i := 0; i < 30; i++ {
+				if ctx.Err() != nil {
+					return
+				}
+				if err := s.syncSandboxKillSwitch(ctx, wantOn); err == nil {
+					if i > 0 {
+						log.Printf("[sandbox] kill switch state reconciled on boot (on=%v)", wantOn)
+					}
+					return
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(500 * time.Millisecond):
+				}
+			}
+		}()
+	}
 	m.SetTaskForgottenHook(func(taskID int64) {
 		if s.egressProxy != nil {
 			s.egressProxy.ForgetTask(taskID)
@@ -3896,6 +3920,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if *req.EgressKillSwitch {
 			s.emergencySandboxStop(r.Context())
+		} else {
+			s.resumeSandboxNetwork(r.Context())
 		}
 	}
 	if req.FindingVerificationEnabled != nil {

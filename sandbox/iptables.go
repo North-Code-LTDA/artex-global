@@ -26,6 +26,7 @@ type iptablesManager struct {
 	ip4    string
 	ip6    string
 	ipv6OK bool
+	locked bool
 }
 
 func findIPTables(name string) string {
@@ -186,6 +187,9 @@ func parseDirectCIDRs(in []string) ([]directCIDR, error) {
 func (m *iptablesManager) addRun(uid, proxyPort, apiPort int, directCIDRs []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.locked {
+		return fmt.Errorf("sandbox network locked down (kill switch)")
+	}
 	uidS := strconv.Itoa(uid)
 	portS := strconv.Itoa(proxyPort)
 	addAccept := func(bin string, args ...string) error {
@@ -310,6 +314,7 @@ func (m *iptablesManager) removeRunLocked(uid, proxyPort, apiPort int, directCID
 func (m *iptablesManager) lockdown() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.locked = true
 	if err := m.setupChain(m.ip4); err != nil {
 		return err
 	}
@@ -319,6 +324,15 @@ func (m *iptablesManager) lockdown() error {
 		}
 	}
 	return nil
+}
+
+// resume clears the sticky lockdown flag after the operator disables the kill
+// switch; future runs may add their owner-match rules again. Existing runs were
+// terminated at emergency stop and are not resurrected.
+func (m *iptablesManager) resume() {
+	m.mu.Lock()
+	m.locked = false
+	m.mu.Unlock()
 }
 
 func (m *iptablesManager) close() {

@@ -119,3 +119,25 @@ func TestP11RawSocketsEffectiveValueUnderKillSwitch(t *testing.T) {
 		t.Fatalf("raw_sockets under kill switch: val=%v origin=%q", val, origin)
 	}
 }
+
+func TestP11ClampRawSocketTimeout(t *testing.T) {
+	now := time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC)
+	if got, err := clampRawSocketTimeout(30*time.Second, "", now); err != nil || got != 30*time.Second {
+		t.Fatalf("empty end: %v %v", got, err)
+	}
+	if got, err := clampRawSocketTimeout(30*time.Second, now.Add(time.Minute).Format(time.RFC3339), now); err != nil || got != 30*time.Second {
+		t.Fatalf("window longer than timeout: %v %v", got, err)
+	}
+	if got, err := clampRawSocketTimeout(30*time.Second, now.Add(10*time.Second).Format(time.RFC3339), now); err != nil || got != 10*time.Second {
+		t.Fatalf("window shorter than timeout: %v %v", got, err)
+	}
+	for _, end := range []string{
+		now.Add(-time.Second).Format(time.RFC3339),
+		now.Add(500 * time.Millisecond).Format(time.RFC3339),
+		"not-a-time",
+	} {
+		if _, err := clampRawSocketTimeout(30*time.Second, end, now); err == nil {
+			t.Fatalf("window end %q should fail closed", end)
+		}
+	}
+}

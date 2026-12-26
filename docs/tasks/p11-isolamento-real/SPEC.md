@@ -7,6 +7,11 @@ forma persistente, reabilitar browser/Playwright/MCP/web_search em bounty com ro
 verificado e corrigir dalfox/arjun/wrappers sem afrouxar autorização/escopo/RoE/auditoria.
 
 ## Requisitos funcionais
+0. **Boot self-test e kill switch:** o runner executa `/bin/true` pelo caminho rootless
+   completo antes de ouvir o socket (falha derruba o sidecar no boot); o kill switch
+   aciona `/v1/emergency-stop` (sticky lockdown: cancela execs/sessões, aplica chain
+   root RETURN + catch-all REJECT; novos runs recebem 503 até `/v1/resume` quando o
+   switch é desligado), reconciliado no boot do servidor.
 1. **Sandbox por run (todos os modos bounty/pentest/redteam):**
    - launcher não-root cria `user+pid+mnt+ipc+uts` namespaces (mapa inner 0→outer UID/GID
      único por run, setgroups deny), rootfs tmpfs privado com `pivot_root`, binds RO de
@@ -29,12 +34,17 @@ verificado e corrigir dalfox/arjun/wrappers sem afrouxar autorização/escopo/Ro
    escopo/RoE/janela válidos: `DirectScopeCIDRs` resolve hosts/domínios do escopo,
    subtrai exclusões (host/IP/CIDR/url host-wide) e falha fechado para exclusões
    path-specific/wildcard/opacas/não resolvíveis; iptables aceita apenas os prefixos
-   derivados (+ DNS Docker 127.0.0.11 quando há DirectCIDRs); regras removidas no cleanup.
-3. **Token broker persistente:** grants 0600 one-shot consumidos antes do spawn; tokens
-   nunca em env/argv/config/transcript. Ledgers 0600/0700 fora do share do sandbox em
-   `dataDir/runtime/token-broker/` para tokens egress e tool-wrapper (somente hashes
-   SHA-256): grants ativos sobrevivem restart até TTL; revogação persiste e continua
-   rejeitada após restart; corrupção/permissão inválida falha fechado; GC de expirados.
+   derivados (+ DNS Docker 127.0.0.11 quando há DirectCIDRs); timeout clampado ao fim da
+   janela autorizada (sem piso que ultrapasse o fim); regras removidas no cleanup; IPv6
+   fail-closed se rota default existir sem ip6tables.
+3. **Token broker persistente/fail-closed:** grants 0600 one-shot consumidos antes do
+   spawn; tokens nunca em env/argv/config/transcript. Ledgers 0600/0700 fora do share do
+   sandbox em `dataDir/runtime/token-broker/` para tokens egress e tool-wrapper (somente
+   hashes SHA-256, escritas atômicas): em restart, todos os grants/tokens emitidos por
+   instância anterior são invalidados fail-closed (revogação nunca ressuscita, inclusive
+   após falha de escrita); tombstones de revogação de tool tokens persistem até expirar;
+   falha de persistência em runtime marca o broker `degraded` (rejeita auth/validação/
+   emissão); corrupção/permissão inválida falha fechado; GC de expirados; TTL configurável.
 4. **Browser/Playwright/MCP/web_search em bounty:** perfis default-ON quando campanha/
    escopo/RoE existem; sem hard-block; browser MCP habilitado/visível por migração
    versionada (`p11_default_capabilities_v1`), comando legado normalizado para
@@ -65,6 +75,9 @@ verificado e corrigir dalfox/arjun/wrappers sem afrouxar autorização/escopo/Ro
 - `egress_guard_enabled=false` (diagnóstico legado P10): o proxy pinado libera escopo/
   política/janela enquanto o toggle estiver desligado (kill switch continua bloqueando);
   não usar em campanha real. Documentado como residual de diagnóstico.
+- Rollback para release pré-P11: o smoke só exige security_opt/AppArmor P11 quando o
+  compose ativo referencia `artex-p11-sandbox`; checks genéricos (sidecar/socket 0600/
+  logs) permanecem.
 - Token efêmero do proxy pinado em argv/env dos binários server-side do toolchain
   (dalfox/arjun/ffuf/etc.) durante a execução no container do servidor: redigido da
   saída; `/proc/<pid>` do servidor é root-only. Evolução: forwarder/arquivo 0400 por run.

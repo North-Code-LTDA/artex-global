@@ -174,18 +174,23 @@ smoke() {
       [ "$egress_mode" = "600" ] || die "smoke: egress-proxy.sock com permissão inesperada ($egress_mode, esperado 600)"
     fi
     docker logs --since 5m artex-sandbox-1 2>&1 | grep -Ei 'panic|fatal|init failed|isolation setup failed|rootless self-test failed' && die "smoke: erro nos logs recentes do sandbox" || true
-    sopts="$(docker inspect -f '{{range .HostConfig.SecurityOpt}}{{.}} {{end}}' artex-sandbox-1 2>/dev/null || true)"
-    for opt in 'seccomp=unconfined' 'apparmor=artex-p11-sandbox' 'systempaths=unconfined'; do
-      case "$sopts" in
-        *"$opt"*) ;;
-        *) die "smoke: sandbox sem security_opt P11 ($opt)" ;;
+    # P11 security_opt/AppArmor checks apply only when the active compose is a
+    # P11 compose (rollback restores pre-P11 compose files without the profile;
+    # the same service name/sandbox socket checks above stay mandatory).
+    if grep -q 'artex-p11-sandbox' "$COMPOSE_FILE" 2>/dev/null; then
+      sopts="$(docker inspect -f '{{range .HostConfig.SecurityOpt}}{{.}} {{end}}' artex-sandbox-1 2>/dev/null || true)"
+      for opt in 'seccomp=unconfined' 'apparmor=artex-p11-sandbox' 'systempaths=unconfined'; do
+        case "$sopts" in
+          *"$opt"*) ;;
+          *) die "smoke: sandbox sem security_opt P11 ($opt)" ;;
+        esac
+      done
+      aa="$(docker exec artex-sandbox-1 cat /proc/self/attr/current 2>/dev/null || true)"
+      case "$aa" in
+        *artex-p11-sandbox*) ;;
+        *) die "smoke: AppArmor artex-p11-sandbox não ativo no sandbox ($aa)" ;;
       esac
-    done
-    aa="$(docker exec artex-sandbox-1 cat /proc/self/attr/current 2>/dev/null || true)"
-    case "$aa" in
-      *artex-p11-sandbox*) ;;
-      *) die "smoke: AppArmor artex-p11-sandbox não ativo no sandbox ($aa)" ;;
-    esac
+    fi
   fi
 }
 

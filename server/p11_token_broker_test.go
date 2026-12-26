@@ -88,3 +88,57 @@ func TestP11ToolTokenLedgerCorruptFailsClosed(t *testing.T) {
 		t.Fatalf("fresh ledger mode/stat: %v %v", info, err)
 	}
 }
+
+func TestP11ToolTokenLedgerDegradedOnPersistFailureAndRestart(t *testing.T) {
+	dir := t.TempDir()
+	s := &Server{m: &Manager{dir: dir}}
+	s.initToolTokenBroker()
+	ledger := s.toolTokenLedgerPath()
+	token := "v1.7.0." + "9999999999" + "." + strings.Repeat("e", 64)
+	exp := time.Now().Add(time.Hour)
+	if err := s.registerIssuedToolToken(token, exp); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	saved, err := os.ReadFile(ledger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Make the ledger path unwritable by replacing its directory with a file.
+	ledgerDir := filepath.Dir(ledger)
+	if err := os.RemoveAll(ledgerDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ledgerDir, []byte("not-a-dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.revokeToolToken(token, exp)
+	if !s.toolTokenDegraded {
+		t.Fatal("broker not marked degraded after revoke persist failure")
+	}
+	if s.isToolTokenIssued(token, time.Now().Unix()) || s.isToolTokenRevoked(token, time.Now().Unix()) == false {
+		// revoked map in memory is true, but issued must be false/degraded
+		if s.isToolTokenIssued(token, time.Now().Unix()) {
+			t.Fatal("degraded broker still reports token issued")
+		}
+	}
+	if err := s.registerIssuedToolToken(token, exp); err == nil {
+		t.Fatal("degraded broker issued a token")
+	}
+	// Restore the pre-failure ledger (simulating restart with old file):
+	// prior-instance issued tokens must still be rejected fail-closed.
+	_ = os.Remove(ledgerDir)
+	if err := os.MkdirAll(ledgerDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ledger, saved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s2 := &Server{m: &Manager{dir: dir}}
+	s2.initToolTokenBroker()
+	if s2.isToolTokenIssued(token, time.Now().Unix()) {
+		t.Fatal("prior-instance tool token accepted after restart")
+	}
+	if err := s2.registerIssuedToolToken(token, exp); err != nil {
+		t.Fatalf("fresh broker should recover after restart: %v", err)
+	}
+}

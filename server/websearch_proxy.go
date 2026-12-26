@@ -112,6 +112,33 @@ func (p *webSearchProxy) hostAllowed(host string) bool {
 	return false
 }
 
+// connectPortAllowed restricts CONNECT tunnels to the backend's expected TLS
+// port (443 by default; for a custom DeepSeek base URL, its explicit port).
+func (p *webSearchProxy) connectPortAllowed(host, port string) bool {
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	port = strings.TrimSpace(port)
+	if port == "" {
+		port = "443"
+	}
+	backend := ""
+	if p != nil && p.server != nil && p.server.m != nil {
+		_, backend, _, _, _ = p.server.m.WebSearch()
+	}
+	if backend == deepSeekWebSearchBackend && p.server != nil && p.server.m != nil {
+		base, _, _ := p.server.m.deepSeekSearchCreds()
+		if u, err := url.Parse(strings.TrimSpace(base)); err == nil && strings.EqualFold(u.Hostname(), host) {
+			if up := u.Port(); up != "" {
+				return port == up
+			}
+			if strings.EqualFold(u.Scheme, "http") {
+				return port == "80"
+			}
+			return port == "443"
+		}
+	}
+	return port == "443"
+}
+
 func (p *webSearchProxy) authenticated(r *http.Request) bool {
 	h := strings.TrimSpace(r.Header.Get("Proxy-Authorization"))
 	parts := strings.Fields(h)
@@ -247,9 +274,8 @@ func (p *webSearchProxy) handle(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			host, port = r.Host, "443"
 		}
-		_ = port
-		if !p.hostAllowed(host) {
-			http.Error(w, "web_search backend host not allowed", http.StatusForbidden)
+		if !p.hostAllowed(host) || !p.connectPortAllowed(host, port) {
+			http.Error(w, "web_search backend host/port not allowed", http.StatusForbidden)
 			return
 		}
 		up, err := p.dialTarget(r.Context(), "tcp", r.Host)

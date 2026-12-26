@@ -201,22 +201,11 @@ func (s *Server) sandboxExecHook(ctx context.Context, req agent.SandboxExecReque
 		if werr := egress.CheckWindow(pol.Window, time.Now().UTC()); werr != nil {
 			return agent.SandboxExecResult{}, werr
 		}
-		if endRaw := strings.TrimSpace(pol.Window.EndAt); endRaw != "" {
-			end, perr := time.Parse(time.RFC3339, endRaw)
-			if perr != nil {
-				return agent.SandboxExecResult{}, errors.New("raw_sockets invalid policy window end (fail-closed)")
-			}
-			remaining := time.Until(end)
-			if remaining <= 0 {
-				return agent.SandboxExecResult{}, errors.New("raw_sockets authorized window has ended")
-			}
-			if remaining < timeout {
-				timeout = remaining
-				if timeout < time.Second {
-					timeout = time.Second
-				}
-			}
+		clamped, cerrW := clampRawSocketTimeout(timeout, pol.Window.EndAt, time.Now())
+		if cerrW != nil {
+			return agent.SandboxExecResult{}, cerrW
 		}
+		timeout = clamped
 		cidrs, cerr := egress.DirectScopeCIDRs(ctx, data, s.egressResolver, 512)
 		if cerr != nil {
 			return agent.SandboxExecResult{}, cerr
@@ -371,15 +360,57 @@ func sanitizeSandboxEnv(in []string) []string {
 	return out
 }
 
-// emergencySandboxStop terminates active sandbox execs/sessions and removes
-// dynamic iptables allow rules when the operator activates the kill switch.
-func (s *Server) emergencySandboxStop(ctx context.Context) {
+// syncSandboxKillSwitch applies the kill switch to the sandbox runner: ON
+// terminates active runs/sessions and locks iptables down (sticky in the runner
+// until explicit resume); OFF clears that sticky lockdown. A race with an
+// in-flight exec hook is closed by the runner's lockedDown flag.
+func (s *Server) syncSandboxKillSwitch(ctx context.Context, on bool) error {
 	if s == nil || s.sandboxClient == nil || s.sandboxSocket == "" {
-		return
+		return nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := s.sandboxClient.EmergencyStop(cctx); err != nil {
+	if on {
+		return s.sandboxClient.EmergencyStop(cctx)
+	}
+	return s.sandboxClient.Resume(cctx)
+}
+
+// emergencySandboxStop terminates active sandbox execs/sessions and locks down
+// dynamic iptables allow rules when the operator activates the kill switch.
+func (s *Server) emergencySandboxStop(ctx context.Context) {
+	if err := s.syncSandboxKillSwitch(ctx, true); err != nil {
 		log.Printf("[sandbox] emergency stop failed: %v", err)
 	}
+}
+
+func (s *Server) resumeSandboxNetwork(ctx context.Context) {
+	if err := s.syncSandboxKillSwitch(ctx, false); err != nil {
+		log.Printf("[sandbox] resume after kill switch failed: %v", err)
+	}
+}
+
+// clampRawSocketTimeout bounds a raw-sockets run to the authorized policy
+// window end. If the window ends in less than one second (or is invalid/ended)
+// it fails closed rather than extending a raw rule past window_end.
+func clampRawSocketTimeout(timeout time.Duration, endRaw string, now time.Time) (time.Duration, error) {
+	endRaw = strings.TrimSpace(endRaw)
+	if endRaw == "" {
+		return timeout, nil
+	}
+	end, err := time.Parse(time.RFC3339, endRaw)
+	if err != nil {
+		return 0, errors.New("raw_sockets invalid policy window end (fail-closed)")
+	}
+	remaining := end.Sub(now)
+	if remaining <= 0 {
+		return 0, errors.New("raw_sockets authorized window has ended")
+	}
+	if remaining < time.Second {
+		return 0, errors.New("raw_sockets authorized window ends too soon (fail-closed)")
+	}
+	if remaining < timeout {
+		return remaining, nil
+	}
+	return timeout, nil
 }

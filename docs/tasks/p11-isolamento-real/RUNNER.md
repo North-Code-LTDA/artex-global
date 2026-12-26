@@ -233,3 +233,27 @@ go test ./sandbox   # ok github.com/Autumn-27/artex/sandbox 0.031s
 - **Residuais atualizados:** ver `SPEC.md`/`SUMMARY.md` (egress_guard_enabled=false,
   proxy token do toolchain em argv/env server-side, token estático loopback do search
   proxy, descoberta MCP adiada para runs, integração admin ScopeSentry).
+
+
+## Correções da 2ª re-revisão (rollback/kill-switch sticky)
+
+- **Smoke de rollback:** os checks P11 (`seccomp=unconfined`, `apparmor=artex-p11-sandbox`,
+  `systempaths=unconfined`, `/proc/self/attr/current`) agora só rodam quando o
+  `$COMPOSE_FILE` ativo referencia `artex-p11-sandbox`; rollback para compose pré-P11
+  mantém os checks genéricos (sidecar/socket 0600/logs) sem falhar.
+- **Kill switch sticky/race:** `iptablesManager.lock` + `Runner.lockedDown`; novo run/sessão
+  recebe 503 enquanto locked; `handleExec`/`handleSessionStart` checam antes do grant e
+  antes de registrar ativo; `prepareRun -> ipt.addRun` falha se locked; `/v1/emergency-stop`
+  liga o lock e drena regras (root RETURN + catch-all), `/v1/resume` limpa o lock quando o
+  kill switch é desligado; `Server` reconcilia o estado no boot (retry curto) e o toggle
+  do settings chama emergency/resume. Teste de integração cobre exec bloqueado, grant não
+  consumido e exec após resume.
+- **`raw_sockets` janela:** `clampRawSocketTimeout` falha fechado se `window_end` inválido,
+  expirado ou faltar <1s (sem piso que ultrapasse a janela); teste unitário.
+- **Tool broker degraded:** teste de falha de persistência da revogação (diretório virou
+  arquivo), estado degraded, rejeição de emissão e rejeição fail-closed após restart com
+  ledger antigo restaurado.
+- **Websearch proxy:** CONNECT só permite a porta esperada do backend (443 por padrão;
+  porta do base URL DeepSeek custom); teste rejeita `html.duckduckgo.com:8443`.
+- **LD-6/7/8:** `SPEC/SUMMARY` atualizados (restart invalida grants/tokens anteriores
+  fail-closed; tombstones de tool tokens persistem), smoke/rollback condicionado.

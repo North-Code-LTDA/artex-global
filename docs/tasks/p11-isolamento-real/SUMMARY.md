@@ -20,13 +20,16 @@ reviewer APPROVE após correções). Produção permanece intocada até o deploy
   explícito da capability (default OFF, proibido em bounty), derivado por
   `egress.DirectScopeCIDRs` (escopo resolvido server-side, subtração de exclusões,
   fail-closed para path/wildcard/opacas/não resolvíveis), iptables por prefixo + DNS
-  Docker só quando raw, timeout limitado ao fim da janela; IPv6 fail-closed se houver
-  rota default sem `ip6tables`.
+  Docker só quando raw, timeout limitado ao fim da janela (fail-closed <1s/inválida);
+  IPv6 fail-closed se houver rota default sem `ip6tables`; kill switch aciona
+  emergency stop sticky (cancela runs/sessões, lockdown root RETURN + catch-all REJECT,
+  503 até `/v1/resume` reconciliado no boot/toggle).
 - **Token broker persistente/fail-closed:** grants 0600 one-shot; ledgers 0600/0700
   fora do share do sandbox em `runtime/token-broker` (egress + tool-wrapper, somente
-  hashes SHA-256, atômicos); estado `degraded` em falha de escrita rejeita auth/emissão;
-  restart invalida todos os tokens de instância anterior (revogação nunca ressuscita),
-  tombstones de revogação persistem/GC; TTLs configuráveis.
+  hashes SHA-256, atômicos); estado `degraded` em falha de escrita rejeita auth/emissão
+  (testado no tool broker e egress); restart invalida todos os tokens de instância
+  anterior fail-closed (revogação nunca ressuscita, mesmo se a escrita da revogação
+  falhou), tombstones de revogação de tool tokens persistem/GC; TTLs configuráveis.
 - **MCP/browser/web_search:** MCP stdio em sessão sandbox rootless; MCP HTTP/SSE via
   proxy pinado; removido qualquer fallback unconfined (sem task → fail-closed; startup
   discovery no-op; refresh admin sem spawn; conversas triggered pentest/redteam recebem
